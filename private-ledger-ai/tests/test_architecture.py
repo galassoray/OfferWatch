@@ -54,7 +54,7 @@ def test_agents_reach_the_queue_only_through_proposals_py():
 
 
 def test_ai_side_cannot_approve_or_write_ledger_tables():
-    for sub in ("agents", "rag", "llm", "ingest", "entries"):
+    for sub in ("agents", "rag", "llm", "ingest", "entries", "reports"):
         for path, tree in modules(sub):
             text = path.read_text(encoding="utf-8")
             assert "review_queue.approve" not in text and "review_queue.reject" not in text, path

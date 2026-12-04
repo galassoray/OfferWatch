@@ -33,6 +33,7 @@ from private_ledger.controls.reconciliation import (
     match_context,
     parse_signed_cents,
     posted_lines_for_account,
+    statement_line_status,
     validate_bank_match,
 )
 from private_ledger.db import transaction
@@ -102,6 +103,10 @@ class ReconResult:
     statement_lines: int = 0
     completeness: str = ""
     book_balance_cents: int | None = None
+    already: list[dict] = field(default_factory=list)   # statement lines matched earlier or awaiting review
+    run_at: str = ""
+    document_name: str = ""
+    account: str = ""
 
 
 def _money(cents: int) -> str:
@@ -314,6 +319,8 @@ def run_reconciliation_matcher(
         result = _run(ws, document_id, account, complete)
     except Exception as exc:  # model down, bad document... report, never half-decide
         result = ReconResult("error", f"Reconciliation failed: {exc}")
+    result.run_at = audit.utc_now()
+    result.account = account
     _record_run(ws, actor, document_id, account, result, chat_model)
     return result
 
@@ -345,6 +352,7 @@ def _run(ws: Workspace, document_id: int, account: str, complete: CompleteFn) ->
     conn = ws.connect()
     try:
         taken_lines, taken_bank = claimed_keys(conn)
+        line_status = statement_line_status(conn, document_id)
         ledger = [cl for cl in posted_lines_for_account(conn, account) if cl.line_id not in taken_lines]
         last_day = max((ln.date for ln in lines), default=None)
         book = account_balance_cents(conn, account, last_day)
@@ -352,6 +360,9 @@ def _run(ws: Workspace, document_id: int, account: str, complete: CompleteFn) ->
         conn.close()
 
     fresh = [ln for ln in lines if (document_id, ln.line_ref) not in taken_bank]
+    already = [{**_exception_row(ln, ""), "status": line_status.get(ln.line_ref, {}).get("status", "matched or pending"),
+                "proposal_id": line_status.get(ln.line_ref, {}).get("proposal_id")}
+               for ln in lines if (document_id, ln.line_ref) in taken_bank]
     claimed = len(lines) - len(fresh)
     pairs, unmatched = find_matches(fresh, ledger)
 
@@ -400,7 +411,8 @@ def _run(ws: Workspace, document_id: int, account: str, complete: CompleteFn) ->
     ]
     msg = (f"Read {len(lines)} statement line(s) from '{doc['original_name']}': {len(proposals)} match proposal(s) "
            f"queued for review, {len(exceptions)} exception(s), {claimed} already matched or pending.")
-    return ReconResult("completed", msg, proposals, exceptions, outstanding, claimed, len(lines), completeness, book)
+    return ReconResult("completed", msg, proposals, exceptions, outstanding, claimed, len(lines), completeness, book,
+                       already, document_name=doc["original_name"])
 
 
 def _record_run(ws: Workspace, actor: str, document_id: int, account: str, result: ReconResult, chat_model: str) -> None:

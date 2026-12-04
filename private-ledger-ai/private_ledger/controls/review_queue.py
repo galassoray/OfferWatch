@@ -16,6 +16,7 @@ from dataclasses import dataclass
 
 from private_ledger.controls import audit
 from private_ledger.controls.ledger import _post_approved_entry, load_chart
+from private_ledger.controls.period import get_period_lock
 from private_ledger.controls.reconciliation import (
     MatchValidation,
     _record_approved_match,
@@ -68,7 +69,7 @@ def enqueue(
             parsed = parse_payload(payload_json)
             result = validate_bank_match(parsed, match_context(conn, parsed))
         else:
-            result = validate_journal_entry(parse_payload(payload_json), load_chart(conn))
+            result = validate_journal_entry(parse_payload(payload_json), load_chart(conn), get_period_lock(conn))
         now = audit.utc_now()
         cur = conn.execute(
             "INSERT INTO proposals (created_at, source, kind, payload, rationale, citations, validation) "
@@ -107,7 +108,7 @@ def approve(conn: sqlite3.Connection, proposal_id: int, reviewer: str, note: str
             blocked = decision.validation
         else:
             # Never trust the stored validation: re-run it against the current chart.
-            result = validate_journal_entry(parse_payload(row["payload"]), load_chart(conn))
+            result = validate_journal_entry(parse_payload(row["payload"]), load_chart(conn), get_period_lock(conn))
             if not result.ok or result.entry is None:
                 blocked = result
             else:

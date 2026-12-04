@@ -13,11 +13,13 @@ This first vertical slice lets you:
 5. ask the **journal-drafter agent** to propose a journal entry from the client's documents,
    with a rationale and citations;
 6. run the **reconciliation-matcher agent** to match a bank statement against the posted
-   lines of a cash account, with exceptions and outstanding items listed;
-7. enter journal entries **without JSON**: a voucher-style form, a plain-English quick-entry
-   box, or a **bulk CSV upload**;
-8. use a **human review queue**, the only path to the ledger and to recorded bank matches,
-   backed by deterministic validators and an immutable ledger;
+   lines of a cash account, with exceptions and outstanding items listed and a
+   **downloadable reconciliation report (CSV)**;
+7. enter journal entries **without JSON**: a voucher-style form with a live balance check, a
+   plain-English quick-entry box, or a **bulk upload from CSV or Excel**;
+8. use a **human review queue**, the only path to the ledger and to recorded bank matches.
+   Every proposal is shown as a plain voucher or match summary. The queue is backed by
+   deterministic validators, an immutable ledger and a **period lock**;
 9. view a **hash-chained audit trail** and verify it.
 
 It runs fully offline once the models have been pulled.
@@ -26,34 +28,80 @@ It runs fully offline once the models have been pulled.
 
 ## Setup (Windows 10/11)
 
-You need:
+You need, once:
 
-- **Python 3.10 to 3.13, 64-bit** (3.11 or 3.12 recommended) from python.org. Tick *"Add python.exe to PATH"* during install.
-- **Ollama for Windows** from ollama.com.
-- About **8 GB of free RAM** for the default chat model (16 GB recommended) and about 6 GB of disk for the models.
+| What | Where | Notes |
+|---|---|---|
+| **Python 3.12, 64-bit** (3.10–3.13 also work) | python.org → Downloads → Windows | During install tick **"Add python.exe to PATH"** |
+| **Ollama for Windows** | ollama.com/download | Runs in the system tray; listens on 127.0.0.1 only |
+| ~8 GB free RAM (16 GB better) and ~6 GB disk | | For the default models |
 
-1. Install Ollama, then pull the two models. This is a one-time step and the only one that needs the internet:
+Internet is needed **only during setup** (Python packages and models). After that, the
+app runs fully offline.
+
+1. **Unzip** `private-ledger-ai.zip` somewhere you keep programs, for example
+   `C:\PrivateLedgerAI`. Client data is *not* stored here: it goes to
+   `%LOCALAPPDATA%\PrivateLedgerAI`.
+2. **Get the models.** Open *Command Prompt* and run these two commands once (about 5 GB):
 
    ```bat
    ollama pull llama3.1:8b
+   ```
+   ```bat
    ollama pull nomic-embed-text
    ```
+3. **Install the app.** Double-click **`setup.bat`** in the unzipped folder. It:
+   - finds 64-bit Python (3.12 is preferred);
+   - creates a private `.venv` and installs the components;
+   - checks that they import;
+   - tells you whether Ollama and the two models are present.
 
-2. In this folder, run:
+   It is safe to run again at any time.
+4. **Start the app.** Double-click **`run.bat`**. Your browser opens at
+   http://127.0.0.1:7860. Keep the black window open while you work; close it to stop the
+   app.
 
-   ```bat
-   setup.bat
-   ```
+### First-run checklist
 
-   This creates `.venv` and installs the Python dependencies.
+Do these once, in order, to confirm everything works end to end:
 
-3. Start the app:
+- [ ] **System tab:** Ollama shows *reachable* and both models show *installed*;
+  *Offline network guard: ON*. The header chips are green.
+- [ ] **Create a workspace:** type a client name (e.g. *Test Client*) and click **Create
+  workspace**.
+- [ ] **Documents tab:** upload a bank statement PDF or CSV. Its status becomes
+  **indexed**.
+- [ ] **Ask tab:** ask *"What was the ending balance?"*. The answer cites `[S1]`, and the
+  source shows below it.
+- [ ] **Review queue tab → New journal entry:** type
+  `Debit 6100 25.00, Credit 1000 25.00, memo: Test fee, date: 2026-04-28` in **Quick
+  entry**, click **Fill form from text**, enter your initials in **Proposed by** (the badge
+  turns green), then click **Add to review queue**.
+- [ ] **Review it:** the proposal appears in the queue with a plain summary. Enter your
+  initials as reviewer and click **Approve**. The trial balance shows 25.00 on 6100 and 1000.
+- [ ] **Bulk upload:** click **Upload journal entries (CSV or Excel)** and choose
+  `samples\bulk_upload_test.csv` (or the `.xlsx`). Expect 2 entries queued and 4 rejected,
+  each rejection listed with its row and reason.
+- [ ] **Bank reconciliation tab:** pick the statement and account 1000, then click **Run
+  matching**. Matches appear as proposals in the review queue, exceptions and outstanding
+  items are listed, and **Download reconciliation report** gives a CSV.
+- [ ] **Audit trail tab:** click **Verify integrity**. Expect *"Audit chain intact"*.
 
-   ```bat
-   run.bat
-   ```
+The test client can stay; create a fresh workspace for real work.
 
-   Your browser opens at http://127.0.0.1:7860. The UI is bound to this computer only.
+### Troubleshooting (Windows)
+
+| Symptom | Fix |
+|---|---|
+| `setup.bat` says Python was not found | Install 64-bit Python 3.12 from python.org with "Add python.exe to PATH" ticked, then re-run `setup.bat`. |
+| `setup.bat` fails while installing | Usually no internet or a company proxy during setup. Fix that and re-run (safe to repeat). |
+| Chip says **Ollama not running** | Start *Ollama* from the Start menu (tray icon), then click **Check again** on the System tab. |
+| Chip says **models missing** | Run the two `ollama pull` commands above. |
+| `run.bat` says the port is in use | The app is already open in another window: use that browser tab. Or run `set PLA_PORT=7861` then `run.bat` in the same Command Prompt. |
+| Browser did not open | Open http://127.0.0.1:7860 yourself. |
+| An upload says "already uploaded" | That exact file was processed before; nothing was queued twice. |
+| "Books are locked through …" | A period lock is set (Review queue → Period lock). Use a later date, or have someone move the lock with a reason. |
+| Windows Defender SmartScreen warns about the `.bat` files | They are plain text: right-click → Edit to read them, then **More info → Run anyway**. |
 
 ### macOS / Linux
 
@@ -267,9 +315,16 @@ and **not queued**. Approval still needs a named reviewer and runs the validator
 `tests/test_architecture.py`.
 
 - **Form.** Date picker, memo and "Proposed by", plus up to 12 lines. Each line has an
-  account (pick from the chart or type a code), a debit *or* a credit, and an optional line
-  memo. **+ Add line** / **− Remove last line** change the number of lines, and a live total
-  line shows whether the entry balances. The proposal source is `user:<name>`.
+  account (pick from "code - name", or type a code, which is expanded to "code - name"), a
+  debit *or* a credit, and an optional line memo. **+ Add line** / **− Remove last line**
+  change the number of lines.
+  - While you type, a large badge shows **Balanced** (green) or **Out of balance by X**
+    (red).
+  - A **"Before you can submit"** checklist runs the real validator and lists each problem
+    by line (unknown account, both sides filled, locked period, missing date or name).
+  - After a successful submit the form clears, so the same entry is not queued twice by
+    accident.
+  - The proposal source is `user:<name>`.
 - **Quick entry.** Type, for example,
   `Debit 6100 25.00, Credit 1000 25.00, memo: Monthly service fee, date: 2026-04-28`, then
   click **Fill form from text**.
@@ -278,33 +333,88 @@ and **not queued**. Approval still needs a named reviewer and runs the validator
   - It **only fills the form**, so you review the entry before clicking **Add to review
     queue**.
   - Anything it cannot read is quoted back to you, and the form is left as it was.
-- **Bulk CSV.** Click **Upload journal entries (CSV)**; **Download example CSV template**
-  shows the format.
+- **Bulk upload (CSV or Excel).** Click **Upload journal entries (CSV or Excel)**.
+  **Download CSV template** / **Download Excel template** show the exact columns, and
+  `samples/bulk_upload_test.csv` / `.xlsx` contain 2 valid and 4 deliberately invalid
+  entries for testing.
+  - Excel: the first sheet is read. Real date cells become `YYYY-MM-DD`. Numbers keep their
+    shortest exact form, so `45.1` stays `45.1`, while a formula result such as `3.3333…` is
+    rejected rather than rounded.
+  - Header aliases `Dr`, `Cr`, `Account code` and `Description` are accepted.
   - Columns: `date, memo, account, debit, credit`, plus optional `entry` (which rows belong
     together) and `line_memo`. Without `entry`, consecutive rows with the same date and memo
     form one entry.
   - Valid entries are queued as `user:bulk-upload`. The rationale names the file, rows,
     SHA-256 and uploader, and the upload is audited as `bulk_upload.processed`.
-  - Invalid entries are listed with their CSV row numbers and reasons, and are not queued.
+  - Invalid entries are **not queued**. They are listed with **one line per problem**,
+    pointing at the exact row where possible (e.g. *row 8: Account 7777 is not in the
+    chart of accounts*), otherwise at the entry's row range (e.g. *rows 6-7: total debits
+    2000.00 do not equal total credits 1900.00*).
   - Uploading the exact same file twice is refused. Limits: 5 MB and 5,000 rows.
 
 Input cleanup is deliberately small: trimming spaces, dropping a leading `$`, converting US
 `M/D/YYYY` dates to `YYYY-MM-DD`, and reducing `6100 - Name` to `6100`. Everything else
-reaches the validator exactly as typed. The review form also shows each proposed entry as a
-plain table (account, name, debit, credit, memo). The original JSON box is still available
-under "Advanced".
+reaches the validator exactly as typed. The original JSON box is still available, collapsed,
+under "Advanced: propose from JSON"; it is not the default path.
 
-### Schema v2 migration
+### Reviewing proposals (no JSON)
 
-Adding the `bank_match` proposal kind widened one database constraint. When a client
-created by an earlier version is first opened:
-1. the database is copied to `client.sqlite3.v1-backup-<timestamp>`;
-2. in one transaction, the `proposals` table is rebuilt (SQLite's documented procedure) with
-   its five triggers recreated from identical text, and the new table and triggers are added;
-3. the migration is recorded as a `schema.migrated` audit event.
+Selecting a proposal ID shows a plain summary:
+- who proposed it (a person, a bulk upload, or an AI agent, marked as a machine suggestion);
+- whether it passes validation, in words;
+- for a journal entry, a voucher table with account names and debit/credit totals;
+- for a bank match, a side-by-side table of the **statement line and the ledger line**, plus
+  the note that approving creates no journal entry;
+- the **rationale**, the **evidence** (document, page or row, excerpt, and ledger
+  references), and the decision once taken.
 
-Existing proposals, posted entries and the audit chain are preserved, and every v1 rule is
-still enforced. `tests/test_migration.py` checks this against a frozen copy of the v1 schema.
+The raw JSON is available in a collapsed "Raw proposal data" panel for auditors.
+
+### Reconciliation report
+
+After **Run matching**, **Download reconciliation report** gives a CSV that opens in Excel.
+It holds:
+- client, run time (UTC), statement, cash account, outcome, completeness, and book balance;
+- the matches, with each proposal's status at export time;
+- the statement exceptions;
+- the outstanding ledger items;
+- statement lines matched earlier or awaiting review.
+
+The same file is saved in the client's folder (`clients/<id>/reports/`) and recorded as
+`reconciliation.report_saved` with its SHA-256. Text that would run as a spreadsheet
+formula is neutralised.
+
+### Period lock (close the books)
+
+Review queue tab → **Period lock**. Setting "lock entries on or before *date*" means no
+journal entry dated on or before that day can be queued as valid, approved or posted. It is
+enforced three times:
+1. by the pure validator (`period_locked`), when the entry is queued from the form, quick
+   entry, bulk upload or the journal-drafter agent;
+2. by the validator again at approval, so entries queued before the lock was set are
+   blocked too;
+3. by SQLite triggers on `journal_entries` (insert, back-dating and posting).
+
+Posted entries were already immutable and stay so. Moving the lock later needs only a name.
+Moving it earlier or clearing it reopens closed periods, so it also needs a reason. Every
+change is recorded as `period_lock.changed`. Bank matches are not affected.
+
+### Schema migrations (v1 → v2 → v3)
+
+- **v2** added the `bank_match` proposal kind, which widened one database constraint.
+  SQLite cannot alter a constraint, so the `proposals` table is rebuilt with SQLite's
+  documented procedure, its five triggers are recreated from identical text, and the
+  bank-match table and triggers are added.
+- **v3** adds only the two period-lock triggers.
+
+When a client created by an earlier version is first opened:
+1. the database is copied to `client.sqlite3.v<N>-backup-<timestamp>`;
+2. every step runs in **one transaction**;
+3. the upgrade is recorded as a `schema.migrated` audit event.
+
+Existing proposals, posted entries and the audit chain are preserved, and no earlier rule is
+relaxed. `tests/test_migration.py` checks this against frozen copies of the v1 and v2
+schemas.
 
 ### Audit trail
 
@@ -333,18 +443,23 @@ python -m pytest
 ```
 
 The tests use a fake embedder and a fake chat model, so they need neither Ollama nor a
-GPU. They cover both agents' and the form/quick-entry/bulk-CSV paths' inability to bypass the queue, the bank-match triggers, the v1 → v2
-migration, the validator, the database triggers, tamper detection, workspace
-isolation, PDF/CSV ingestion and citations, recovery when Ollama is down, the
-embedding-model mismatch check, the Ollama client, the network guard and the layering
-rules.
+GPU. They cover:
+- that no path can bypass the review queue or the database triggers: both agents, the form,
+  quick entry, bulk CSV/Excel and the period lock;
+- the validator, the bank-match and period-lock triggers, and the v1 → v3 and v2 → v3
+  migrations;
+- tamper detection, workspace isolation, PDF/CSV ingestion and citations;
+- recovery when Ollama is down and the embedding-model mismatch check;
+- the review summaries and the reconciliation report;
+- the Ollama client, the network guard and the layering rules.
 
 ---
 
 ## Known limits and next steps
 
 - **OCR**: scanned PDFs without a text layer are flagged, not read. Local OCR (Tesseract) is next.
-- **Excel (.xlsx)** and structured OFX parsing are not supported yet.
+- **Documents**: Excel is supported for bulk journal-entry upload, but not as a searchable
+  document; structured OFX parsing is not built yet.
 - **Agents**: one agent (journal-drafter) drafts one entry per request. Batch drafting
   (e.g. every line of a statement), duplicate detection against already-posted entries and
   learning from past approvals are not built yet. Small local models will sometimes decline
@@ -354,12 +469,13 @@ rules.
     split payments become exceptions;
   - a recorded match cannot be undone yet (matches are immutable); an "unmatch" proposal
     kind is the planned fix;
-  - outstanding items are listed but not carried into a saved reconciliation report;
   - PDF completeness can only be proven when the statement prints opening and closing
     balances.
-- **Ledger**: corrections need reversing entries (posted entries are immutable). Period
-  locks, chart-of-accounts import and an optional "proposer cannot approve own entry"
-  (segregation of duties) rule are planned.
+- **Ledger**: corrections need reversing entries (posted entries are immutable). A
+  chart-of-accounts import and an optional "proposer cannot approve own entry" (segregation
+  of duties) rule are planned. The period lock is one date per client; it has no per-period
+  open/close history beyond the audit trail.
+- **Reports**: the reconciliation report is CSV only (no PDF).
 - **Single local user**: actions are attributed to the OS user, and to the reviewer name typed
   at approval time. Multi-user sign-in is out of scope for this MVP.
 - **Requests run one at a time** (`queue(default_concurrency_limit=1)`), so a large upload

@@ -21,7 +21,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 # The proposals table and its triggers are shared by fresh databases and the
 # v1 -> v2 migration so the trigger text is identical in both.
@@ -99,6 +99,17 @@ CREATE TRIGGER IF NOT EXISTS bm_no_update BEFORE UPDATE ON bank_matches
 BEGIN SELECT RAISE(ABORT, 'bank matches are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS bm_no_delete BEFORE DELETE ON bank_matches
 BEGIN SELECT RAISE(ABORT, 'bank matches are immutable'); END;
+"""
+
+# Added in schema v3: period lock. meta.period_lock = 'YYYY-MM-DD' means no
+# journal entry dated on or before that day can be created or posted.
+V3_ADDITIONS = """
+CREATE TRIGGER IF NOT EXISTS je_period_lock_insert BEFORE INSERT ON journal_entries
+WHEN NEW.entry_date <= (SELECT value FROM meta WHERE key = 'period_lock')
+BEGIN SELECT RAISE(ABORT, 'entry date is in a locked period'); END;
+CREATE TRIGGER IF NOT EXISTS je_period_lock_update BEFORE UPDATE OF entry_date, status ON journal_entries
+WHEN OLD.status <> 'posted' AND NEW.entry_date <= (SELECT value FROM meta WHERE key = 'period_lock')
+BEGIN SELECT RAISE(ABORT, 'entry date is in a locked period'); END;
 """
 
 CLIENT_SCHEMA = """
@@ -217,7 +228,7 @@ BEGIN SELECT RAISE(ABORT, 'journal lines are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS jl_no_delete_posted BEFORE DELETE ON journal_lines
 WHEN (SELECT status FROM journal_entries WHERE id = OLD.entry_id) = 'posted'
 BEGIN SELECT RAISE(ABORT, 'posted entries are immutable'); END;
-""" + V2_ADDITIONS
+""" + V2_ADDITIONS + V3_ADDITIONS
 
 REGISTRY_SCHEMA = """
 CREATE TABLE IF NOT EXISTS clients (
@@ -302,14 +313,34 @@ def schema_version(conn: sqlite3.Connection) -> int:
     return int(conn.execute("PRAGMA user_version").fetchone()[0])
 
 
+def _v1_to_v2(conn: sqlite3.Connection) -> None:
+    """Widen proposals.kind to allow 'bank_match'. SQLite cannot alter a CHECK, so the
+    table is rebuilt (documented procedure) and its triggers recreated from the same text."""
+    cols = ("id, created_at, source, kind, payload, rationale, citations, status, validation, "
+            "decided_by, decided_at, decision_note")
+    conn.execute(PROPOSALS_TABLE.replace("CREATE TABLE IF NOT EXISTS proposals (", "CREATE TABLE proposals_v2 ("))
+    conn.execute(f"INSERT INTO proposals_v2 ({cols}) SELECT {cols} FROM proposals")
+    conn.execute("DROP TABLE proposals")
+    conn.execute("ALTER TABLE proposals_v2 RENAME TO proposals")
+    for stmt in _statements(PROPOSALS_TRIGGERS) + _statements(V2_ADDITIONS):
+        conn.execute(stmt)
+
+
+def _v2_to_v3(conn: sqlite3.Connection) -> None:
+    """Add the period-lock triggers (nothing is rebuilt or relaxed)."""
+    for stmt in _statements(V3_ADDITIONS):
+        conn.execute(stmt)
+
+
+_STEPS = {1: _v1_to_v2, 2: _v2_to_v3}
+
+
 def migrate_client_db(path: Path, actor: str = "system") -> Path | None:
     """Upgrade a client database to SCHEMA_VERSION. Returns the backup path, or None if current.
 
-    v1 -> v2: widen proposals.kind to allow 'bank_match' (SQLite cannot alter a
-    CHECK, so the table is rebuilt with the documented procedure and its
-    triggers are recreated from the same text), then add the v2 tables/triggers.
-    A full backup is written next to the database first; everything else runs
-    in one transaction, so a failure leaves the database exactly as it was.
+    A full backup (``client.sqlite3.v<N>-backup-<UTC time>``) is written first;
+    every step then runs in ONE transaction, so a failure leaves the database
+    exactly as it was. The upgrade is recorded as one ``schema.migrated`` event.
     """
     from datetime import datetime, timezone
 
@@ -320,10 +351,10 @@ def migrate_client_db(path: Path, actor: str = "system") -> Path | None:
         version = schema_version(conn)
         if version >= SCHEMA_VERSION:
             return None
-        if version != 1:
+        if version not in _STEPS:
             raise RuntimeError(f"{path} has unsupported schema version {version}")
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        backup = path.with_name(f"{path.name}.v1-backup-{stamp}")
+        backup = path.with_name(f"{path.name}.v{version}-backup-{stamp}")
         dst = sqlite3.connect(str(backup))
         try:
             conn.backup(dst)
@@ -331,26 +362,20 @@ def migrate_client_db(path: Path, actor: str = "system") -> Path | None:
             dst.close()
 
         conn.execute("PRAGMA foreign_keys = OFF")
-        # Keep trigger/FK references to "proposals" textual during the rename.
+        # Keep trigger/FK references to "proposals" textual during the v1 rename.
         conn.execute("PRAGMA legacy_alter_table = ON")
         try:
             with transaction(conn):
-                if schema_version(conn) >= SCHEMA_VERSION:  # migrated concurrently
+                current = schema_version(conn)
+                if current >= SCHEMA_VERSION:  # migrated concurrently
                     return None
-                cols = ("id, created_at, source, kind, payload, rationale, citations, status, validation, "
-                        "decided_by, decided_at, decision_note")
-                conn.execute(PROPOSALS_TABLE.replace("CREATE TABLE IF NOT EXISTS proposals (",
-                                                     "CREATE TABLE proposals_v2 ("))
-                conn.execute(f"INSERT INTO proposals_v2 ({cols}) SELECT {cols} FROM proposals")
-                conn.execute("DROP TABLE proposals")
-                conn.execute("ALTER TABLE proposals_v2 RENAME TO proposals")
-                for stmt in _statements(PROPOSALS_TRIGGERS) + _statements(V2_ADDITIONS):
-                    conn.execute(stmt)
+                for step in range(current, SCHEMA_VERSION):
+                    _STEPS[step](conn)
                 problems = conn.execute("PRAGMA foreign_key_check").fetchall()
                 if problems:
                     raise RuntimeError(f"foreign key check failed after migration: {problems[:3]}")
                 audit.record(conn, actor, "schema.migrated", "client_db",
-                             {"from": version, "to": SCHEMA_VERSION, "backup": backup.name})
+                             {"from": current, "to": SCHEMA_VERSION, "backup": backup.name})
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         finally:
             conn.execute("PRAGMA legacy_alter_table = OFF")

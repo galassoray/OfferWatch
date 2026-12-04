@@ -108,7 +108,8 @@ def parse_payload(raw: str | dict) -> dict:
     return json.loads(raw)
 
 
-def validate_journal_entry(payload: dict, chart: dict[str, Account]) -> ValidationResult:
+def validate_journal_entry(payload: dict, chart: dict[str, Account], lock_date: str | None = None) -> ValidationResult:
+    """``lock_date`` (YYYY-MM-DD): entries dated on or before it are rejected (period lock)."""
     errors: list[dict] = []
     if not isinstance(payload, dict):
         return ValidationResult(False, [{"code": "payload_type", "where": "", "message": "payload must be an object"}])
@@ -126,6 +127,10 @@ def validate_journal_entry(payload: dict, chart: dict[str, Account]) -> Validati
             raise ValueError
     except (TypeError, ValueError):
         errors.append({"code": "date_format", "where": "date", "message": "date must be YYYY-MM-DD"})
+
+    if entry_date and lock_date and entry_date <= lock_date:
+        errors.append({"code": "period_locked", "where": "date",
+                       "message": f"the books are locked through {lock_date}; use a date after {lock_date}"})
 
     memo = payload.get("memo", "")
     if not isinstance(memo, str):

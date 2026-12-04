@@ -271,3 +271,26 @@ def _record_approved_match(conn: sqlite3.Connection, proposal_id: int, match: di
                  {"proposal_id": proposal_id, "journal_line_id": match["journal_line_id"],
                   "line_ref": match["line_ref"], "amount_cents": match["amount_cents"]})
     return match_id
+
+
+def statement_line_status(conn: sqlite3.Connection, document_id: int) -> dict[str, dict]:
+    """Read-only: line_ref -> {"status": "matched" | "pending review", "proposal_id", "journal_line_id"}."""
+    out: dict[str, dict] = {}
+    for r in conn.execute("SELECT bank_line_ref, proposal_id, journal_line_id FROM bank_matches WHERE bank_document_id = ?",
+                          (document_id,)):
+        out[r["bank_line_ref"]] = {"status": "matched", "proposal_id": r["proposal_id"],
+                                   "journal_line_id": r["journal_line_id"]}
+    for r in conn.execute("SELECT id, payload FROM proposals WHERE kind = 'bank_match' AND status = 'pending'"):
+        p = json.loads(r["payload"])
+        bl = p.get("bank_line") if isinstance(p.get("bank_line"), dict) else {}
+        if bl.get("document_id") == document_id and str(bl.get("line_ref")) not in out:
+            out[str(bl.get("line_ref"))] = {"status": "pending review", "proposal_id": r["id"],
+                                            "journal_line_id": p.get("journal_line_id")}
+    return out
+
+
+def proposal_statuses(conn: sqlite3.Connection, ids: list[int]) -> dict[int, str]:
+    if not ids:
+        return {}
+    marks = ",".join("?" * len(ids))
+    return {r["id"]: r["status"] for r in conn.execute(f"SELECT id, status FROM proposals WHERE id IN ({marks})", ids)}

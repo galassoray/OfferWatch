@@ -1,4 +1,4 @@
-"""Bulk upload of proposed journal entries from a CSV file.
+"""Bulk upload of proposed journal entries from a CSV or Excel (.xlsx, first sheet) file.
 
 Columns (header names are case-insensitive):
     required  date, memo, account, debit, credit
@@ -17,6 +17,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -29,6 +30,7 @@ from private_ledger.entries.common import (
     describe_errors,
     normalize_date,
     read_chart,
+    read_lock,
     submit_user_entry,
 )
 from private_ledger.workspaces import Workspace
@@ -39,6 +41,9 @@ OPTIONAL = ("entry", "line_memo")
 MAX_ROWS = 5000
 MAX_BYTES = 5 * 1024 * 1024
 TEMPLATE_PATH = Path(__file__).resolve().parent.parent / "templates" / "journal_entry_template.csv"
+
+
+XLSX_TEMPLATE_PATH = TEMPLATE_PATH.with_suffix(".xlsx")
 
 
 class BulkUploadError(ValueError):
@@ -52,6 +57,26 @@ class EntryOutcome:
     memo: str
     proposal_id: int | None = None
     errors: list[str] = field(default_factory=list)
+
+    def problem_rows(self) -> list[tuple[str, str]]:
+        """One (where, problem) pair per error: a single row when the validator can say which line
+        is wrong, otherwise the entry's row range."""
+        out = []
+        for e in self.errors:
+            m = re.match(r"(?:CSV|Sheet) row (\d+): (.*)", e)
+            where, text = (f"row {m.group(1)}", m.group(2)) if m else (self.rows, re.sub(r"^entry: ", "", e))
+            if text == "date: date must be YYYY-MM-DD":
+                text = f"date '{self.date}' is not a valid date (use YYYY-MM-DD or M/D/YYYY)"
+            elif text.startswith("date: "):
+                text = text[len("date: "):]
+            text = re.sub(r"^debits ([\d,.]+) != credits ([\d,.]+)$",
+                          r"total debits \1 do not equal total credits \2", text)
+            out.append((where, text[:1].upper() + text[1:]))
+        # A bad amount also trips the one-side rule on the same row; that second message only confuses.
+        amount_rows = {w for w, t in out if t.startswith(("More than 2 decimal", "Not a number", "Amounts must",
+                                                          "Negative amounts", "Amount must", "Amount out of range"))}
+        return [(w, t) for w, t in out
+                if not (w in amount_rows and t == "Each line needs exactly one positive debit or credit")]
 
 
 @dataclass
@@ -76,7 +101,40 @@ def _decode(data: bytes) -> str:
     raise BulkUploadError("The file is not readable text. Save it from Excel as 'CSV UTF-8'.")
 
 
-def _read_rows(text: str) -> tuple[dict[str, str], list[tuple[int, dict[str, str]]]]:
+ALIASES = {"dr": "debit", "cr": "credit", "debit_amount": "debit", "credit_amount": "credit",
+           "account_code": "account", "acct": "account", "entry_no": "entry", "entry_number": "entry",
+           "je": "entry", "description": "memo", "line_description": "line_memo"}
+
+
+def _header_key(h) -> str:
+    key = str(h if h is not None else "").strip().lower().replace(" ", "_").replace("-", "_")
+    return ALIASES.get(key, key)
+
+
+def _tabulate(header: list, body) -> tuple[dict[str, int], list[tuple[int, dict[str, str]]]]:
+    """Shared by CSV and Excel: map columns, drop blank rows, keep spreadsheet row numbers."""
+    columns: dict[str, int] = {}
+    for i, h in enumerate(header):
+        columns.setdefault(_header_key(h), i)
+    missing = [c for c in REQUIRED if c not in columns]
+    if missing:
+        raise BulkUploadError(f"Missing column(s): {', '.join(missing)}. Expected: "
+                              f"{', '.join(REQUIRED)} (optional: {', '.join(OPTIONAL)}). "
+                              "Download the example template.")
+    rows = []
+    for row_no, raw in body:
+        if not any(str(cell).strip() for cell in raw):
+            continue
+        rows.append((row_no, {c: (str(raw[i]).strip() if i < len(raw) else "") for c, i in columns.items()}))
+        if len(rows) > MAX_ROWS:
+            raise BulkUploadError(f"More than {MAX_ROWS} rows; split the file.")
+    if not rows:
+        raise BulkUploadError("The file has a header but no rows.")
+    return columns, rows
+
+
+def _read_csv(data: bytes):
+    text = _decode(data)
     try:
         dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t")
     except csv.Error:
@@ -86,22 +144,49 @@ def _read_rows(text: str) -> tuple[dict[str, str], list[tuple[int, dict[str, str
         header = next(reader)
     except StopIteration:
         raise BulkUploadError("The file is empty.") from None
-    columns = {h.strip().lower().replace(" ", "_"): i for i, h in enumerate(header)}
-    missing = [c for c in REQUIRED if c not in columns]
-    if missing:
-        raise BulkUploadError(f"Missing column(s): {', '.join(missing)}. Expected: "
-                              f"{', '.join(REQUIRED)} (optional: {', '.join(OPTIONAL)}). "
-                              "Download the example template.")
-    rows = []
-    for row_no, raw in enumerate(reader, start=2):
-        if not any(cell.strip() for cell in raw):
-            continue
-        rows.append((row_no, {c: (raw[i].strip() if i < len(raw) else "") for c, i in columns.items()}))
-        if len(rows) > MAX_ROWS:
+    return _tabulate(header, ((n, raw) for n, raw in enumerate(reader, start=2)))
+
+
+def _cell_text(value) -> str:
+    """Excel cell -> text. Dates become YYYY-MM-DD; numbers keep their shortest exact form
+    (45.1 -> "45.1"; a formula result like 3.3333333333333335 stays as is and is then
+    rejected by the validator for having more than 2 decimals)."""
+    from datetime import date, datetime
+
+    if value is None:
+        return ""
+    if isinstance(value, datetime):
+        return value.date().isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, float):
+        return str(int(value)) if value.is_integer() else repr(value)
+    return str(value)
+
+
+def _read_xlsx(path: Path):
+    try:
+        from openpyxl import load_workbook
+    except ImportError:  # pragma: no cover - it is in requirements.txt
+        raise BulkUploadError("Excel support needs the openpyxl package (pip install -r requirements.txt).") from None
+    try:
+        wb = load_workbook(str(path), read_only=True, data_only=True)
+    except Exception as exc:
+        raise BulkUploadError(f"Could not open the Excel file ({type(exc).__name__}). Save it as .xlsx or CSV.") from None
+    try:
+        sheet = wb.worksheets[0]
+        it = sheet.iter_rows(values_only=True)
+        header = next(it, None)
+        if header is None:
+            raise BulkUploadError("The first sheet is empty.")
+        body = [(n, [_cell_text(v) for v in raw]) for n, raw in enumerate(it, start=2)]
+        if len(body) > MAX_ROWS * 2:
             raise BulkUploadError(f"More than {MAX_ROWS} rows; split the file.")
-    if not rows:
-        raise BulkUploadError("The file has a header but no rows.")
-    return columns, rows
+    finally:
+        wb.close()  # release the file handle (Windows cannot delete an open file)
+    return _tabulate(list(header), body)
 
 
 def _group(columns: dict, rows: list[tuple[int, dict]]) -> list[list[tuple[int, dict]]]:
@@ -146,8 +231,10 @@ def process_bulk_csv(ws: Workspace, path: Path, file_name: str, actor: str) -> B
         raise BulkUploadError(f"This exact file was already uploaded on {earlier['ts'][:19].replace('T', ' ')} UTC. "
                               "Nothing was queued again.")
 
-    columns, rows = _read_rows(_decode(data))
-    chart = read_chart(ws)
+    is_xlsx = data[:4] == b"PK\x03\x04" or name.lower().endswith(".xlsx")
+    columns, rows = _read_xlsx(path) if is_xlsx else _read_csv(data)
+    where = "Sheet row" if is_xlsx else "CSV row"
+    chart, lock = read_chart(ws), read_lock(ws)
     result = BulkResult(name, digest)
 
     for group in _group(columns, rows):
@@ -170,9 +257,9 @@ def process_bulk_csv(ws: Workspace, path: Path, file_name: str, actor: str) -> B
             lines.append(line)
         payload = {"date": normalize_date(first["date"]), "memo": first["memo"], "lines": lines}
 
-        check = validate_journal_entry(payload, chart)  # pre-check: invalid entries are not queued
+        check = validate_journal_entry(payload, chart, lock)  # pre-check: invalid entries are not queued
         if not check.ok:
-            names = {i: f"CSV row {row_no}" for i, (row_no, _) in enumerate(group, start=1)}
+            names = {i: f"{where} {row_no}" for i, (row_no, _) in enumerate(group, start=1)}
             outcome.errors = describe_errors(check.errors, names)
             result.rejected.append(outcome)
             continue

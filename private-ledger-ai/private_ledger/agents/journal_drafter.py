@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 
 from private_ledger.agents.proposals import submit_journal_entry_proposal
 from private_ledger.controls import audit
+from private_ledger.controls.period import get_period_lock
 from private_ledger.controls.validation import Account, validate_journal_entry
 from private_ledger.db import transaction
 from private_ledger.rag.answer import Source, retrieve
@@ -195,7 +196,12 @@ def run_journal_drafter(
         sources = retrieve(ws, store, embedder, instruction, k)
         if not sources:
             raise _Decline("no relevant documents were found for this client")
-        result = _draft_and_submit(ws, instruction, sources, read_chart(ws), complete)
+        conn = ws.connect()
+        try:
+            lock = get_period_lock(conn)
+        finally:
+            conn.close()
+        result = _draft_and_submit(ws, instruction, sources, read_chart(ws), complete, lock)
     except _Decline as exc:
         result = AgentResult("declined", f"No proposal made: {exc}", errors=exc.errors)
     except Exception as exc:  # Ollama down, index mismatch, ... -> report, never half-submit
@@ -206,7 +212,7 @@ def run_journal_drafter(
 
 
 def _draft_and_submit(ws: Workspace, instruction: str, sources: list[Source],
-                      chart: dict[str, Account], complete: CompleteFn) -> AgentResult:
+                      chart: dict[str, Account], complete: CompleteFn, lock: str | None = None) -> AgentResult:
     messages = build_messages(instruction, sources, chart)
     errors: list[dict] = []
     for attempt in range(1, MAX_ATTEMPTS + 1):
@@ -224,7 +230,7 @@ def _draft_and_submit(ws: Workspace, instruction: str, sources: list[Source],
         citations = resolve_citations(reply, sources)
 
         # Read-only self-check with the same pure validator the queue uses.
-        check = validate_journal_entry(payload, chart)
+        check = validate_journal_entry(payload, chart, lock)
         if check.ok:
             proposal_id = submit_journal_entry_proposal(ws, AGENT_NAME, payload, rationale.strip()[:1000], citations)
             return AgentResult("proposed", f"Proposal {proposal_id} queued for human review.",

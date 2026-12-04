@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from private_ledger.controls import review_queue
+from private_ledger.controls.period import get_period_lock
 from private_ledger.controls.validation import Account, validate_journal_entry
 from private_ledger.workspaces import Workspace
 
@@ -19,6 +20,14 @@ def read_chart(ws: Workspace) -> dict[str, Account]:
     try:
         return {r["code"]: Account(r["code"], r["name"], r["type"], bool(r["active"]))
                 for r in conn.execute("SELECT code, name, type, active FROM accounts ORDER BY code")}
+    finally:
+        conn.close()
+
+
+def read_lock(ws: Workspace) -> str | None:
+    conn = ws.connect()
+    try:
+        return get_period_lock(conn)
     finally:
         conn.close()
 
@@ -78,7 +87,7 @@ def submit_user_entry(ws: Workspace, source: str, payload: dict, rationale: str)
     """Pre-check with the pure validator; queue only if valid. Approval re-validates regardless."""
     if not source.startswith("user:"):
         raise ValueError("user entries must have a 'user:' source")
-    check = validate_journal_entry(payload, read_chart(ws))
+    check = validate_journal_entry(payload, read_chart(ws), read_lock(ws))
     if not check.ok:
         return SubmitResult(None, check.errors)
     conn = ws.connect()

@@ -1,0 +1,13 @@
+entry,date,memo,account,debit,credit,line_memo
+1,2026-04-01,Office supplies (valid),6000,45.10,,Staples receipt
+1,2026-04-01,Office supplies (valid),1000,,45.10,
+2,2026-04-02,Bank fee (valid),6100,25.00,,
+2,2026-04-02,Bank fee (valid),1000,,25.00,
+3,2026-04-03,Unbalanced (invalid),6200,"2,000.00",,
+3,2026-04-03,Unbalanced (invalid),1000,,"1,900.00",
+4,2026-04-04,Unknown account (invalid),7777,10.00,,
+4,2026-04-04,Unknown account (invalid),1000,,10.00,
+5,2026-04-05,Both sides on one line (invalid),6000,5.00,5.00,
+5,2026-04-05,Both sides on one line (invalid),1000,,5.00,
+6,2026-02-30,Impossible date (invalid),6000,5.00,,
+6,2026-02-30,Impossible date (invalid),1000,,5.00,

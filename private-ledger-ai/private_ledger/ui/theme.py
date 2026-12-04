@@ -43,6 +43,14 @@ CSS = """
 .pla-note { font-size:.85rem; opacity:.8; }
 #pla-theme-btn { max-width: 140px; }
 #pla-create-btn { align-self: flex-end; max-height: 44px; margin-bottom: 10px; }
+.pla-balance { font-size:1.05rem; font-weight:600; padding:10px 14px; border-radius:8px; border:2px solid; }
+.pla-balance-balanced { color:#166534; background:#dcfce7; border-color:#16a34a; }
+.pla-balance-unbalanced, .pla-balance-invalid { color:#991b1b; background:#fee2e2; border-color:#dc2626; }
+.pla-balance-empty { color:var(--body-text-color-subdued); background:var(--background-fill-secondary);
+                     border-color:var(--border-color-primary); font-weight:500; }
+.dark .pla-balance-balanced { color:#bbf7d0; background:#14532d; }
+.dark .pla-balance-unbalanced, .dark .pla-balance-invalid { color:#fecaca; background:#7f1d1d; }
+.pla-issues ul { margin-top:2px; }
 footer { display:none !important; }
 """
 

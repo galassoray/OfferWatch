@@ -9,7 +9,7 @@ from pathlib import Path
 
 import gradio as gr
 
-from private_ledger.controls import audit, ledger, reconciliation, review_queue
+from private_ledger.controls import audit, ledger, period, reconciliation, review_queue
 from private_ledger.entries import bulk_csv, form
 from private_ledger.entries import common as entries_common
 from private_ledger.entries.form import MAX_FORM_LINES
@@ -17,6 +17,8 @@ from private_ledger.entries.quick_text import QuickEntryError, parse_quick_entry
 from private_ledger.ingest.loaders import SUPPORTED
 from private_ledger.ingest.pipeline import list_documents
 from private_ledger.services import Services
+from private_ledger.reports import reconciliation as recon_report
+from private_ledger.ui.review_view import proposal_summary_md
 from private_ledger.ui.theme import CSS, HEAD_JS, TOGGLE_JS, build_theme
 from private_ledger.workspaces import WorkspaceError
 
@@ -24,10 +26,11 @@ DOC_HEADERS = ["ID", "File", "Type", "Pages/rows", "Chunks", "Status", "Uploaded
 QUEUE_HEADERS = ["ID", "Created (UTC)", "Source", "Kind", "Status", "Valid", "Date", "Memo", "Amount"]
 EXC_HEADERS = ["Date", "Description", "Amount", "Reason", "Where"]
 OUT_HEADERS = ["Entry", "Date", "Memo", "Amount"]
+PREV_HEADERS = ["Date", "Description", "Amount", "Status", "Proposal"]
 RECON_PROPOSAL_HEADERS = ["Proposal", "Date", "Description", "Amount", "Journal entry"]
 AUDIT_HEADERS = ["#", "Time (UTC)", "Actor", "Action", "Target", "Details"]
 TB_HEADERS = ["Account", "Name", "Type", "Debits", "Credits"]
-BULK_HEADERS = ["Rows", "Date", "Memo", "Problems"]
+BULK_HEADERS = ["Row(s)", "Entry date", "Entry memo", "Problem"]
 MANUAL_EXAMPLE = json.dumps({
     "date": "2026-03-31",
     "memo": "March bank service fee",
@@ -193,7 +196,15 @@ def build_app(services: Services) -> gr.Blocks:
                for e in r.exceptions]
         outs = [[o["journal_entry_id"], o["date"], o["memo"], o["amount"]] for o in r.outstanding]
         props = [[p["proposal_id"], p["date"], p["description"], p["amount"], p["journal_entry_id"]] for p in r.proposals]
-        return "\n".join(lines), props, exc, outs, queue_table(client_id, show_all), audit_table(client_id)
+        prev = [[a["date"], a["description"], a["amount"], a["status"], a.get("proposal_id") or ""] for a in r.already]
+        report = gr.DownloadButton(visible=False)
+        if r.status == "completed":
+            path = recon_report.export_report(services.workspace(client_id), r, services.actor,
+                                              services.settings.upload_tmp_dir / "reports")
+            report = gr.DownloadButton(value=str(path), visible=True, label=f"Download reconciliation report ({path.name})")
+            lines.append("- The report (CSV) has also been saved in this client's folder and noted in the audit trail.")
+        return ("\n".join(lines), props, exc, outs, gr.Dataframe(value=prev, visible=bool(prev)), report,
+                queue_table(client_id, show_all), audit_table(client_id))
 
     def exception_to_drafter(evt: gr.SelectData):
         row = evt.row_value or []
@@ -291,48 +302,32 @@ def build_app(services: Services) -> gr.Blocks:
                          f"```text\n{snippet}{'…' if len(src.text) > 600 else ''}\n```")
         return "\n\n".join(parts)
 
-    def voucher_md(client_id, payload) -> str:
-        """Plain table of a proposed entry for reviewers (display only)."""
-        names = {code: acc.name for code, acc in entries_common.read_chart(services.workspace(client_id)).items()}
-        cell = lambda v: html.escape(str(v if v is not None else "")).replace("|", "\\|")
-        out = [f"\n\n**{cell(payload.get('date', ''))} · {cell(payload.get('memo', ''))}**\n",
-               "| Account | Name | Debit | Credit | Line memo |", "|---|---|--:|--:|---|"]
-        for line in payload.get("lines") or []:
-            if not isinstance(line, dict):
-                continue
-            code = str(line.get("account", ""))
-            out.append(f"| {cell(code)} | {cell(names.get(code, '(not in chart)'))} | {cell(line.get('debit', ''))} | "
-                       f"{cell(line.get('credit', ''))} | {cell(line.get('memo', ''))} |")
-        return "\n".join(out)
-
     def load_proposal(client_id, proposal_id):
         if not client_id or not proposal_id:
             return None, ""
-        conn = services.workspace(client_id).connect()
+        ws = services.workspace(client_id)
+        conn = ws.connect()
         try:
-            row = review_queue.get_proposal(conn, int(proposal_id))
+            row = dict(review_queue.get_proposal(conn, int(proposal_id)))
+            ledger_line = None
+            if row["kind"] == "bank_match":
+                line_id = json.loads(row["payload"]).get("journal_line_id")
+                found = conn.execute(
+                    "SELECT l.entry_id, l.line_no, l.debit_cents, l.credit_cents, e.entry_date, e.memo "
+                    "FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id WHERE l.id = ?",
+                    (line_id if isinstance(line_id, int) else -1,)).fetchone()
+                ledger_line = dict(found) if found else None
         except review_queue.ReviewError as exc:
             raise _err(exc)
         finally:
             conn.close()
-        validation = json.loads(row["validation"] or "{}")
         detail = {
-            "id": row["id"], "status": row["status"], "source": row["source"],
-            "kind": row["kind"],
-            ("proposed_match" if row["kind"] == "bank_match" else "proposed_entry"): json.loads(row["payload"]),
-            "rationale": row["rationale"],
-            "citations": json.loads(row["citations"]),
+            "id": row["id"], "status": row["status"], "source": row["source"], "kind": row["kind"],
+            "payload": json.loads(row["payload"]), "rationale": row["rationale"],
+            "citations": json.loads(row["citations"]), "validation": json.loads(row["validation"] or "{}"),
             "decided_by": row["decided_by"], "decided_at": row["decided_at"], "note": row["decision_note"],
         }
-        voucher = ""
-        if row["kind"] == "journal_entry":
-            voucher = voucher_md(client_id, json.loads(row["payload"]))
-        if validation.get("ok"):
-            vmsg = "✅ Passes deterministic validation (re-checked again at approval)."
-        else:
-            vmsg = "❌ Fails validation. It cannot be approved:\n" + "\n".join(
-                f"- `{e['code']}` {e.get('where', '')}: {e['message']}" for e in validation.get("errors", []))
-        return detail, vmsg + voucher
+        return detail, proposal_summary_md(row, entries_common.read_chart(ws), ledger_line)
 
     def decide(client_id, proposal_id, reviewer, note, approve: bool, show_all):
         if not client_id or not proposal_id:
@@ -391,23 +386,55 @@ def build_app(services: Services) -> gr.Blocks:
             cleared += [None, "", "", ""] if i >= new else [gr.skip()] * 4
         return [new, *rows, *cleared]
 
-    def live_totals(count, *vals):
-        return form.totals_text(_rows(count, vals))
+    def live_check(client_id, entry_date, memo, who, count, *vals):
+        """Runs on every edit: balance badge, plain-language problems (real validator), and
+        typed account codes expanded to "code - name"."""
+        rows = _rows(count, vals)
+        badge = form.balance_html(rows)
+        no_change = [gr.skip()] * MAX_FORM_LINES
+        typed = any(str(v or "").strip() for row in rows for v in row) or str(memo or "").strip()
+        if not client_id or not typed:
+            return [badge, "", *no_change]
+        ws = services.workspace(client_id)
+        chart = entries_common.read_chart(ws)
+        expand = []
+        for i in range(MAX_FORM_LINES):
+            raw = str(vals[i * 4] or "").strip()
+            expand.append(f"{raw} - {chart[raw].name}" if raw in chart else gr.skip())
+        payload = form.build_payload(entry_date, memo, rows)
+        problems = form.form_problems(payload, chart, entries_common.read_lock(ws))
+        if not str(who or "").strip():
+            problems.append("Enter your name or initials in Proposed by.")
+        if not problems:
+            return [badge, "✅ **Ready.** This entry passes every check. Click **Add to review queue**.", *expand]
+        return [badge, "**Before you can submit:**\n" + "\n".join(f"- {html.escape(p)}" for p in problems), *expand]
 
-    def fill_from_text(text, count, *vals):
+    def lock_note(client_id):
+        if not client_id:
+            return ""
+        lock = entries_common.read_lock(services.workspace(client_id))
+        return f"🔒 Books are locked through **{lock}**. Entries must be dated after it." if lock else ""
+
+    def fill_from_text(client_id, text, count, *vals):
         try:
             q = parse_quick_entry(text)
         except QuickEntryError as exc:  # leave the form exactly as it is
-            return [f"⚠️ {html.escape(str(exc))}"] + [gr.skip()] * (3 + MAX_FORM_LINES + 4 * MAX_FORM_LINES + 1)
+            return [f"⚠️ {html.escape(str(exc))}"] + [gr.skip()] * (3 + MAX_FORM_LINES + 4 * MAX_FORM_LINES)
         new = max(2, len(q.lines))
+        labels = {}
+        if client_id:  # show "6100 - Bank and merchant fees" rather than a bare code
+            labels = {c: f"{c} - {a.name}" for c, a in entries_common.read_chart(services.workspace(client_id)).items()}
         values = []
         for i in range(MAX_FORM_LINES):
-            values += list(q.lines[i]) if i < len(q.lines) else [None, "", "", ""]
+            if i < len(q.lines):
+                acct, dr, cr, lm = q.lines[i]
+                values += [labels.get(acct, acct), dr, cr, lm]
+            else:
+                values += [None, "", "", ""]
         msg = (f"✅ Filled {len(q.lines)} line(s) from your text. Check the form, then click **Add to review queue**."
                + ("" if q.date else " No date was given: pick one."))
         rows = [gr.Row(visible=i < new) for i in range(MAX_FORM_LINES)]
-        totals_md = form.totals_text(q.lines)
-        return [msg, q.date or gr.skip(), q.memo or gr.skip(), new, *rows, *values, totals_md]
+        return [msg, q.date or gr.skip(), q.memo or gr.skip(), new, *rows, *values]
 
     def submit_form(client_id, entry_date, memo, who, count, show_all, *vals):
         if not client_id:
@@ -420,16 +447,20 @@ def build_app(services: Services) -> gr.Blocks:
         ws = services.workspace(client_id)
         result = entries_common.submit_user_entry(ws, f"user:{who}", payload,
                                                   f"Entered with the journal entry form by {who}")
+        keep = [gr.skip()] * (3 + MAX_FORM_LINES + 4 * MAX_FORM_LINES)
         if not result.queued:
             problems = "\n".join(f"- {html.escape(p)}" for p in entries_common.describe_errors(result.errors))
-            return [f"❌ Not queued. Fix these and try again:\n{problems}", gr.skip(), gr.skip(), gr.skip()]
-        msg = f"✅ Queued as proposal **{result.proposal_id}** for review. It is loaded in the review form above."
-        return [msg, queue_table(client_id, show_all), audit_table(client_id), result.proposal_id]
+            return [f"❌ Not queued. Fix these and try again:\n{problems}", gr.skip(), gr.skip(), gr.skip(), *keep]
+        msg = (f"✅ Queued as proposal **{result.proposal_id}** for review (loaded in the review form above). "
+               "The form has been cleared for the next entry.")
+        return [msg, queue_table(client_id, show_all), audit_table(client_id), result.proposal_id, *_blank_form()]
+
+    def _blank_form():
+        rows = [gr.Row(visible=i < 2) for i in range(MAX_FORM_LINES)]
+        return [None, "", 2, *rows, *([None, "", "", ""] * MAX_FORM_LINES)]
 
     def clear_form():
-        rows = [gr.Row(visible=i < 2) for i in range(MAX_FORM_LINES)]
-        values = [None, "", "", ""] * MAX_FORM_LINES
-        return [None, "", 2, *rows, *values, form.totals_text([]), ""]
+        return [*_blank_form(), ""]
 
     def upload_bulk(client_id, file, show_all):
         if not client_id:
@@ -449,11 +480,33 @@ def build_app(services: Services) -> gr.Blocks:
                 pass
         ids = ", ".join(str(o.proposal_id) for o in result.queued)
         msg = f"{'✅' if not result.rejected else '⚠️'} {html.escape(result.summary)}"
+        if result.rejected:
+            msg += " Fix the rows listed below and upload just those entries again."
         if ids:
             msg += f" Queued proposal IDs: {ids}."
-        rejected = [[o.rows, o.date, o.memo, "; ".join(o.errors)] for o in result.rejected]
+        rejected = [[where, o.date, o.memo, problem] for o in result.rejected for where, problem in o.problem_rows()]
         return (msg, gr.Dataframe(value=rejected, visible=bool(rejected)),
                 queue_table(client_id, show_all), audit_table(client_id))
+
+    def lock_status_md(client_id):
+        if not client_id:
+            return ""
+        lock = entries_common.read_lock(services.workspace(client_id))
+        return f"🔒 Books are locked through **{lock}**." if lock else "🔓 No period lock is set."
+
+    def change_lock(client_id, new_date, who, reason, clear: bool):
+        if not client_id:
+            raise gr.Error("Select a client first.")
+        if not clear and not new_date:
+            raise gr.Error("Pick the last date to lock.")
+        conn = services.workspace(client_id).connect()
+        try:
+            period.set_period_lock(conn, None if clear else new_date, who, reason)
+        except period.PeriodLockError as exc:
+            raise _err(exc)
+        finally:
+            conn.close()
+        return lock_status_md(client_id), lock_note(client_id), audit_table(client_id), ""
 
     def propose_manual(client_id, raw, proposed_by, show_all):
         if not client_id:
@@ -551,14 +604,28 @@ def build_app(services: Services) -> gr.Blocks:
                     pid = gr.Number(label="Proposal ID", value=None, precision=0, minimum=1)
                     reviewer = gr.Textbox(label="Reviewer (name or initials)", placeholder="required")
                     note = gr.Textbox(label="Decision note", placeholder="optional")
-                vstatus = gr.Markdown()
-                detail = gr.JSON(label="Proposal detail")
+                vstatus = gr.Markdown(elem_classes="pla-summary")
+                with gr.Accordion("Raw proposal data (JSON, for auditors)", open=False):
+                    detail = gr.JSON(label="Proposal detail")
                 with gr.Row():
                     approve_btn = gr.Button("Approve", variant="primary")
                     reject_btn = gr.Button("Reject", variant="stop")
                 decision_msg = gr.Markdown()
                 with gr.Accordion("Ledger: trial balance (posted entries only)", open=False):
                     tb = gr.Dataframe(headers=TB_HEADERS, value=[], interactive=False)
+                with gr.Accordion("Period lock (close the books)", open=False):
+                    gr.Markdown("No journal entry dated **on or before** the lock date can be queued as valid, "
+                                "approved or posted. Posted entries stay immutable either way. Moving the lock "
+                                "earlier or clearing it needs a reason; every change is in the audit trail.",
+                                elem_classes="pla-note")
+                    lock_status = gr.Markdown()
+                    with gr.Row():
+                        lock_date = gr.DateTime(label="Lock entries on or before", include_time=False, type="string")
+                        lock_by = gr.Textbox(label="Your name or initials")
+                        lock_reason = gr.Textbox(label="Reason (required to unlock or move earlier)")
+                    with gr.Row():
+                        lock_set_btn = gr.Button("Set lock date", variant="primary")
+                        lock_clear_btn = gr.Button("Clear lock")
                 with gr.Accordion("New journal entry", open=True):
                     gr.Markdown("Fill in the entry like a journal voucher: one row per account, an amount in "
                                 "**Debit** or **Credit**. It goes to the queue above as a pending proposal; "
@@ -569,6 +636,7 @@ def build_app(services: Services) -> gr.Blocks:
                             placeholder="Debit 6100 25.00, Credit 1000 25.00, memo: Monthly service fee, date: 2026-04-28")
                         quick_btn = gr.Button("Fill form from text", scale=1)
                     quick_msg = gr.Markdown()
+                    form_lock = gr.Markdown()
                     with gr.Row():
                         form_date = gr.DateTime(label="Date", include_time=False, type="string", scale=1)
                         form_memo = gr.Textbox(label="Memo", placeholder="e.g. Monthly bank service fee", scale=2)
@@ -577,8 +645,8 @@ def build_app(services: Services) -> gr.Blocks:
                     for i in range(MAX_FORM_LINES):
                         with gr.Row(visible=i < 2) as row:
                             first = i == 0
-                            acct = gr.Dropdown(label="Account", show_label=first, choices=[], value=None,
-                                               allow_custom_value=True, filterable=True, scale=3)
+                            acct = gr.Dropdown(label="Account (pick, or type a code)", show_label=first, choices=[],
+                                               value=None, allow_custom_value=True, filterable=True, scale=3)
                             dr = gr.Textbox(label="Debit", show_label=first, placeholder="0.00", scale=1)
                             cr = gr.Textbox(label="Credit", show_label=first, placeholder="0.00", scale=1)
                             lm = gr.Textbox(label="Line memo (optional)", show_label=first, scale=2)
@@ -588,20 +656,23 @@ def build_app(services: Services) -> gr.Blocks:
                     with gr.Row():
                         add_line_btn = gr.Button("+ Add line", size="sm", scale=0)
                         remove_line_btn = gr.Button("− Remove last line", size="sm", scale=0)
-                        totals = gr.Markdown(form.totals_text([]))
+                    balance = gr.HTML(form.balance_html([]))
+                    form_issues = gr.Markdown(elem_classes="pla-issues")
                     with gr.Row():
                         form_submit = gr.Button("Add to review queue", variant="primary")
                         form_clear = gr.Button("Clear form")
                     form_msg = gr.Markdown()
 
-                gr.Markdown("**Bulk upload.** One row per journal line with columns `date, memo, account, debit, "
-                            "credit` (optional `entry`, `line_memo`). Valid entries are queued as pending "
-                            "proposals from `user:bulk-upload`; invalid ones are listed below and not queued.",
+                gr.Markdown("**Bulk upload (CSV or Excel).** One row per journal line with columns `entry, date, "
+                            "memo, account, debit, credit, line_memo` (`entry` and `line_memo` are optional; "
+                            "Excel: first sheet). Valid entries are queued as pending proposals from "
+                            "`user:bulk-upload`; invalid ones are listed below by row and are **not** queued.",
                             elem_classes="pla-note")
                 with gr.Row():
-                    bulk_upload = gr.UploadButton("Upload journal entries (CSV)", file_types=[".csv"],
+                    bulk_upload = gr.UploadButton("Upload journal entries (CSV or Excel)", file_types=[".csv", ".xlsx"],
                                                   file_count="single", variant="primary")
-                    gr.DownloadButton("Download example CSV template", value=str(bulk_csv.TEMPLATE_PATH))
+                    gr.DownloadButton("Download CSV template", value=str(bulk_csv.TEMPLATE_PATH))
+                    gr.DownloadButton("Download Excel template", value=str(bulk_csv.XLSX_TEMPLATE_PATH))
                 bulk_msg = gr.Markdown()
                 bulk_rejected = gr.Dataframe(headers=BULK_HEADERS, value=[], interactive=False, wrap=True,
                                              label="Rejected entries (not queued)", visible=False)
@@ -631,6 +702,9 @@ def build_app(services: Services) -> gr.Blocks:
                 recon_copy = gr.Markdown()
                 recon_out = gr.Dataframe(headers=OUT_HEADERS, value=[], interactive=False,
                                          label="Ledger items in the statement period not on the statement (outstanding)")
+                recon_prev = gr.Dataframe(headers=PREV_HEADERS, value=[], interactive=False, visible=False,
+                                          label="Statement lines matched earlier or awaiting review")
+                recon_dl = gr.DownloadButton("Download reconciliation report", visible=False, variant="primary")
 
             with gr.Tab("Audit trail") as audit_tab:
                 gr.Markdown("Append-only and hash-chained. Edits made to the database outside the app are detected "
@@ -663,22 +737,34 @@ def build_app(services: Services) -> gr.Blocks:
         show_all.change(lambda c, a: queue_table(c, a), [client, show_all], [queue])
         pid.change(load_proposal, [client, pid], [detail, vstatus])
         approve_btn.click(lambda c, p, r, n, a: decide(c, p, r, n, True, a),
-                          [client, pid, reviewer, note, show_all], [decision_msg, queue, tb, audit_df])
+                          [client, pid, reviewer, note, show_all], [decision_msg, queue, tb, audit_df]
+                          ).then(load_proposal, [client, pid], [detail, vstatus])
         reject_btn.click(lambda c, p, r, n, a: decide(c, p, r, n, False, a),
-                         [client, pid, reviewer, note, show_all], [decision_msg, queue, tb, audit_df])
+                         [client, pid, reviewer, note, show_all], [decision_msg, queue, tb, audit_df]
+                         ).then(load_proposal, [client, pid], [detail, vstatus])
 
         agent_btn.click(draft_with_agent, [client, agent_task, show_all], [agent_msg, queue, audit_df, pid])
         agent_task.submit(draft_with_agent, [client, agent_task, show_all], [agent_msg, queue, audit_df, pid])
         form_outputs = [form_date, form_memo, line_count, *line_rows, *line_inputs]
         add_line_btn.click(lambda c: change_lines(c, +1), [line_count], [line_count, *line_rows, *line_inputs])
         remove_line_btn.click(lambda c: change_lines(c, -1), [line_count], [line_count, *line_rows, *line_inputs])
-        for box in line_inputs:
-            box.change(live_totals, [line_count, *line_inputs], [totals])
-        quick_btn.click(fill_from_text, [quick_text, line_count, *line_inputs], [quick_msg, *form_outputs, totals])
-        quick_text.submit(fill_from_text, [quick_text, line_count, *line_inputs], [quick_msg, *form_outputs, totals])
+        # One listener for every field, coalesced: the badge and problems follow typing without flooding the queue.
+        gr.on([box.change for box in [form_date, form_memo, form_by, *line_inputs]], live_check,
+              [client, form_date, form_memo, form_by, line_count, *line_inputs], [balance, form_issues, *line_inputs[0::4]],
+              trigger_mode="always_last", queue=False, show_progress="hidden")
+        quick_btn.click(fill_from_text, [client, quick_text, line_count, *line_inputs], [quick_msg, *form_outputs])
+        quick_text.submit(fill_from_text, [client, quick_text, line_count, *line_inputs], [quick_msg, *form_outputs])
         form_submit.click(submit_form, [client, form_date, form_memo, form_by, line_count, show_all, *line_inputs],
-                          [form_msg, queue, audit_df, pid])
-        form_clear.click(clear_form, None, [*form_outputs, totals, form_msg])
+                          [form_msg, queue, audit_df, pid, *form_outputs])
+        form_clear.click(clear_form, None, [*form_outputs, form_msg])
+        client.change(lock_note, [client], [form_lock])
+        client.change(lock_status_md, [client], [lock_status])
+        review_tab.select(lock_status_md, [client], [lock_status])
+        lock_set_btn.click(lambda c, d, w, r: change_lock(c, d, w, r, False), [client, lock_date, lock_by, lock_reason],
+                           [lock_status, form_lock, audit_df, lock_reason])
+        lock_clear_btn.click(lambda c, d, w, r: change_lock(c, d, w, r, True), [client, lock_date, lock_by, lock_reason],
+                             [lock_status, form_lock, audit_df, lock_reason])
+        review_tab.select(lock_note, [client], [form_lock])
         client.change(entry_accounts, [client], line_inputs[0::4])
         review_tab.select(entry_accounts, [client], line_inputs[0::4])
         bulk_upload.upload(upload_bulk, [client, bulk_upload, show_all], [bulk_msg, bulk_rejected, queue, audit_df])
@@ -686,7 +772,7 @@ def build_app(services: Services) -> gr.Blocks:
         recon_tab.select(recon_choices, [client], [recon_doc, recon_acct])
         client.change(recon_choices, [client], [recon_doc, recon_acct])
         recon_btn.click(run_recon, [client, recon_doc, recon_acct, show_all],
-                        [recon_msg, recon_props, recon_exc, recon_out, queue, audit_df])
+                        [recon_msg, recon_props, recon_exc, recon_out, recon_prev, recon_dl, queue, audit_df])
         recon_exc.select(exception_to_drafter, None, [agent_task, recon_copy])
         review_tab.select(lambda c, a: (queue_table(c, a), trial_balance_table(c)), [client, show_all], [queue, tb])
         audit_tab.select(audit_table, [client], [audit_df])
