@@ -12,9 +12,11 @@ This first vertical slice lets you:
 4. ask questions over that client's documents, with **citations** to file and page or row;
 5. ask the **journal-drafter agent** to propose a journal entry from the client's documents,
    with a rationale and citations;
-6. use a **human review queue**, the only path to the ledger, backed by a deterministic
-   double-entry validator and an immutable ledger;
-7. view a **hash-chained audit trail** and verify it.
+6. run the **reconciliation-matcher agent** to match a bank statement against the posted
+   lines of a cash account, with exceptions and outstanding items listed;
+7. use a **human review queue**, the only path to the ledger and to recorded bank matches,
+   backed by deterministic validators and an immutable ledger;
+8. view a **hash-chained audit trail** and verify it.
 
 It runs fully offline once the models have been pulled.
 
@@ -127,10 +129,12 @@ private_ledger/
   rag/                       embedder adapter, per-client Chroma store, cited Q&A
   agents/proposals.py        the ONLY ledger-affecting API agents get: submit to review queue
   agents/journal_drafter.py  agent: retrieve sources -> draft entry -> self-check -> submit proposal
+  agents/reconciliation_matcher.py  agent: read statement -> deterministic matching -> submit bank_match proposals
   controls/                  DETERMINISTIC LAYER (never imports llm/rag/agents)
     validation.py            pure double-entry validator
     review_queue.py          enqueue / approve / reject (approve re-validates + posts atomically)
     ledger.py                chart of accounts, private post function, trial balance
+    reconciliation.py        bank-match validator, read-only cash-line views, private match writer
     audit.py                 append-only, SHA-256 hash-chained audit log
   services.py, ui/           Gradio app (light/dark toggle), wiring
 ```
@@ -206,6 +210,61 @@ who triggered it, the instruction, the sources shown, the citations used and the
 Document text is treated as untrusted: a malicious document can at worst produce a wrong
 *proposal*, which a human must still approve.
 
+### The reconciliation-matcher agent
+
+On the **Bank reconciliation** tab, pick a statement document and a cash account, then click
+**Run matching**. The model reads; code matches:
+
+1. **Statement lines.**
+   - **CSV statements** are parsed deterministically from the indexed chunks: every row is
+     read, with exact amounts. A single `Amount` column or a `Debit`/`Credit`
+     (`Withdrawal`/`Deposit`) pair both work. Slash dates are read as US month/day/year
+     unless that is impossible.
+   - **PDF or text statements** are read by the local model, constrained to a JSON schema.
+     Every line it returns is **verified in code**: the amount must literally appear in the
+     chunk it cites, or the line becomes an exception ("not verifiable"). If the statement
+     shows opening and closing balances, code checks that opening + lines = closing and
+     reports whether the extraction is complete.
+2. **Ledger side:** posted lines on the chosen cash account, read through read-only functions
+   in `controls/reconciliation.py`. Lines already matched, or with a match pending review,
+   are skipped.
+3. **Matching is deterministic code:**
+   - the amount must be equal in cents, in the same direction (a withdrawal matches a credit
+     to cash, a deposit a debit), within 10 days;
+   - the closest date wins, then the closest description;
+   - **ties are flagged as "ambiguous", never guessed**.
+4. **Output:**
+   - each match is self-checked with the validator, then submitted through
+     `agents/proposals.py` as a **`bank_match`** proposal (`agent:reconciliation-matcher`),
+     with a rationale and two citations: the statement chunk and row or page, and the journal
+     entry and line;
+   - unmatched statement lines are listed as **exceptions**. Selecting one copies it into the
+     journal-drafter, so a missing entry also goes through review;
+   - posted cash lines in the statement period that are not on the statement are listed as
+     **outstanding items**.
+
+Approving a `bank_match` re-runs the validator against fresh database state. That checks:
+- a posted line on that account with the same signed amount, within the date window;
+- the amount appears in the cited chunk of that document;
+- neither side is already matched.
+
+It then writes one row to `bank_matches` and **never creates or changes ledger entries**.
+SQLite triggers re-check the approval, the kind, the posted status, the account, the amount
+and the side, and make matches immutable. One more trigger guarantees that an approved
+`bank_match` proposal can never be used to post a journal entry.
+
+### Schema v2 migration
+
+Adding the `bank_match` proposal kind widened one database constraint. When a client
+created by an earlier version is first opened:
+1. the database is copied to `client.sqlite3.v1-backup-<timestamp>`;
+2. in one transaction, the `proposals` table is rebuilt (SQLite's documented procedure) with
+   its five triggers recreated from identical text, and the new table and triggers are added;
+3. the migration is recorded as a `schema.migrated` audit event.
+
+Existing proposals, posted entries and the audit chain are preserved, and every v1 rule is
+still enforced. `tests/test_migration.py` checks this against a frozen copy of the v1 schema.
+
 ### Audit trail
 
 Every workspace creation, upload, parse, index, chat answer, proposal and decision appends
@@ -233,7 +292,8 @@ python -m pytest
 ```
 
 The tests use a fake embedder and a fake chat model, so they need neither Ollama nor a
-GPU. They cover the agent's inability to bypass the queue, the validator, the database triggers, tamper detection, workspace
+GPU. They cover both agents' inability to bypass the queue, the bank-match triggers, the v1 → v2
+migration, the validator, the database triggers, tamper detection, workspace
 isolation, PDF/CSV ingestion and citations, recovery when Ollama is down, the
 embedding-model mismatch check, the Ollama client, the network guard and the layering
 rules.
@@ -248,6 +308,14 @@ rules.
   (e.g. every line of a statement), duplicate detection against already-posted entries and
   learning from past approvals are not built yet. Small local models will sometimes decline
   or pick the wrong account, which is why every draft goes through review.
+- **Reconciliation**:
+  - matching is one-to-one: one statement line to one ledger line, so batched deposits and
+    split payments become exceptions;
+  - a recorded match cannot be undone yet (matches are immutable); an "unmatch" proposal
+    kind is the planned fix;
+  - outstanding items are listed but not carried into a saved reconciliation report;
+  - PDF completeness can only be proven when the statement prints opening and closing
+    balances.
 - **Ledger**: corrections need reversing entries (posted entries are immutable). Period
   locks, chart-of-accounts import and an optional "proposer cannot approve own entry"
   (segregation of duties) rule are planned.

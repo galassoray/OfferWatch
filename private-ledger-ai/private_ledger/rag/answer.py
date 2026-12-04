@@ -157,3 +157,21 @@ def _log(ws: Workspace, question: str, result: Answer, chat_model: str, embed_mo
             })
     finally:
         conn.close()
+
+
+def document_sources(ws: Workspace, document_id: int) -> list[Source]:
+    """Every chunk of one indexed document of this client, in order, tagged S1..Sn.
+
+    Used when an agent must read a whole document (e.g. every line of a bank
+    statement) rather than the top-k most similar chunks.
+    """
+    conn = ws.connect()
+    try:
+        rows = conn.execute(
+            "SELECT c.id, c.label, c.text, d.original_name FROM chunks c JOIN documents d ON d.id = c.document_id "
+            "WHERE c.document_id = ? AND d.status = 'indexed' ORDER BY c.ordinal",
+            (document_id,),
+        ).fetchall()
+    finally:
+        conn.close()
+    return [Source(f"S{i}", r["id"], r["original_name"], r["label"], 1.0, r["text"]) for i, r in enumerate(rows, 1)]

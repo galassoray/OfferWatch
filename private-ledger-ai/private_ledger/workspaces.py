@@ -79,6 +79,10 @@ class Workspace:
             raise WorkspaceError(
                 f"Workspace folder {self.root} does not belong to client {self.id}. Refusing to open it."
             )
+        if db.schema_version(conn) < db.SCHEMA_VERSION:
+            conn.close()
+            db.migrate_client_db(self.db_path, actor=local_user())  # backs up first
+            conn = db.connect(self.db_path)
         return conn
 
 

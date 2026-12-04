@@ -9,7 +9,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from private_ledger.agents import journal_drafter
+from private_ledger.agents import journal_drafter, reconciliation_matcher
 from private_ledger.config import Settings
 from private_ledger.ingest import pipeline
 from private_ledger.llm.ollama import OllamaClient, OllamaError
@@ -88,6 +88,22 @@ class Services:
             ws, instruction, store=self.store(ws), embedder=self.embedder, complete=self._complete_fn,
             chat_model=self.settings.chat_model, k=self.settings.top_k, actor=self.actor,
         )
+
+    def reconcile(self, client_id: str, document_id: int, account: str) -> reconciliation_matcher.ReconResult:
+        """Run the reconciliation-matcher agent. It can only queue bank_match proposals."""
+        ws = self.workspace(client_id)
+        return reconciliation_matcher.run_reconciliation_matcher(
+            ws, int(document_id), account, complete=self._complete_fn,
+            chat_model=self.settings.chat_model, actor=self.actor,
+        )
+
+    def cash_accounts(self, client_id: str) -> list[tuple[str, str]]:
+        conn = self.workspace(client_id).connect()
+        try:
+            return [(f"{r['code']} - {r['name']}", r["code"]) for r in
+                    conn.execute("SELECT code, name FROM accounts WHERE type = 'asset' AND active = 1 ORDER BY code")]
+        finally:
+            conn.close()
 
     # ---------------------------------------------------------------- status
     def system_status(self) -> SystemStatus:

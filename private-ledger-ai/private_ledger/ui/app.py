@@ -9,7 +9,7 @@ from pathlib import Path
 
 import gradio as gr
 
-from private_ledger.controls import audit, ledger, review_queue
+from private_ledger.controls import audit, ledger, reconciliation, review_queue
 from private_ledger.ingest.loaders import SUPPORTED
 from private_ledger.ingest.pipeline import list_documents
 from private_ledger.services import Services
@@ -17,7 +17,10 @@ from private_ledger.ui.theme import CSS, HEAD_JS, TOGGLE_JS, build_theme
 from private_ledger.workspaces import WorkspaceError
 
 DOC_HEADERS = ["ID", "File", "Type", "Pages/rows", "Chunks", "Status", "Uploaded (UTC)", "By", "Notes"]
-QUEUE_HEADERS = ["ID", "Created (UTC)", "Source", "Status", "Valid", "Date", "Memo", "Total"]
+QUEUE_HEADERS = ["ID", "Created (UTC)", "Source", "Kind", "Status", "Valid", "Date", "Memo", "Amount"]
+EXC_HEADERS = ["Date", "Description", "Amount", "Reason", "Where"]
+OUT_HEADERS = ["Entry", "Date", "Memo", "Amount"]
+RECON_PROPOSAL_HEADERS = ["Proposal", "Date", "Description", "Amount", "Journal entry"]
 AUDIT_HEADERS = ["#", "Time (UTC)", "Actor", "Action", "Target", "Details"]
 TB_HEADERS = ["Account", "Name", "Type", "Debits", "Credits"]
 MANUAL_EXAMPLE = json.dumps({
@@ -96,12 +99,18 @@ def build_app(services: Services) -> gr.Blocks:
         for r in rows:
             payload = json.loads(r["payload"])
             validation = json.loads(r["validation"] or "{}")
+            valid = "yes" if validation.get("ok") else "NO"
+            if r["kind"] == "bank_match":
+                bank = payload.get("bank_line") or {}
+                memo = f"Match: {bank.get('description', '')} ↔ ledger line {payload.get('journal_line_id')}"
+                out.append([r["id"], _short_ts(r["created_at"]), r["source"], "bank match", r["status"], valid,
+                            bank.get("date", ""), memo, bank.get("amount", "")])
+                continue
             total = 0
             if validation.get("entry"):
                 total = sum(line["debit_cents"] for line in validation["entry"]["lines"])
-            out.append([r["id"], _short_ts(r["created_at"]), r["source"], r["status"],
-                        "yes" if validation.get("ok") else "NO", payload.get("date", ""),
-                        payload.get("memo", ""), _money(total) if total else ""])
+            out.append([r["id"], _short_ts(r["created_at"]), r["source"], "journal entry", r["status"], valid,
+                        payload.get("date", ""), payload.get("memo", ""), _money(total) if total else ""])
         return out
 
     def trial_balance_table(client_id: str | None) -> list[list]:
@@ -148,6 +157,45 @@ def build_app(services: Services) -> gr.Blocks:
             f"- Client registry audit chain: {'intact' if reg.ok else 'BROKEN at #' + str(reg.first_bad_seq)} ({reg.events} events)",
         ]
         return "\n".join(lines)
+
+    def recon_choices(client_id):
+        if not client_id:
+            return gr.Dropdown(choices=[], value=None), gr.Dropdown(choices=[], value=None)
+        docs = [(f"{d['original_name']} ({d['kind']})", d["id"])
+                for d in list_documents(services.workspace(client_id)) if d["status"] == "indexed"]
+        accts = services.cash_accounts(client_id)
+        return (gr.Dropdown(choices=docs, value=docs[0][1] if docs else None),
+                gr.Dropdown(choices=accts, value=accts[0][1] if accts else None))
+
+    def run_recon(client_id, document_id, account, show_all, progress=gr.Progress()):
+        if not client_id:
+            raise gr.Error("Select a client first.")
+        if not document_id or not account:
+            raise gr.Error("Choose a statement document and a cash account.")
+        progress(0.1, desc="Reading the statement and matching…")
+        r = services.reconcile(client_id, int(document_id), account)
+        icon = {"completed": "✅", "declined": "ℹ️", "error": "⚠️"}[r.status]
+        lines = [f"{icon} {html.escape(r.message)}"]
+        if r.completeness:
+            lines.append(f"- **Completeness:** {html.escape(r.completeness)}")
+        if r.book_balance_cents is not None:
+            lines.append(f"- **Book balance of {account}** at the last statement date: {_money(r.book_balance_cents)}")
+        if r.proposals:
+            lines.append("- Approve or reject the match proposals on the **Review queue** tab.")
+        if r.exceptions:
+            lines.append("- Select an exception to copy it into the journal-drafter on the Review queue tab.")
+        exc = [[e["date"], e["description"], e["amount"], e["reason"], f"{e.get('document', '')} {e.get('locator', '')}"]
+               for e in r.exceptions]
+        outs = [[o["journal_entry_id"], o["date"], o["memo"], o["amount"]] for o in r.outstanding]
+        props = [[p["proposal_id"], p["date"], p["description"], p["amount"], p["journal_entry_id"]] for p in r.proposals]
+        return "\n".join(lines), props, exc, outs, queue_table(client_id, show_all), audit_table(client_id)
+
+    def exception_to_drafter(evt: gr.SelectData):
+        row = evt.row_value or []
+        if len(row) < 3:
+            return gr.skip(), gr.skip()
+        text = f"Record the bank statement line dated {row[0]}: '{row[1]}' for {row[2]}"
+        return text, f"Copied to the journal-drafter on the Review queue tab: _{html.escape(text)}_"
 
     def refresh_all(client_id):
         show_all = False
@@ -251,7 +299,9 @@ def build_app(services: Services) -> gr.Blocks:
         validation = json.loads(row["validation"] or "{}")
         detail = {
             "id": row["id"], "status": row["status"], "source": row["source"],
-            "proposed_entry": json.loads(row["payload"]), "rationale": row["rationale"],
+            "kind": row["kind"],
+            ("proposed_match" if row["kind"] == "bank_match" else "proposed_entry"): json.loads(row["payload"]),
+            "rationale": row["rationale"],
             "citations": json.loads(row["citations"]),
             "decided_by": row["decided_by"], "decided_at": row["decided_at"], "note": row["decision_note"],
         }
@@ -273,7 +323,10 @@ def build_app(services: Services) -> gr.Blocks:
             raise _err(exc)
         finally:
             conn.close()
-        if d.status == "approved":
+        if d.status == "approved" and d.bank_match_id:
+            msg = (f"✅ Proposal {d.proposal_id} approved: bank match {d.bank_match_id} recorded "
+                   "(no ledger entries were created or changed).")
+        elif d.status == "approved":
             msg = f"✅ Proposal {d.proposal_id} approved and posted as journal entry {d.journal_entry_id}."
         elif d.status == "rejected":
             msg = f"Proposal {d.proposal_id} rejected."
@@ -398,7 +451,7 @@ def build_app(services: Services) -> gr.Blocks:
                 vstatus = gr.Markdown()
                 detail = gr.JSON(label="Proposal detail")
                 with gr.Row():
-                    approve_btn = gr.Button("Approve & post", variant="primary")
+                    approve_btn = gr.Button("Approve", variant="primary")
                     reject_btn = gr.Button("Reject", variant="stop")
                 decision_msg = gr.Markdown()
                 with gr.Accordion("Ledger: trial balance (posted entries only)", open=False):
@@ -411,6 +464,26 @@ def build_app(services: Services) -> gr.Blocks:
                     manual_by = gr.Textbox(label="Proposed by", placeholder="your name or initials")
                     manual_btn = gr.Button("Add to review queue")
                     manual_msg = gr.Markdown()
+
+            with gr.Tab("Bank reconciliation") as recon_tab:
+                gr.Markdown(
+                    "The reconciliation agent reads a bank statement and the posted lines of a cash account, "
+                    "then proposes matches (exact amount and direction, within "
+                    f"{reconciliation.MATCH_WINDOW_DAYS} days) as **pending bank-match proposals** in the Review "
+                    "queue. Lines it cannot match are listed as exceptions. Approving a match records it; it "
+                    "never creates or changes ledger entries.", elem_classes="pla-note")
+                with gr.Row():
+                    recon_doc = gr.Dropdown(label="Bank statement", choices=[], scale=3)
+                    recon_acct = gr.Dropdown(label="Cash account", choices=[], scale=2)
+                    recon_btn = gr.Button("Run matching", variant="primary", scale=1)
+                recon_msg = gr.Markdown()
+                recon_props = gr.Dataframe(headers=RECON_PROPOSAL_HEADERS, value=[], interactive=False,
+                                           label="Match proposals queued for review")
+                recon_exc = gr.Dataframe(headers=EXC_HEADERS, value=[], interactive=False, wrap=True,
+                                         label="Exceptions: statement lines not matched")
+                recon_copy = gr.Markdown()
+                recon_out = gr.Dataframe(headers=OUT_HEADERS, value=[], interactive=False,
+                                         label="Ledger items in the statement period not on the statement (outstanding)")
 
             with gr.Tab("Audit trail") as audit_tab:
                 gr.Markdown("Append-only and hash-chained. Edits made to the database outside the app are detected "
@@ -450,6 +523,11 @@ def build_app(services: Services) -> gr.Blocks:
         agent_btn.click(draft_with_agent, [client, agent_task, show_all], [agent_msg, queue, audit_df, pid])
         agent_task.submit(draft_with_agent, [client, agent_task, show_all], [agent_msg, queue, audit_df, pid])
         manual_btn.click(propose_manual, [client, manual_json, manual_by, show_all], [manual_msg, queue, audit_df])
+        recon_tab.select(recon_choices, [client], [recon_doc, recon_acct])
+        client.change(recon_choices, [client], [recon_doc, recon_acct])
+        recon_btn.click(run_recon, [client, recon_doc, recon_acct, show_all],
+                        [recon_msg, recon_props, recon_exc, recon_out, queue, audit_df])
+        recon_exc.select(exception_to_drafter, None, [agent_task, recon_copy])
         review_tab.select(lambda c, a: (queue_table(c, a), trial_balance_table(c)), [client, show_all], [queue, tb])
         audit_tab.select(audit_table, [client], [audit_df])
         system_tab.select(lambda c: (system_md(), status_chips(c)), [client], [sys_md, chips])

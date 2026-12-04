@@ -21,7 +21,85 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+
+# The proposals table and its triggers are shared by fresh databases and the
+# v1 -> v2 migration so the trigger text is identical in both.
+# v2 change: kind also allows 'bank_match' (reconciliation proposals).
+PROPOSALS_TABLE = """CREATE TABLE IF NOT EXISTS proposals (
+    id            INTEGER PRIMARY KEY,
+    created_at    TEXT NOT NULL,
+    source        TEXT NOT NULL,      -- 'agent:<name>' or 'user:<name>'
+    kind          TEXT NOT NULL CHECK (kind IN ('journal_entry','bank_match')),
+    payload       TEXT NOT NULL,      -- JSON, exactly as proposed (immutable)
+    rationale     TEXT NOT NULL DEFAULT '',
+    citations     TEXT NOT NULL DEFAULT '[]',
+    status        TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+    validation    TEXT,               -- JSON result of the deterministic validator
+    decided_by    TEXT,
+    decided_at    TEXT,
+    decision_note TEXT
+);
+"""
+
+PROPOSALS_TRIGGERS = """CREATE TRIGGER IF NOT EXISTS proposals_insert_pending BEFORE INSERT ON proposals
+WHEN NEW.status <> 'pending'
+BEGIN SELECT RAISE(ABORT, 'proposals must enter the queue as pending'); END;
+CREATE TRIGGER IF NOT EXISTS proposals_payload_immutable BEFORE UPDATE OF payload, kind, source, created_at ON proposals
+BEGIN SELECT RAISE(ABORT, 'a proposal cannot be altered once queued'); END;
+CREATE TRIGGER IF NOT EXISTS proposals_decided_once BEFORE UPDATE OF status ON proposals
+WHEN OLD.status <> 'pending'
+BEGIN SELECT RAISE(ABORT, 'proposal already decided'); END;
+CREATE TRIGGER IF NOT EXISTS proposals_need_reviewer BEFORE UPDATE OF status ON proposals
+WHEN NEW.status <> 'pending' AND (NEW.decided_by IS NULL OR trim(NEW.decided_by) = '' OR NEW.decided_at IS NULL)
+BEGIN SELECT RAISE(ABORT, 'a decision needs a named human reviewer'); END;
+CREATE TRIGGER IF NOT EXISTS proposals_no_delete BEFORE DELETE ON proposals
+BEGIN SELECT RAISE(ABORT, 'proposals are never deleted'); END;
+
+"""
+
+# Added in schema v2. Nothing here relaxes a v1 rule.
+V2_ADDITIONS = """
+-- A journal entry can only come from a journal_entry proposal (an approved
+-- bank_match proposal must never be usable to post an entry).
+CREATE TRIGGER IF NOT EXISTS je_requires_journal_proposal BEFORE INSERT ON journal_entries
+WHEN (SELECT kind FROM proposals WHERE id = NEW.proposal_id) IS NOT 'journal_entry'
+BEGIN SELECT RAISE(ABORT, 'journal entries can only come from journal_entry proposals'); END;
+
+-- ------------------------------------------------------- bank reconciliation
+-- An approved bank_match proposal records that one statement line corresponds
+-- to one line of a POSTED entry. It never creates or changes ledger rows.
+CREATE TABLE IF NOT EXISTS bank_matches (
+    id                INTEGER PRIMARY KEY,
+    proposal_id       INTEGER NOT NULL UNIQUE REFERENCES proposals(id),
+    journal_line_id   INTEGER NOT NULL UNIQUE REFERENCES journal_lines(id),
+    account_code      TEXT NOT NULL REFERENCES accounts(code),
+    bank_document_id  INTEGER NOT NULL REFERENCES documents(id),
+    bank_chunk_id     TEXT NOT NULL REFERENCES chunks(id),
+    bank_line_ref     TEXT NOT NULL,
+    bank_date         TEXT NOT NULL,
+    bank_description  TEXT NOT NULL DEFAULT '',
+    bank_amount_cents INTEGER NOT NULL CHECK (bank_amount_cents <> 0),  -- negative = withdrawal
+    matched_by        TEXT NOT NULL CHECK (trim(matched_by) <> ''),
+    matched_at        TEXT NOT NULL,
+    UNIQUE (bank_document_id, bank_line_ref)
+);
+CREATE TRIGGER IF NOT EXISTS bm_insert_rules BEFORE INSERT ON bank_matches
+WHEN (SELECT kind FROM proposals WHERE id = NEW.proposal_id) IS NOT 'bank_match'
+  OR (SELECT status FROM proposals WHERE id = NEW.proposal_id) IS NOT 'approved'
+  OR (SELECT e.status FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
+      WHERE l.id = NEW.journal_line_id) IS NOT 'posted'
+  OR (SELECT account_code FROM journal_lines WHERE id = NEW.journal_line_id) IS NOT NEW.account_code
+  OR NOT (
+       (NEW.bank_amount_cents < 0 AND (SELECT credit_cents FROM journal_lines WHERE id = NEW.journal_line_id) = -NEW.bank_amount_cents)
+    OR (NEW.bank_amount_cents > 0 AND (SELECT debit_cents  FROM journal_lines WHERE id = NEW.journal_line_id) =  NEW.bank_amount_cents))
+  OR (SELECT document_id FROM chunks WHERE id = NEW.bank_chunk_id) IS NOT NEW.bank_document_id
+BEGIN SELECT RAISE(ABORT, 'match needs an approved bank_match proposal and a posted line with the same account, amount and side'); END;
+CREATE TRIGGER IF NOT EXISTS bm_no_update BEFORE UPDATE ON bank_matches
+BEGIN SELECT RAISE(ABORT, 'bank matches are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS bm_no_delete BEFORE DELETE ON bank_matches
+BEGIN SELECT RAISE(ABORT, 'bank matches are immutable'); END;
+"""
 
 CLIENT_SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -92,34 +170,7 @@ CREATE TABLE IF NOT EXISTS accounts (
 );
 
 -- ----------------------------------------------------------- review queue
-CREATE TABLE IF NOT EXISTS proposals (
-    id            INTEGER PRIMARY KEY,
-    created_at    TEXT NOT NULL,
-    source        TEXT NOT NULL,      -- 'agent:<name>' or 'user:<name>'
-    kind          TEXT NOT NULL CHECK (kind IN ('journal_entry')),
-    payload       TEXT NOT NULL,      -- JSON, exactly as proposed (immutable)
-    rationale     TEXT NOT NULL DEFAULT '',
-    citations     TEXT NOT NULL DEFAULT '[]',
-    status        TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
-    validation    TEXT,               -- JSON result of the deterministic validator
-    decided_by    TEXT,
-    decided_at    TEXT,
-    decision_note TEXT
-);
-CREATE TRIGGER IF NOT EXISTS proposals_insert_pending BEFORE INSERT ON proposals
-WHEN NEW.status <> 'pending'
-BEGIN SELECT RAISE(ABORT, 'proposals must enter the queue as pending'); END;
-CREATE TRIGGER IF NOT EXISTS proposals_payload_immutable BEFORE UPDATE OF payload, kind, source, created_at ON proposals
-BEGIN SELECT RAISE(ABORT, 'a proposal cannot be altered once queued'); END;
-CREATE TRIGGER IF NOT EXISTS proposals_decided_once BEFORE UPDATE OF status ON proposals
-WHEN OLD.status <> 'pending'
-BEGIN SELECT RAISE(ABORT, 'proposal already decided'); END;
-CREATE TRIGGER IF NOT EXISTS proposals_need_reviewer BEFORE UPDATE OF status ON proposals
-WHEN NEW.status <> 'pending' AND (NEW.decided_by IS NULL OR trim(NEW.decided_by) = '' OR NEW.decided_at IS NULL)
-BEGIN SELECT RAISE(ABORT, 'a decision needs a named human reviewer'); END;
-CREATE TRIGGER IF NOT EXISTS proposals_no_delete BEFORE DELETE ON proposals
-BEGIN SELECT RAISE(ABORT, 'proposals are never deleted'); END;
-
+""" + PROPOSALS_TABLE + PROPOSALS_TRIGGERS + """
 -- ---------------------------------------------------------------- ledger
 CREATE TABLE IF NOT EXISTS journal_entries (
     id          INTEGER PRIMARY KEY,
@@ -166,7 +217,7 @@ BEGIN SELECT RAISE(ABORT, 'journal lines are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS jl_no_delete_posted BEFORE DELETE ON journal_lines
 WHEN (SELECT status FROM journal_entries WHERE id = OLD.entry_id) = 'posted'
 BEGIN SELECT RAISE(ABORT, 'posted entries are immutable'); END;
-"""
+""" + V2_ADDITIONS
 
 REGISTRY_SCHEMA = """
 CREATE TABLE IF NOT EXISTS clients (
@@ -230,3 +281,80 @@ def init_client_db(conn: sqlite3.Connection) -> None:
 def init_registry_db(conn: sqlite3.Connection) -> None:
     conn.executescript(REGISTRY_SCHEMA)
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+
+def _statements(script: str) -> list[str]:
+    """Split a SQL script into complete statements (triggers contain inner ';')."""
+    out, buf = [], ""
+    for line in script.splitlines(keepends=True):
+        if not buf and (not line.strip() or line.lstrip().startswith("--")):
+            continue
+        buf += line
+        if sqlite3.complete_statement(buf):
+            out.append(buf.strip())
+            buf = ""
+    if buf.strip():
+        raise ValueError("incomplete SQL statement in migration script")
+    return out
+
+
+def schema_version(conn: sqlite3.Connection) -> int:
+    return int(conn.execute("PRAGMA user_version").fetchone()[0])
+
+
+def migrate_client_db(path: Path, actor: str = "system") -> Path | None:
+    """Upgrade a client database to SCHEMA_VERSION. Returns the backup path, or None if current.
+
+    v1 -> v2: widen proposals.kind to allow 'bank_match' (SQLite cannot alter a
+    CHECK, so the table is rebuilt with the documented procedure and its
+    triggers are recreated from the same text), then add the v2 tables/triggers.
+    A full backup is written next to the database first; everything else runs
+    in one transaction, so a failure leaves the database exactly as it was.
+    """
+    from datetime import datetime, timezone
+
+    from private_ledger.controls import audit  # local import: controls imports db
+
+    conn = connect(path)
+    try:
+        version = schema_version(conn)
+        if version >= SCHEMA_VERSION:
+            return None
+        if version != 1:
+            raise RuntimeError(f"{path} has unsupported schema version {version}")
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        backup = path.with_name(f"{path.name}.v1-backup-{stamp}")
+        dst = sqlite3.connect(str(backup))
+        try:
+            conn.backup(dst)
+        finally:
+            dst.close()
+
+        conn.execute("PRAGMA foreign_keys = OFF")
+        # Keep trigger/FK references to "proposals" textual during the rename.
+        conn.execute("PRAGMA legacy_alter_table = ON")
+        try:
+            with transaction(conn):
+                if schema_version(conn) >= SCHEMA_VERSION:  # migrated concurrently
+                    return None
+                cols = ("id, created_at, source, kind, payload, rationale, citations, status, validation, "
+                        "decided_by, decided_at, decision_note")
+                conn.execute(PROPOSALS_TABLE.replace("CREATE TABLE IF NOT EXISTS proposals (",
+                                                     "CREATE TABLE proposals_v2 ("))
+                conn.execute(f"INSERT INTO proposals_v2 ({cols}) SELECT {cols} FROM proposals")
+                conn.execute("DROP TABLE proposals")
+                conn.execute("ALTER TABLE proposals_v2 RENAME TO proposals")
+                for stmt in _statements(PROPOSALS_TRIGGERS) + _statements(V2_ADDITIONS):
+                    conn.execute(stmt)
+                problems = conn.execute("PRAGMA foreign_key_check").fetchall()
+                if problems:
+                    raise RuntimeError(f"foreign key check failed after migration: {problems[:3]}")
+                audit.record(conn, actor, "schema.migrated", "client_db",
+                             {"from": version, "to": SCHEMA_VERSION, "backup": backup.name})
+                conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        finally:
+            conn.execute("PRAGMA legacy_alter_table = OFF")
+            conn.execute("PRAGMA foreign_keys = ON")
+        return backup
+    finally:
+        conn.close()

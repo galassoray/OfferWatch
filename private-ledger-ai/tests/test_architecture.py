@@ -38,9 +38,10 @@ def test_controls_do_not_import_llm_rag_or_agents():
 
 def test_only_review_queue_touches_the_ledger_write_path():
     for path in PKG.rglob("*.py"):
-        if path.name in {"ledger.py", "review_queue.py"} and path.parent.name == "controls":
+        if path.name in {"ledger.py", "review_queue.py", "reconciliation.py"} and path.parent.name == "controls":
             continue
-        assert "_post_approved_entry" not in path.read_text(encoding="utf-8"), path
+        text = path.read_text(encoding="utf-8")
+        assert "_post_approved_entry" not in text and "_record_approved_match" not in text, path
 
 
 def test_agents_reach_the_queue_only_through_proposals_py():
@@ -57,6 +58,6 @@ def test_ai_side_cannot_approve_or_write_ledger_tables():
         for path, tree in modules(sub):
             text = path.read_text(encoding="utf-8")
             assert "review_queue.approve" not in text and "review_queue.reject" not in text, path
-            for table in ("journal_entries", "journal_lines", "UPDATE proposals"):
+            for table in ("journal_entries", "journal_lines", "UPDATE proposals", "bank_matches"):
                 assert table not in text, f"{path} references {table}"
             assert "private_ledger.controls.ledger" not in imported_names(tree), path
