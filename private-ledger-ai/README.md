@@ -14,9 +14,11 @@ This first vertical slice lets you:
    with a rationale and citations;
 6. run the **reconciliation-matcher agent** to match a bank statement against the posted
    lines of a cash account, with exceptions and outstanding items listed;
-7. use a **human review queue**, the only path to the ledger and to recorded bank matches,
+7. enter journal entries **without JSON**: a voucher-style form, a plain-English quick-entry
+   box, or a **bulk CSV upload**;
+8. use a **human review queue**, the only path to the ledger and to recorded bank matches,
    backed by deterministic validators and an immutable ledger;
-8. view a **hash-chained audit trail** and verify it.
+9. view a **hash-chained audit trail** and verify it.
 
 It runs fully offline once the models have been pulled.
 
@@ -130,6 +132,8 @@ private_ledger/
   agents/proposals.py        the ONLY ledger-affecting API agents get: submit to review queue
   agents/journal_drafter.py  agent: retrieve sources -> draft entry -> self-check -> submit proposal
   agents/reconciliation_matcher.py  agent: read statement -> deterministic matching -> submit bank_match proposals
+  entries/                   human entry: form.py, quick_text.py, bulk_csv.py -> pre-check -> enqueue
+  templates/                 example CSV for bulk upload
   controls/                  DETERMINISTIC LAYER (never imports llm/rag/agents)
     validation.py            pure double-entry validator
     review_queue.py          enqueue / approve / reject (approve re-validates + posts atomically)
@@ -253,6 +257,43 @@ SQLite triggers re-check the approval, the kind, the posted status, the account,
 and the side, and make matches immutable. One more trigger guarantees that an approved
 `bank_match` proposal can never be used to post a journal entry.
 
+### Entering journal entries (no JSON)
+
+All three ways of entering an entry are on the **Review queue** tab. They build exactly the
+payload the validator expects, pre-check it with that **pure validator**, and queue it with
+`review_queue.enqueue`, the same call as every other proposal. Invalid input is explained
+and **not queued**. Approval still needs a named reviewer and runs the validator again.
+`entries/` may call only `review_queue.enqueue`; this is enforced by
+`tests/test_architecture.py`.
+
+- **Form.** Date picker, memo and "Proposed by", plus up to 12 lines. Each line has an
+  account (pick from the chart or type a code), a debit *or* a credit, and an optional line
+  memo. **+ Add line** / **− Remove last line** change the number of lines, and a live total
+  line shows whether the entry balances. The proposal source is `user:<name>`.
+- **Quick entry.** Type, for example,
+  `Debit 6100 25.00, Credit 1000 25.00, memo: Monthly service fee, date: 2026-04-28`, then
+  click **Fill form from text**.
+  - `Dr`/`Cr`, `$`, thousands separators, US dates and `(line memo)` after an amount all work.
+  - Parsing is deterministic, with no AI involved.
+  - It **only fills the form**, so you review the entry before clicking **Add to review
+    queue**.
+  - Anything it cannot read is quoted back to you, and the form is left as it was.
+- **Bulk CSV.** Click **Upload journal entries (CSV)**; **Download example CSV template**
+  shows the format.
+  - Columns: `date, memo, account, debit, credit`, plus optional `entry` (which rows belong
+    together) and `line_memo`. Without `entry`, consecutive rows with the same date and memo
+    form one entry.
+  - Valid entries are queued as `user:bulk-upload`. The rationale names the file, rows,
+    SHA-256 and uploader, and the upload is audited as `bulk_upload.processed`.
+  - Invalid entries are listed with their CSV row numbers and reasons, and are not queued.
+  - Uploading the exact same file twice is refused. Limits: 5 MB and 5,000 rows.
+
+Input cleanup is deliberately small: trimming spaces, dropping a leading `$`, converting US
+`M/D/YYYY` dates to `YYYY-MM-DD`, and reducing `6100 - Name` to `6100`. Everything else
+reaches the validator exactly as typed. The review form also shows each proposed entry as a
+plain table (account, name, debit, credit, memo). The original JSON box is still available
+under "Advanced".
+
 ### Schema v2 migration
 
 Adding the `bank_match` proposal kind widened one database constraint. When a client
@@ -292,7 +333,7 @@ python -m pytest
 ```
 
 The tests use a fake embedder and a fake chat model, so they need neither Ollama nor a
-GPU. They cover both agents' inability to bypass the queue, the bank-match triggers, the v1 → v2
+GPU. They cover both agents' and the form/quick-entry/bulk-CSV paths' inability to bypass the queue, the bank-match triggers, the v1 → v2
 migration, the validator, the database triggers, tamper detection, workspace
 isolation, PDF/CSV ingestion and citations, recovery when Ollama is down, the
 embedding-model mismatch check, the Ollama client, the network guard and the layering

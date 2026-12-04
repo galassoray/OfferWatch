@@ -54,10 +54,21 @@ def test_agents_reach_the_queue_only_through_proposals_py():
 
 
 def test_ai_side_cannot_approve_or_write_ledger_tables():
-    for sub in ("agents", "rag", "llm", "ingest"):
+    for sub in ("agents", "rag", "llm", "ingest", "entries"):
         for path, tree in modules(sub):
             text = path.read_text(encoding="utf-8")
             assert "review_queue.approve" not in text and "review_queue.reject" not in text, path
             for table in ("journal_entries", "journal_lines", "UPDATE proposals", "bank_matches"):
                 assert table not in text, f"{path} references {table}"
             assert "private_ledger.controls.ledger" not in imported_names(tree), path
+
+
+def test_entry_paths_only_enqueue():
+    """Form, quick entry and bulk CSV may call review_queue.enqueue and nothing else of it."""
+    for path, tree in modules("entries"):
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "review_queue":
+                assert node.attr == "enqueue", f"{path.name} uses review_queue.{node.attr}"
+            if isinstance(node, ast.ImportFrom) and node.module == "private_ledger.controls.review_queue":
+                raise AssertionError(f"{path.name} imports names from review_queue directly")
+

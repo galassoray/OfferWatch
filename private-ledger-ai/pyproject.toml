@@ -16,3 +16,6 @@ testpaths = ["tests"]
 pythonpath = [".", "tests"]
 addopts = "-q"
 filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.setuptools.package-data]
+private_ledger = ["templates/*.csv"]

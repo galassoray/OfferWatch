@@ -1,0 +1,5 @@
+entry,date,memo,account,debit,credit,line_memo
+1,2026-04-28,Monthly bank service fee,6100,25.00,,Service fee per April statement
+1,2026-04-28,Monthly bank service fee,1000,,25.00,
+2,2026-04-30,April rent,6200,"2,000.00",,Office lease
+2,2026-04-30,April rent,1000,,"2,000.00",
