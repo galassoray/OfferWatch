@@ -1,0 +1,99 @@
+"""Wiring: one object that owns settings, the workspace manager and model clients.
+
+UI handlers call these methods with an explicit client id on every request.
+"""
+
+from __future__ import annotations
+
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+
+from private_ledger.config import Settings
+from private_ledger.ingest import pipeline
+from private_ledger.llm.ollama import OllamaClient, OllamaError
+from private_ledger.privacy import GUARD, blocked_attempts
+from private_ledger.rag import answer as rag_answer
+from private_ledger.rag.embedder import Embedder, OllamaEmbedder
+from private_ledger.rag.vectorstore import ClientVectorStore
+from private_ledger.workspaces import Workspace, WorkspaceManager, local_user
+
+
+@dataclass
+class SystemStatus:
+    ollama_ok: bool
+    ollama_version: str
+    chat_model_ok: bool
+    embed_model_ok: bool
+    message: str
+
+
+class Services:
+    def __init__(self, settings: Settings, embedder: Embedder | None = None, chat_fn=None):
+        self.settings = settings
+        self.workspaces = WorkspaceManager(settings)
+        self.ollama = OllamaClient(settings.ollama_url, settings.request_timeout_s, settings.allow_remote_ollama)
+        self.embedder: Embedder = embedder or OllamaEmbedder(self.ollama, settings.embed_model)
+        self._chat_fn = chat_fn or (lambda messages: self.ollama.chat_stream(settings.chat_model, messages))
+        self._stores: dict[str, ClientVectorStore] = {}
+        self._lock = threading.Lock()
+        self.actor = local_user()
+
+    # ----------------------------------------------------------- workspaces
+    def workspace(self, client_id: str | None) -> Workspace:
+        if not client_id:
+            raise ValueError("Select or create a client first.")
+        return self.workspaces.get(client_id)
+
+    def store(self, ws: Workspace) -> ClientVectorStore:
+        with self._lock:
+            if ws.id not in self._stores:
+                self._stores[ws.id] = ClientVectorStore(ws.vectors_dir, ws.id, self.embedder.model_id)
+            return self._stores[ws.id]
+
+    # ------------------------------------------------------------- documents
+    def ingest(self, client_id: str, files: list[tuple[Path, str]]) -> list[pipeline.IngestResult]:
+        ws = self.workspace(client_id)
+        store = self.store(ws)
+        return [
+            pipeline.ingest_file(ws, path, name, settings=self.settings, embedder=self.embedder,
+                                 store=store, actor=self.actor)
+            for path, name in files
+        ]
+
+    def index_pending(self, client_id: str) -> list[pipeline.IngestResult]:
+        ws = self.workspace(client_id)
+        return pipeline.index_pending(ws, embedder=self.embedder, store=self.store(ws), actor=self.actor)
+
+    def rebuild_index(self, client_id: str) -> list[pipeline.IngestResult]:
+        ws = self.workspace(client_id)
+        return pipeline.rebuild_index(ws, embedder=self.embedder, store=self.store(ws), actor=self.actor)
+
+    # ------------------------------------------------------------------ chat
+    def ask(self, client_id: str, question: str, history: list[dict] | None = None):
+        ws = self.workspace(client_id)
+        return rag_answer.answer_stream(
+            ws, question, store=self.store(ws), embedder=self.embedder, chat=self._chat_fn,
+            chat_model=self.settings.chat_model, k=self.settings.top_k, actor=self.actor, history=history,
+        )
+
+    # ---------------------------------------------------------------- status
+    def system_status(self) -> SystemStatus:
+        try:
+            version = self.ollama.version()
+            models = self.ollama.installed_models()
+        except OllamaError as exc:
+            return SystemStatus(False, "", False, False, str(exc))
+
+        def has(model: str) -> bool:
+            wanted = model if ":" in model else f"{model}:latest"
+            return wanted in models or model in models
+
+        chat_ok, embed_ok = has(self.settings.chat_model), has(self.settings.embed_model)
+        missing = [m for m, ok in ((self.settings.chat_model, chat_ok), (self.settings.embed_model, embed_ok)) if not ok]
+        msg = "Ready." if not missing else "Missing models: " + ", ".join(f"`ollama pull {m}`" for m in missing)
+        return SystemStatus(True, version, chat_ok, embed_ok, msg)
+
+    @staticmethod
+    def guard_status() -> tuple[bool, list[str]]:
+        return GUARD.installed, blocked_attempts()

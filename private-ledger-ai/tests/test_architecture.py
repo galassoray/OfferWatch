@@ -1,0 +1,53 @@
+"""Layering rules, checked statically.
+
+* The control layer (validation, review queue, ledger, audit) never imports the
+  LLM, RAG or agent code: the LLM cannot reach inside the validator.
+* Nothing outside controls/ imports the ledger write path or calls approve().
+* Agents may only use review_queue.enqueue (via agents/proposals.py).
+"""
+
+import ast
+from pathlib import Path
+
+PKG = Path(__file__).resolve().parents[1] / "private_ledger"
+
+
+def modules(sub: str):
+    for path in (PKG / sub).rglob("*.py"):
+        yield path, ast.parse(path.read_text(encoding="utf-8"))
+
+
+def imported_names(tree) -> set[str]:
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(a.name for a in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            names.add(node.module)
+            names.update(f"{node.module}.{a.name}" for a in node.names)
+    return names
+
+
+def test_controls_do_not_import_llm_rag_or_agents():
+    for path, tree in modules("controls"):
+        bad = [n for n in imported_names(tree)
+               if n.startswith(("private_ledger.llm", "private_ledger.rag", "private_ledger.agents",
+                                "private_ledger.ingest", "httpx", "chromadb", "gradio"))]
+        assert not bad, f"{path.name} imports {bad}"
+
+
+def test_only_review_queue_touches_the_ledger_write_path():
+    for path in PKG.rglob("*.py"):
+        if path.name in {"ledger.py", "review_queue.py"} and path.parent.name == "controls":
+            continue
+        assert "_post_approved_entry" not in path.read_text(encoding="utf-8"), path
+
+
+def test_ai_side_cannot_approve_or_write_ledger_tables():
+    for sub in ("agents", "rag", "llm", "ingest"):
+        for path, tree in modules(sub):
+            text = path.read_text(encoding="utf-8")
+            assert "review_queue.approve" not in text and "review_queue.reject" not in text, path
+            for table in ("journal_entries", "journal_lines", "UPDATE proposals"):
+                assert table not in text, f"{path} references {table}"
+            assert "private_ledger.controls.ledger" not in imported_names(tree), path

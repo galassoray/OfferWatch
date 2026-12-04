@@ -1,0 +1,4 @@
+.venv/
+.pytest_cache/
+# Never keep client data in this folder (the app refuses a data folder inside a git repo).
+data/

@@ -1,0 +1,42 @@
+"""The ONLY way an agent can affect the ledger: submit a proposal to the review queue.
+
+Agents (LLM-driven or rule-based) get this function and nothing else from the
+control layer. They cannot approve, cannot post, and cannot change a proposal
+once it is queued (SQLite triggers). A human approves in the Review tab; the
+deterministic validator runs again at that moment.
+
+No agents ship in this MVP; this is the seam future ones plug into.
+"""
+
+from __future__ import annotations
+
+import re
+
+from private_ledger.controls import review_queue
+from private_ledger.workspaces import Workspace
+
+AGENT_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{1,40}$")
+
+
+def submit_journal_entry_proposal(
+    ws: Workspace,
+    agent_name: str,
+    payload: dict,
+    rationale: str,
+    citations: list[dict] | None = None,
+) -> int:
+    """Queue a proposed journal entry. Returns the proposal id. Never writes the ledger."""
+    if not AGENT_NAME_RE.fullmatch(agent_name):
+        raise ValueError("agent_name must be lowercase letters, digits, '-' or '_'")
+    conn = ws.connect()
+    try:
+        return review_queue.enqueue(
+            conn,
+            source=f"agent:{agent_name}",
+            kind="journal_entry",
+            payload=payload,
+            rationale=rationale,
+            citations=citations or [],
+        )
+    finally:
+        conn.close()
