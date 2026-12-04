@@ -105,7 +105,7 @@ body, .gradio-container { font-size: 15px; }
 footer { display: none !important; }
 
 /* ---------- header ---------- */
-.pla-header { position: sticky; top: 0; z-index: 50; background: var(--pla-header); color: var(--pla-header-ink);
+.pla-header { background: var(--pla-header); color: var(--pla-header-ink);
   border-radius: 10px; padding: 12px 18px; display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
 .pla-header, .pla-header * { color: var(--pla-header-ink) !important; }
 .dark .pla-header { border: 1px solid var(--pla-border); }

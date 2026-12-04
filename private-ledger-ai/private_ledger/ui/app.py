@@ -565,7 +565,7 @@ def build_app(services: Services) -> gr.Blocks:
         s3 = table(outs, "Outstanding ledger items", n_o, "No posted cash entries in this period are missing from the statement.")
         return (msg, s1[0], s1[1], s2[0] + s2[2], s2[1], s3[0] + s3[2], s3[1], s1[2],
                 gr.Dataframe(value=prev, visible=bool(prev)),
-                gr.DownloadButton(value=str(path), visible=True, label=f"Download report ({path.name})"),
+                gr.DownloadButton(value=str(path), visible=True, label="Download report (CSV)"),
                 r.exceptions, account, gr.Column(visible=False), gr.Accordion(visible=bool(prev)))
 
     def pick_exception(exceptions, evt: gr.SelectData):
@@ -791,7 +791,8 @@ def build_app(services: Services) -> gr.Blocks:
                                 form_submit = gr.Button("Add to review queue", variant="primary", scale=3)
                                 form_clear = gr.Button("Clear", scale=1)
                             form_msg = H()
-                            form_goto = gr.Button("Open Review Queue →", visible=False, size="sm")
+                            with gr.Row():
+                                form_goto = gr.Button("Open Review Queue →", visible=False, scale=0, min_width=240)
                             with gr.Accordion("Advanced: propose as JSON (for technical users)", open=False):
                                 H('<div class="pla-help">Not needed for normal work. JSON proposals go through '
                                         "the same queue and validator.</div>")
@@ -807,7 +808,8 @@ def build_app(services: Services) -> gr.Blocks:
                                                     placeholder="e.g. Record the March bank service fee from the statement")
                             agent_btn = gr.Button("Draft proposal", variant="primary")
                             agent_msg = H()
-                            agent_goto = gr.Button("Open Review Queue →", visible=False, size="sm")
+                            with gr.Row():
+                                agent_goto = gr.Button("Open Review Queue →", visible=False, scale=0, min_width=240)
                         with gr.Tab("Bulk upload", id="je_bulk"):
                             H('<div class="pla-help"><b>Accepted: CSV (.csv) and Excel (.xlsx, first sheet).'
                                     "</b> One row per journal line with columns <code>entry, date, memo, account, "
@@ -825,7 +827,8 @@ def build_app(services: Services) -> gr.Blocks:
                             bulk_table = gr.Dataframe(headers=BULK_HEADERS, value=[], interactive=False, wrap=True,
                                                       label="Problems to fix (these entries were not queued)",
                                                       visible=False)
-                            bulk_goto = gr.Button("Open Review Queue →", visible=False, size="sm")
+                            with gr.Row():
+                                bulk_goto = gr.Button("Open Review Queue →", visible=False, scale=0, min_width=240)
 
             # ---------------------------------------------------------------- Review Queue
             with gr.Tab("Review Queue", id="review") as review_tab:
@@ -943,6 +946,7 @@ def build_app(services: Services) -> gr.Blocks:
         first_create.click(create_client, [first_name], [client, first_name, first_msg, new_client_row])
         first_name.submit(create_client, [first_name], [client, first_name, first_msg, new_client_row])
 
+        refresh_queue = lambda c, st, k: queue_view(c, st, k)  # noqa: E731
         home_outputs = [home_title, home_kpis, next_html, next_btn, next_target, activity, welcome_col, dash_col]
         gate_outputs = [docs_gate, ask_gate, je_gate, rq_gate, rc_gate, au_gate,
                         docs_body, ask_body, je_body, rq_body, rc_body, au_body]
@@ -1000,18 +1004,21 @@ def build_app(services: Services) -> gr.Blocks:
         quick_btn.click(fill_from_text, [client, quick_text, line_count, *line_inputs], [quick_msg, *form_outputs])
         quick_text.submit(fill_from_text, [client, quick_text, line_count, *line_inputs], [quick_msg, *form_outputs])
         form_submit.click(submit_form, [client, form_date, form_memo, form_by, line_count, *line_inputs],
-                          [form_msg, pid, form_goto, *form_outputs])
+                          [form_msg, pid, form_goto, *form_outputs]).then(
+            refresh_queue, [client, status_filter, kind_filter], queue_outputs)
         form_clear.click(clear_form, None, [*form_outputs, form_msg, quick_msg])
-        manual_btn.click(propose_json, [client, manual_json, manual_by], [manual_msg, pid])
-        agent_btn.click(draft_with_agent, [client, agent_task], [agent_msg, pid, agent_goto])
-        bulk_btn.click(upload_bulk, [client, bulk_file], [bulk_msg, bulk_table, bulk_file, bulk_goto])
+        manual_btn.click(propose_json, [client, manual_json, manual_by], [manual_msg, pid]).then(
+            refresh_queue, [client, status_filter, kind_filter], queue_outputs)
+        agent_btn.click(draft_with_agent, [client, agent_task], [agent_msg, pid, agent_goto]).then(
+            refresh_queue, [client, status_filter, kind_filter], queue_outputs)
+        bulk_btn.click(upload_bulk, [client, bulk_file], [bulk_msg, bulk_table, bulk_file, bulk_goto]).then(
+            refresh_queue, [client, status_filter, kind_filter], queue_outputs)
         journal_tab.select(lambda c: (lock_banner(c, "Entries"), *entry_accounts(c)), [client],
                            [je_lock, *line_inputs[0::4]])
         for goto in (form_goto, agent_goto, bulk_goto):
             goto.click(lambda: gr.Tabs(selected="review"), None, [tabs])
 
         # review queue
-        refresh_queue = lambda c, st, k: queue_view(c, st, k)  # noqa: E731
         review_tab.select(refresh_queue, [client, status_filter, kind_filter], queue_outputs)
         review_tab.select(lambda c: lock_banner(c, "Journal entries"), [client], [rq_lock])
         status_filter.change(refresh_queue, [client, status_filter, kind_filter], queue_outputs)
@@ -1027,7 +1034,8 @@ def build_app(services: Services) -> gr.Blocks:
 
         # reconciliation
         recon_tab.select(recon_choices, [client], [recon_doc, recon_acct, rc_hint])
-        recon_btn.click(run_recon, [client, recon_doc, recon_acct], recon_clear)
+        recon_btn.click(run_recon, [client, recon_doc, recon_acct], recon_clear).then(
+            refresh_queue, [client, status_filter, kind_filter], queue_outputs)
         e_table.select(pick_exception, [exc_state], [picked_exc, exc_panel])
         picked_exc.change(exception_card, [picked_exc], [exc_card])
         exc_form_btn.click(exception_to_form, [client, picked_exc, acct_state],
