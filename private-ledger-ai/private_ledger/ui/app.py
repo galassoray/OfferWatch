@@ -1337,6 +1337,10 @@ def launch_kwargs(services: Services) -> dict:
         max_file_size=f"{s.max_upload_mb}mb",
         allowed_paths=[str(bulk_csv.TEMPLATE_PATH.parent)],  # the example templates only
         show_error=True,
+        # FastAPI's built-in OpenTelemetry instrumentation: off (privacy, and it has broken start-up with some
+        # OpenTelemetry releases). Older FastAPI versions accept and ignore this setting.
+        app_kwargs={"telemetry": {"tracing": False, "metrics": False, "logs": False, "operation_spans": False,
+                                  "auto_configure": False}},
     )
     if s.ui_password:
         kwargs["auth"] = lambda _user, password: password == s.ui_password

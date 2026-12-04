@@ -165,8 +165,11 @@ example `set PLA_CHAT_MODEL=qwen2.5:7b-instruct`.
 ## Privacy model
 
 - **No telemetry.** At import time the app sets and overrides the kill switches for
-  Gradio analytics, Chroma telemetry and the Hugging Face hub (`private_ledger/privacy.py`).
-  The UI uses system fonts only, so it makes no Google Fonts requests.
+  Gradio analytics, Chroma telemetry, the Hugging Face hub and OpenTelemetry (SDK disabled,
+  no exporters, no auto-configuration) (`private_ledger/privacy.py`). FastAPI's built-in
+  instrumentation is also switched off when the web server is created. The UI uses system
+  fonts only, so it makes no Google Fonts requests. `tests/test_startup.py` launches the
+  real server and checks every switch.
 - **Offline network guard.** By default the Python process patches `socket.connect` so it can
   reach only loopback addresses (Ollama and the UI). Any blocked attempt is counted and shown
   on the **System** tab. The test suite runs under this guard.
@@ -566,7 +569,7 @@ python -m pytest
 The tests use a fake embedder and a fake chat model, so they need neither Ollama nor a
 GPU. They cover, among other things, bulk approval (validation, lock, reviewer, interrupted
 items), the posted-journal export (completeness, audit, read-only) and the reconciliation
-summary arithmetic. Overall they cover:
+summary arithmetic, and that the real web server starts with telemetry off. Overall they cover:
 - that no path can bypass the review queue or the database triggers: both agents, the form,
   quick entry, bulk CSV/Excel and the period lock;
 - the validator, the bank-match and period-lock triggers, and the v1 → v3 and v2 → v3

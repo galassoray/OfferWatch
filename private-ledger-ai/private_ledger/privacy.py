@@ -31,6 +31,13 @@ OFFLINE_ENV = {
     "HF_HUB_DISABLE_TELEMETRY": "1",
     "TRANSFORMERS_OFFLINE": "1",
     "DO_NOT_TRACK": "1",
+    # OpenTelemetry (pulled in by Chroma; FastAPI >= 0.16x has built-in instrumentation that switches on
+    # when a provider exists): no SDK, no exporters, no auto-configuration from the environment.
+    "OTEL_SDK_DISABLED": "true",
+    "OTEL_TRACES_EXPORTER": "none",
+    "OTEL_METRICS_EXPORTER": "none",
+    "OTEL_LOGS_EXPORTER": "none",
+    "FASTAPI_OTEL_AUTO_CONFIGURE": "false",
 }
 
 _LOOPBACK_NAMES = {"localhost", "localhost.localdomain", "ip6-localhost"}

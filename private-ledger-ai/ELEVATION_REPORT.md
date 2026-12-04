@@ -88,6 +88,15 @@ From vertical slice to daily-driver: what changed, what is guaranteed, and what 
    results were sent to the Review Queue. Fixed, and a new test fails if any UI component
    name is ever bound twice. The test was proven to catch the original bug.
 3. **Stale validation:** queue validation was shown from queue time (see 5).
+4. **Start-up failure on a fresh install.** A new OpenTelemetry release (1.46) broke FastAPI's
+   built-in telemetry, which switches itself on because Chroma's dependencies install an
+   OpenTelemetry provider. The app could not start, although every unit test passed in an
+   older environment. The clean-room install caught it.
+   - **Fix:** OpenTelemetry is now forced off (SDK disabled, no exporters, no
+     auto-configuration), and FastAPI's instrumentation is disabled when the server is created.
+   - **Guard:** a new start-up test launches the real server. It fails without the fix in
+     that environment and passes with it.
+   - This is a privacy hardening as well as a fix: no instrumentation layer runs at all.
 
 ## Safety properties preserved (and how they are proven)
 
@@ -100,17 +109,18 @@ From vertical slice to daily-driver: what changed, what is guaranteed, and what 
 | Audit hash chain | Unchanged; new events extend it | Chain verified after batches and exports in tests |
 | Workspace isolation | Strengthened | Unsent drafts cleared on client switch (verified in the browser) |
 | Posted data is immutable | Unchanged; new views are read-only | Tests: viewing and exporting leave every ledger and queue table unchanged; the UI package has no `INSERT`, `UPDATE` or `DELETE` |
-| Local and offline | Unchanged | Browser walk: no request to any host other than this computer |
+| Local and offline | Unchanged; telemetry hardened | Browser walk: no request to any host other than this computer; OpenTelemetry and FastAPI instrumentation off, checked by a test that starts the real server |
 
 **Control-layer diff this session:** `controls/review_queue.py` gained `approve_batch` and its
-result types (additions only). `controls/validation.py`, `ledger.py`, `audit.py`, `period.py`,
-`reconciliation.py`, `db.py`, `workspaces.py` and `privacy.py` are unchanged. The
+result types (additions only). `privacy.py` gained the OpenTelemetry kill switches (additions
+only). `controls/validation.py`, `ledger.py`, `audit.py`, `period.py`,
+`reconciliation.py`, `db.py` and `workspaces.py` are unchanged. The
 reconciliation agent gained statement balances and clearer wording; `find_matches` is
 untouched.
 
 ## Verification
-- **Tests:** 182 pass (131 from the slice + 28 from the UI pass + 23 new: 11 bulk approval, 4
-  posted journal, 7 reconciliation summary, 1 component-name guard).
+- **Tests:** 184 pass (131 from the slice + 28 from the UI pass + 25 new: 11 bulk approval, 4
+  posted journal, 7 reconciliation summary, 1 component-name guard, 2 start-up and telemetry).
 - **Clean room:** a clean unzip with a fresh virtual environment from `requirements.txt` runs
   the full suite.
 - **Browser walk:** the README first-run checklist, walked end to end against a stand-in
