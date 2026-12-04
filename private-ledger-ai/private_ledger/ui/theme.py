@@ -202,6 +202,17 @@ footer { display: none !important; }
 .pla-summary h3 { margin-top: 10px !important; }
 .pla-decision { border: 1px solid var(--pla-border-strong); border-radius: 10px; padding: 8px 12px; background: var(--pla-surface-2); }
 
+/* ---------- reconciliation summary ---------- */
+.pla-recon { border: 1px solid var(--pla-border-strong); border-radius: 10px; background: var(--pla-surface);
+  padding: 14px 18px; margin: 8px 0; }
+.pla-recon .head { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 8px; }
+.pla-recon .head .t { font-size: 16px; font-weight: 650; color: var(--pla-text); }
+.pla-recon .head .c { font-size: 14px; color: var(--pla-text-2); }
+.pla-recon table { width: 100%; max-width: 760px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.pla-recon td { padding: 5px 4px; border: 0 !important; color: var(--pla-text); font-size: 14.5px; }
+.pla-recon td.amt { text-align: right; white-space: nowrap; }
+.pla-recon tr.em td { font-weight: 650; border-top: 1px solid var(--pla-border-strong) !important; }
+
 /* ---------- tables ---------- */
 .table-wrap table th, table thead th { font-weight: 600 !important; }
 .pla-num { font-variant-numeric: tabular-nums; }

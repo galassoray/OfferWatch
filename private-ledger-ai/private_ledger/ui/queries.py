@@ -187,3 +187,69 @@ def live_validation(ws: Workspace, row) -> dict:
     finally:
         conn.close()
     return {"ok": res.ok, "errors": res.errors}
+
+
+# ------------------------------------------------------------------ posted journal (read-only)
+JOURNAL_HEADERS = ["Entry #", "Date", "Memo", "Accounts", "Debits", "Credits", "Approved by", "Approved"]
+JOURNAL_LINE_HEADERS = ["Line", "Account", "Name", "Debit", "Credit", "Line memo"]
+
+
+def posted_journal(ws: Workspace) -> list[dict]:
+    """Every posted entry with its lines, oldest first. Read-only."""
+    conn = ws.connect()
+    try:
+        names = {r["code"]: r["name"] for r in conn.execute("SELECT code, name FROM accounts")}
+        entries = {}
+        for r in conn.execute(
+                "SELECT e.id, e.entry_date, e.memo, e.posted_by, e.posted_at, e.proposal_id, p.source, p.created_at, "
+                "p.rationale FROM journal_entries e JOIN proposals p ON p.id = e.proposal_id "
+                "WHERE e.status = 'posted' ORDER BY e.entry_date, e.id"):
+            entries[r["id"]] = {"entry_id": r["id"], "date": r["entry_date"], "memo": r["memo"],
+                                "approved_by": r["posted_by"], "approved_at": r["posted_at"],
+                                "proposal_id": r["proposal_id"], "proposed_by": r["source"],
+                                "proposed_at": r["created_at"], "rationale": r["rationale"], "lines": []}
+        for r in conn.execute("SELECT entry_id, line_no, account_code, debit_cents, credit_cents, memo "
+                              "FROM journal_lines ORDER BY entry_id, line_no"):
+            if r["entry_id"] in entries:
+                entries[r["entry_id"]]["lines"].append({
+                    "line_no": r["line_no"], "account": r["account_code"], "name": names.get(r["account_code"], ""),
+                    "debit_cents": r["debit_cents"], "credit_cents": r["credit_cents"], "memo": r["memo"]})
+    finally:
+        conn.close()
+    out = list(entries.values())
+    for e in out:
+        e["debit_cents"] = sum(ln["debit_cents"] for ln in e["lines"])
+        e["credit_cents"] = sum(ln["credit_cents"] for ln in e["lines"])
+    return out
+
+
+def filter_journal(entries: list[dict], search: str = "", date_from: str | None = None,
+                   date_to: str | None = None) -> list[dict]:
+    needle = (search or "").strip().lower()
+    out = []
+    for e in entries:
+        if date_from and e["date"] < str(date_from)[:10]:
+            continue
+        if date_to and e["date"] > str(date_to)[:10]:
+            continue
+        if needle:
+            hay = " ".join([e["memo"], str(e["entry_id"])] + [f"{ln['account']} {ln['name']} {ln['memo']}"
+                                                              for ln in e["lines"]]).lower()
+            if needle not in hay:
+                continue
+        out.append(e)
+    return out
+
+
+def journal_rows(entries: list[dict]) -> list[list]:
+    rows = []
+    for e in entries:
+        accts = " · ".join(f"{ln['account']} {ln['name']} ({'Dr' if ln['debit_cents'] else 'Cr'})" for ln in e["lines"])
+        rows.append([e["entry_id"], e["date"], e["memo"], accts, money(e["debit_cents"]), money(e["credit_cents"]),
+                     e["approved_by"], fmt_ts(e["approved_at"])])
+    return rows
+
+
+def journal_line_rows(entry: dict) -> list[list]:
+    return [[ln["line_no"], ln["account"], ln["name"], money(ln["debit_cents"]) if ln["debit_cents"] else "",
+             money(ln["credit_cents"]) if ln["credit_cents"] else "", ln["memo"]] for ln in entry["lines"]]

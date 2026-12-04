@@ -18,13 +18,13 @@ from pathlib import Path
 
 from private_ledger.agents.reconciliation_matcher import ReconResult
 from private_ledger.controls import audit
-from private_ledger.controls.reconciliation import proposal_statuses
+from private_ledger.controls.reconciliation import parse_signed_cents, proposal_statuses
 from private_ledger.db import transaction
 from private_ledger.workspaces import Workspace
 
 COLUMNS = ["Section", "Date", "Description", "Amount", "Status / reason", "Reference"]
 SECTIONS = {
-    "details": "Report details",
+    "details": "Reconciliation summary",
     "match": "Proposed match",
     "exception": "Statement exception",
     "outstanding": "Outstanding ledger item",
@@ -48,6 +48,42 @@ def _total(amounts) -> str:
     return f"{total:,.2f}"
 
 
+def reconciliation_summary(result: ReconResult) -> dict:
+    """The standard bank reconciliation, from a finished run (pure; no I/O).
+
+    adjusted bank = statement closing balance + outstanding ledger items (in the books, not yet on the statement)
+    adjusted book = book balance + statement exceptions (on the statement, not yet in the books)
+    unexplained difference = adjusted bank - adjusted book   (0.00 = reconciled)
+    Statement lines that could not be verified against the document are excluded and counted separately.
+    """
+    def cents(text):
+        value = parse_signed_cents(str(text or "").replace(" ", ""))
+        return value or 0
+
+    verified = [e for e in result.exceptions if not str(e.get("reason", "")).startswith("not verifiable")]
+    out_total = sum(cents(o["amount"]) for o in result.outstanding)
+    exc_total = sum(cents(e.get("amount")) for e in verified)
+    s = {
+        "statement_opening": result.statement_opening_cents, "statement_closing": result.statement_closing_cents,
+        "book": result.book_balance_cents, "outstanding_total": out_total, "exceptions_total": exc_total,
+        "unverified": len(result.exceptions) - len(verified), "matches": len(result.proposals),
+        "exceptions": len(result.exceptions), "outstanding": len(result.outstanding), "earlier": len(result.already),
+        "adjusted_bank": None, "adjusted_book": None, "difference": None,
+    }
+    if result.book_balance_cents is not None:
+        s["adjusted_book"] = result.book_balance_cents + exc_total
+    if result.statement_closing_cents is not None and s["adjusted_book"] is not None:
+        s["adjusted_bank"] = result.statement_closing_cents + out_total
+        s["difference"] = s["adjusted_bank"] - s["adjusted_book"]
+    s["status"] = ("no_statement_balance" if s["difference"] is None else
+                   "reconciled" if s["difference"] == 0 else "difference")
+    return s
+
+
+def _m(cents):
+    return "" if cents is None else f"{cents / 100:,.2f}"
+
+
 def render_csv(result: ReconResult, client_name: str, statuses: dict[int, str], prepared_by: str = "",
                account_name: str = "") -> str:
     """A workpaper-ready table: a details block, one section per result type, and a total row per section."""
@@ -55,19 +91,32 @@ def render_csv(result: ReconResult, client_name: str, statuses: dict[int, str], 
     w = csv.writer(buf)
     w.writerow(COLUMNS)
     dates = sorted({x.get("date") for x in [*result.proposals, *result.exceptions, *result.already] if x.get("date")})
-    book = "" if result.book_balance_cents is None else f"{result.book_balance_cents / 100:,.2f}"
+    start, end = result.period_start or (dates[0] if dates else ""), result.period_end or (dates[-1] if dates else "")
+    sm = reconciliation_summary(result)
+    status = {"reconciled": "Reconciled: no unexplained difference",
+              "difference": "NOT reconciled: investigate the unexplained difference before sign-off",
+              "no_statement_balance": "Statement balance not available: compare with the printed statement"}[sm["status"]]
     details = [
         ("Report", "Bank reconciliation (prepared by Private Ledger AI; matches are proposals until approved)"),
         ("Client", client_name),
         ("Statement", result.document_name),
-        ("Statement period", f"{dates[0]} to {dates[-1]}" if dates else ""),
+        ("Statement period", f"{start} to {end}" if start else ""),
         ("Cash account", f"{result.account} {account_name}".strip()),
-        ("Run at (UTC)", result.run_at[:19].replace("T", " ")),
-        ("Prepared by", prepared_by),
-        ("Summary", f"{len(result.proposals)} proposed matches; {len(result.exceptions)} statement exceptions; "
-                    f"{len(result.outstanding)} outstanding ledger items; {len(result.already)} matched earlier"),
+        ("Statement opening balance", _m(sm["statement_opening"])),
+        ("Statement closing balance", _m(sm["statement_closing"])),
+        ("Add: outstanding ledger items (in the books, not on the statement)", _m(sm["outstanding_total"])),
+        ("Adjusted bank balance", _m(sm["adjusted_bank"])),
+        ("Book balance at period end", _m(sm["book"])),
+        ("Add: statement items not yet in the books (exceptions)", _m(sm["exceptions_total"])),
+        ("Adjusted book balance", _m(sm["adjusted_book"])),
+        ("Unexplained difference", _m(sm["difference"])),
+        ("Status", status),
+        ("Counts", f"{sm['matches']} proposed matches; {sm['exceptions']} statement exceptions"
+                   + (f" ({sm['unverified']} unverifiable, excluded from totals)" if sm["unverified"] else "")
+                   + f"; {sm['outstanding']} outstanding ledger items; {sm['earlier']} matched earlier"),
         ("Completeness", result.completeness),
-        ("Book balance at last statement date", book),
+        ("Prepared by", prepared_by),
+        ("Run at (UTC)", result.run_at[:19].replace("T", " ")),
     ]
     for key, value in details:
         w.writerow([SECTIONS["details"], "", key, "", _safe(value), ""])

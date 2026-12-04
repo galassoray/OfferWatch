@@ -206,3 +206,14 @@ def describe_event(action: str, target: str, details_json: str) -> str:
         agent = (target or "").partition(":")[2]
         return f"AI agent {agent} ran ({d.get('outcome', '?')})"
     return action
+
+
+def recon_summary_html(title: str, counts: str, rows: list[tuple[str, str, bool]], status_kind: str,
+                       status_text: str) -> str:
+    """Workpaper-style reconciliation summary: labelled amounts, emphasised subtotals, a status line."""
+    body = "".join(f'<tr class="{"em" if em else ""}"><td>{esc(label)}</td><td class="amt">{esc(value) or "—"}</td></tr>'
+                   for label, value, em in rows)
+    return (f'<div class="pla-recon"><div class="head"><div class="t">{esc(title)}</div>'
+            f'<div class="c">{esc(counts)}</div></div><table>{body}</table>'
+            f'<div class="pla-banner {status_kind if status_kind in KINDS else "info"}" style="margin:10px 0 0">'
+            f'<span class="t">{esc(status_text)}</span></div></div>')

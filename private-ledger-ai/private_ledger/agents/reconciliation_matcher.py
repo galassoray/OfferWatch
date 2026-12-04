@@ -107,6 +107,10 @@ class ReconResult:
     run_at: str = ""
     document_name: str = ""
     account: str = ""
+    statement_opening_cents: int | None = None   # as printed on the statement (verified in code)
+    statement_closing_cents: int | None = None
+    period_start: str = ""
+    period_end: str = ""
 
 
 def _money(cents: int) -> str:
@@ -193,6 +197,50 @@ def csv_statement_lines(sources: list[Source]) -> tuple[list[StatementLine], lis
     return lines, problems
 
 
+def csv_statement_balances(sources: list[Source]) -> tuple[int | None, int | None]:
+    """Opening and closing balance from a CSV 'Balance' column (deterministic). (None, None) if absent.
+
+    Works for oldest-first and newest-first exports: the closing balance is the balance after the
+    latest transaction; the opening balance is the balance before the earliest one.
+    """
+    rows: list[tuple[str, int, int | None, int]] = []   # (date, order, amount, balance)
+    for src in sources:
+        text_rows = src.text.splitlines()
+        if not text_rows or not text_rows[0].startswith("Columns: "):
+            continue
+        header = [h.strip() for h in text_rows[0][len("Columns: "):].split(" | ")]
+        date_col = _pick(header, _DATE_COLS)
+        bal_col = _pick(header, ("balance",))
+        amt_col = _pick(header, ("amount",), exclude=("balance",))
+        out_col = None if amt_col else _pick(header, _OUT_COLS, exclude=("balance", "date"))
+        in_col = None if amt_col else _pick(header, _IN_COLS, exclude=("balance", "date"))
+        if not date_col or not bal_col:
+            return None, None
+        for raw in text_rows[1:]:
+            m = re.match(r"Row (\d+): (.*)$", raw)
+            if not m:
+                continue
+            cells = _parse_csv_row(m.group(2), header)
+            when = parse_date(cells.get(date_col, ""))
+            bal = parse_signed_cents(cells.get(bal_col, "")) if cells.get(bal_col) else None
+            if when is None or bal is None:
+                continue
+            if amt_col:
+                amt = parse_signed_cents(cells.get(amt_col, "")) if cells.get(amt_col) else None
+            else:
+                o = parse_signed_cents(cells.get(out_col, "")) if out_col and cells.get(out_col) else None
+                i = parse_signed_cents(cells.get(in_col, "")) if in_col and cells.get(in_col) else None
+                amt = (i or 0) - abs(o or 0) if (o or i) else None
+            rows.append((when, int(m.group(1)), amt, bal))
+    if not rows:
+        return None, None
+    ascending = rows[0][0] <= rows[-1][0]
+    by_time = sorted(rows, key=lambda r: (r[0], r[1] if ascending else -r[1]))
+    first, last = by_time[0], by_time[-1]
+    opening = first[3] - (first[2] or 0)
+    return opening, last[3]
+
+
 # ------------------------------------------------------------ PDF/text path
 def _parse_json(text: str) -> dict:
     import json
@@ -207,7 +255,8 @@ def _parse_json(text: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def llm_statement_lines(sources: list[Source], complete: CompleteFn) -> tuple[list[StatementLine], list[dict], str]:
+def llm_statement_lines(sources: list[Source], complete: CompleteFn
+                        ) -> tuple[list[StatementLine], list[dict], str, tuple[int | None, int | None]]:
     lines: list[StatementLine] = []
     problems: list[dict] = []
     opening = closing = None
@@ -261,7 +310,7 @@ def llm_statement_lines(sources: list[Source], complete: CompleteFn) -> tuple[li
     else:
         completeness = ("Completeness NOT verified (no opening/closing balance found). "
                         "Compare the line count with the statement.")
-    return lines, problems, completeness
+    return lines, problems, completeness, (opening, closing)
 
 
 # ----------------------------------------------------------------- matching
@@ -342,9 +391,15 @@ def _run(ws: Workspace, document_id: int, account: str, complete: CompleteFn) ->
     sources = document_sources(ws, document_id)
     if doc["kind"] == "csv":
         lines, problems = csv_statement_lines(sources)
+        balances = csv_statement_balances(sources)
         completeness = "CSV statement: every row was read deterministically."
+        if None not in balances:
+            diff = balances[0] + sum(ln.cents for ln in lines) - balances[1]
+            completeness += (" Opening balance + transactions = closing balance." if diff == 0 else
+                             f" WARNING: opening balance + transactions differs from the closing balance by "
+                             f"{_money(diff)}; check the statement.")
     else:
-        lines, problems, completeness = llm_statement_lines(sources, complete)
+        lines, problems, completeness, balances = llm_statement_lines(sources, complete)
     if not lines and not problems:
         return ReconResult("declined", f"No transaction lines were found in '{doc['original_name']}'.",
                            completeness=completeness)
@@ -412,7 +467,8 @@ def _run(ws: Workspace, document_id: int, account: str, complete: CompleteFn) ->
     msg = (f"Read {len(lines)} statement line(s) from '{doc['original_name']}': {len(proposals)} match proposal(s) "
            f"queued for review, {len(exceptions)} exception(s), {claimed} already matched or pending.")
     return ReconResult("completed", msg, proposals, exceptions, outstanding, claimed, len(lines), completeness, book,
-                       already, document_name=doc["original_name"])
+                       already, document_name=doc["original_name"], statement_opening_cents=balances[0],
+                       statement_closing_cents=balances[1], period_start=first_day or "", period_end=last_day or "")
 
 
 def _record_run(ws: Workspace, actor: str, document_id: int, account: str, result: ReconResult, chat_model: str) -> None:

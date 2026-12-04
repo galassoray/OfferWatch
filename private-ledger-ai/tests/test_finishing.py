@@ -219,12 +219,12 @@ def test_reconciliation_report_matches_the_run(settings, tmp_path):
     saved = ws.root / "reports" / out.name
     assert saved.exists() and out.read_bytes() == saved.read_bytes()
     rows = list(csv.DictReader(io.StringIO(out.read_text(encoding="utf-8-sig"))))
-    meta = {r["Description"]: r["Status / reason"] for r in rows if r["Section"] == "Report details"}
+    meta = {r["Description"]: r["Status / reason"] for r in rows if r["Section"] == "Reconciliation summary"}
     assert meta["Client"] == "Recon Co" and meta["Statement"] == "march_bank.csv"
     assert meta["Cash account"] == "1000 Operating cash" and meta["Prepared by"] == "RG"
     assert meta["Run at (UTC)"] == result.run_at[:19].replace("T", " ")
     assert meta["Statement period"] == "2026-03-03 to 2026-03-31"
-    body = [r for r in rows if r["Section"] != "Report details" and not r["Description"].startswith("Total (")]
+    body = [r for r in rows if r["Section"] != "Reconciliation summary" and not r["Description"].startswith("Total (")]
     sections = [r["Section"] for r in body]
     assert sections.count("Proposed match") == len(result.proposals) == 3
     assert sections.count("Statement exception") == len(result.exceptions) == 2

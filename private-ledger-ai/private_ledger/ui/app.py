@@ -21,6 +21,7 @@ from private_ledger.entries import common as entries_common
 from private_ledger.entries.form import MAX_FORM_LINES
 from private_ledger.entries.quick_text import QuickEntryError, parse_quick_entry
 from private_ledger.ingest.loaders import SUPPORTED
+from private_ledger.reports import journal as journal_report
 from private_ledger.reports import reconciliation as recon_report
 from private_ledger.services import Services
 from private_ledger.ui import components as ui
@@ -551,6 +552,83 @@ def build_app(services: Services) -> gr.Blocks:
                          "Each proposal was re-validated on its own; blocked ones stay pending."
                          + audit_note(cid, "proposal.batch_completed"), items=lines)
 
+    # ================================================================ posted journal (read-only)
+    def journal_view(cid, search, date_from, date_to):
+        """Returns: summary html, empty html, table."""
+        if not cid:
+            return "", "", gr.Dataframe(value=[], visible=False)
+        everything = q.posted_journal(ws_of(cid))
+        shown = q.filter_journal(everything, search, date_from, date_to)
+        if not everything:
+            return ("", ui.empty_state("No posted entries yet",
+                                       "Entries appear here only after a reviewer approves them in the Review Queue.",
+                                       "Create one on Enter an entry, Draft with AI or Bulk upload."),
+                    gr.Dataframe(value=[], visible=False))
+        dr, cr = sum(e["debit_cents"] for e in shown), sum(e["credit_cents"] for e in shown)
+        filtered = len(shown) != len(everything)
+        summary = ui.banner("info" if dr == cr else "danger",
+                            f"{ui.plural(len(shown), 'entry', 'entries')}"
+                            + (f" of {len(everything)} (filtered)" if filtered else "")
+                            + f" · debits {ui.money(dr)} · credits {ui.money(cr)}"
+                            + (" · balanced" if dr == cr else " · OUT OF BALANCE"),
+                            "Read-only. Posted entries cannot be edited or deleted; correct them with a reversing "
+                            "entry, which goes through the Review Queue.")
+        empty = "" if shown else ui.empty_state("No entries match the filter", "Clear the search or the dates.")
+        return summary, empty, gr.Dataframe(value=q.journal_rows(shown), visible=bool(shown))
+
+    def open_entry(cid, evt: gr.SelectData):
+        """Returns: entry id state, detail head, lines table, detail column."""
+        try:
+            entry_id = int((evt.row_value or [None])[0])
+        except (TypeError, ValueError):
+            return gr.skip(), gr.skip(), gr.skip(), gr.skip()
+        entry = next((e for e in q.posted_journal(ws_of(cid)) if e["entry_id"] == entry_id), None)
+        if entry is None:
+            return None, ui.banner("warning", "Entry not found"), [], gr.Column(visible=True)
+        head = ui.banner(
+            "info", f"Journal entry #{entry['entry_id']} · {entry['date']} · {entry['memo'] or '(no memo)'}",
+            f"Proposed by {ui.actor_label(entry['proposed_by'])} on {ui.fmt_ts(entry['proposed_at'])} as proposal "
+            f"#{entry['proposal_id']}. Approved and posted by {entry['approved_by']} on {ui.fmt_ts(entry['approved_at'])}."
+            + (f" Rationale: {entry['rationale']}" if entry["rationale"] else ""))
+        return entry_id, head, q.journal_line_rows(entry), gr.Column(visible=True)
+
+    def reverse_entry(cid, entry_id):
+        """Prefill the voucher with the entry's lines, sides swapped. Nothing is posted until approved."""
+        n = 6 + MAX_FORM_LINES + 4 * MAX_FORM_LINES
+        if not cid or not entry_id:
+            return [gr.skip()] * n
+        entry = next((e for e in q.posted_journal(ws_of(cid)) if e["entry_id"] == int(entry_id)), None)
+        if entry is None or len(entry["lines"]) > MAX_FORM_LINES:
+            return [gr.skip(), gr.skip(), ui.banner("warning", "This entry cannot be reversed from the form",
+                                                    "It has more lines than the voucher holds; use a bulk upload."),
+                    *([gr.skip()] * (n - 3))]
+        labels = _labels(cid)
+        lines = [(ln["account"], ui.money(ln["credit_cents"]) if ln["credit_cents"] else "",
+                  ui.money(ln["debit_cents"]) if ln["debit_cents"] else "", ln["memo"]) for ln in entry["lines"]]
+        rows = [gr.Row(visible=i < max(2, len(lines))) for i in range(MAX_FORM_LINES)]
+        msg = ui.banner("info", f"Reversing entry for journal entry #{entry['entry_id']} prepared",
+                        "Debits and credits are swapped. Pick the reversal date (it must be after any period lock), "
+                        "enter your name, then click Add to review queue. Nothing is posted until it is approved.")
+        return [gr.Tabs(selected="journal"), gr.Tabs(selected="je_form"), msg, None,
+                f"Reversal of journal entry #{entry['entry_id']}: {entry['memo']}"[:200], max(2, len(lines)), *rows,
+                *_form_values(lines, labels)]
+
+    def export_journal(cid, progress=gr.Progress()):
+        if not cid:
+            return ui.banner("warning", "Select a client first"), gr.DownloadButton(visible=False)
+        progress(0.3, desc="Preparing the posted journal export…")
+        entries = q.posted_journal(ws_of(cid))
+        if not entries:
+            return (ui.banner("info", "Nothing to export yet", "Entries appear after a reviewer approves them."),
+                    gr.DownloadButton(visible=False))
+        path, seq = journal_report.export_journal(ws_of(cid), entries, services.actor,
+                                                  services.settings.upload_tmp_dir / "reports")
+        lines = sum(len(e["lines"]) for e in entries)
+        return (ui.banner("success", f"Posted journal exported: {ui.plural(len(entries), 'entry', 'entries')}, "
+                          f"{ui.plural(lines, 'line')}",
+                          f"A copy is saved in this client's folder. Recorded in the audit trail as event #{seq}."),
+                gr.DownloadButton(value=str(path), visible=True, label="Download posted journal (CSV)"))
+
     # ================================================================ reconciliation
     def recon_choices(cid):
         if not cid:
@@ -576,18 +654,39 @@ def build_app(services: Services) -> gr.Blocks:
             kind = "info" if r.status == "declined" else "danger"
             return (ui.banner(kind, "Reconciliation did not run", r.message + trail), *blank)
         n_m, n_e, n_o = len(r.proposals), len(r.exceptions), len(r.outstanding)
-        summary = (f"{ui.plural(n_m, 'match', 'matches')} proposed · {ui.plural(n_e, 'statement exception')} · "
-                   f"{ui.plural(n_o, 'outstanding ledger item')}")
+        counts = (f"{ui.plural(n_m, 'match', 'matches')} proposed · {ui.plural(n_e, 'statement exception')} · "
+                  f"{ui.plural(n_o, 'outstanding ledger item')}")
+        sm = recon_report.reconciliation_summary(r)
+        acct_label = _labels(cid).get(account, account)
+        m = ui.money
+        rows = [("Statement closing balance", m(sm["statement_closing"]), False),
+                ("Add: outstanding ledger items (in the books, not on the statement)", m(sm["outstanding_total"]), False),
+                ("Adjusted bank balance", m(sm["adjusted_bank"]), True),
+                ("Book balance at period end", m(sm["book"]), False),
+                ("Add: statement items not yet in the books (exceptions)", m(sm["exceptions_total"]), False),
+                ("Adjusted book balance", m(sm["adjusted_book"]), True),
+                ("Unexplained difference", m(sm["difference"]), True)]
+        if sm["status"] == "reconciled":
+            status = ("success", "Reconciled: adjusted bank and book balances agree.")
+        elif sm["status"] == "difference":
+            status = ("warning", f"Unexplained difference of {m(sm['difference'])}: investigate before sign-off "
+                                 "(for example an opening balance or older items not yet booked).")
+        else:
+            status = ("info", "The statement balance is not available from this file; compare the adjusted book "
+                              "balance with the printed statement.")
+        card = ui.recon_summary_html(f"{r.document_name} · {r.period_start} to {r.period_end} · {acct_label}",
+                                     counts, rows, *status)
         details = [r.completeness]
-        if r.book_balance_cents is not None:
-            details.append(f"Book balance of {account} at the last statement date: {ui.money(r.book_balance_cents)}")
+        if sm["unverified"]:
+            details.append(f"{sm['unverified']} statement line(s) could not be verified against the document and are "
+                           "excluded from the totals.")
         if r.already:
             details.append(f"{len(r.already)} statement line(s) were matched earlier or are awaiting review.")
         if n_m:
             details.append("Approve or reject the proposed matches on the Review Queue tab.")
         path = recon_report.export_report(ws_of(cid), r, services.actor, services.settings.upload_tmp_dir / "reports")
-        details.append(f"Report saved in this client's folder.{audit_note(cid, 'reconciliation.report_saved')}")
-        msg = ui.banner("warning" if (n_e or "WARNING" in r.completeness) else "success", summary, items=details)
+        details.append(f"Workpaper saved in this client's folder.{audit_note(cid, 'reconciliation.report_saved')}")
+        msg = card + ui.banner("info", "Notes", items=details)
         props = [[p["proposal_id"], p["date"], p["description"], p["amount"], f"#{p['journal_entry_id']}"]
                  for p in r.proposals]
         exc = [[e["date"], e["description"], e["amount"], e["reason"], f"{e.get('document', '')} {e.get('locator', '')}"]
@@ -869,6 +968,32 @@ def build_app(services: Services) -> gr.Blocks:
                             with gr.Row():
                                 bulk_goto = gr.Button("Open Review Queue →", visible=False, scale=0, min_width=240)
 
+                        with gr.Tab("Posted journal", id="je_posted") as posted_tab:
+                            H('<div class="pla-help">Every journal entry posted after approval, oldest first. '
+                              "<b>Read-only</b>: posted entries cannot be edited or deleted. To correct one, open it "
+                              "and prepare a reversing entry; it goes through the Review Queue like any other "
+                              "proposal.</div>")
+                            with gr.Row(elem_classes="pla-actionrow"):
+                                pj_search = gr.Textbox(label="Search memo, account or entry #", scale=3)
+                                pj_from = gr.DateTime(label="From", include_time=False, type="string", scale=1)
+                                pj_to = gr.DateTime(label="To", include_time=False, type="string", scale=1)
+                            pj_summary = H()
+                            pj_empty = H()
+                            pj_table = gr.Dataframe(headers=q.JOURNAL_HEADERS, value=[], interactive=False, wrap=True,
+                                                    label="Click an entry to see its lines", visible=False)
+                            with gr.Column(visible=False) as pj_detail:
+                                pj_head = H()
+                                pj_lines = gr.Dataframe(headers=q.JOURNAL_LINE_HEADERS, value=[], interactive=False,
+                                                        show_label=False)
+                                with gr.Row():
+                                    pj_reverse_btn = gr.Button("Prepare a reversing entry", scale=0, min_width=260)
+                            pj_entry = gr.State(None)
+                            with gr.Row():
+                                pj_export_btn = gr.Button("Export the full posted journal (CSV)", scale=0,
+                                                          min_width=320)
+                                pj_download = gr.DownloadButton(visible=False, scale=0, min_width=320)
+                            pj_msg = H()
+
             # ---------------------------------------------------------------- Review Queue
             with gr.Tab("Review Queue", id="review") as review_tab:
                 rq_gate = H(NO_CLIENT)
@@ -1095,6 +1220,20 @@ def build_app(services: Services) -> gr.Blocks:
             refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(
             load_proposal, [client, pid], [summary, detail_json, decision_col]).then(
             lambda c: (q.trial_balance_rows(ws_of(c)) if c else [], ""), [client], [tb_table, bulk_note])
+
+        # posted journal
+        pj_inputs = [client, pj_search, pj_from, pj_to]
+        pj_outputs = [pj_summary, pj_empty, pj_table]
+        posted_tab.select(journal_view, pj_inputs, pj_outputs)
+        for box in (pj_search, pj_from, pj_to):
+            box.change(journal_view, pj_inputs, pj_outputs, trigger_mode="always_last")
+        pj_table.select(open_entry, [client], [pj_entry, pj_head, pj_lines, pj_detail])
+        pj_reverse_btn.click(reverse_entry, [client, pj_entry],
+                             [tabs, je_tabs, quick_msg, form_date, form_memo, line_count, *line_rows, *line_inputs])
+        pj_export_btn.click(export_journal, [client], [pj_msg, pj_download])
+        client.change(lambda c: (*journal_view(c, "", None, None), gr.Column(visible=False), None,
+                                 gr.DownloadButton(visible=False), ""),
+                      [client], [*pj_outputs, pj_detail, pj_entry, pj_download, pj_msg])
 
         # reconciliation
         recon_tab.select(recon_choices, [client], [recon_doc, recon_acct, rc_hint])
