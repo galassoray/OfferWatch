@@ -1016,7 +1016,8 @@ def build_app(services: Services) -> gr.Blocks:
                             pj_summary = H()
                             pj_empty = H()
                             pj_table = gr.Dataframe(headers=q.JOURNAL_HEADERS, value=[], interactive=False, wrap=True,
-                                                    label="Click an entry to see its lines", visible=False)
+                                                    column_widths=q.JOURNAL_WIDTHS, visible=False,
+                                                    label="Click an entry to see its lines")
                             with gr.Column(visible=False) as pj_detail:
                                 pj_head = H()
                                 pj_lines = gr.Dataframe(headers=q.JOURNAL_LINE_HEADERS, value=[], interactive=False,
@@ -1049,20 +1050,21 @@ def build_app(services: Services) -> gr.Blocks:
                         kind_filter = gr.Radio(list(q.KIND_FILTERS), value="All types", label="Type", scale=2)
                     queue_empty = H()
                     queue_table = gr.Dataframe(headers=q.QUEUE_HEADERS, value=[], interactive=False, wrap=True,
-                                               label="Click a row to open it", visible=False)
-                    with gr.Accordion("Approve several proposals at once", open=False, visible=False) as bulk_acc:
+                                               column_widths=q.QUEUE_WIDTHS, visible=False,
+                                               label="Click a row to open it. Validation is re-checked now.")
+                    with gr.Accordion("Approve several proposals at once", open=False, visible=False) as batch_acc:
                         H('<div class="pla-help">Tick the proposals to approve. Each one is re-validated on its own '
                           "(chart of accounts, balance, period lock) and approved under your name; any that fail stay "
                           "pending and are listed with the reason. Open a proposal first if you have not read it."
                           "</div>")
-                        bulk_select = gr.CheckboxGroup(choices=[], value=[], label="Pending proposals")
+                        batch_select = gr.CheckboxGroup(choices=[], value=[], label="Pending proposals")
                         with gr.Row():
-                            bulk_all_btn = gr.Button("Select all shown", size="sm", scale=0, min_width=160)
-                            bulk_none_btn = gr.Button("Clear selection", size="sm", scale=0, min_width=160)
+                            batch_all_btn = gr.Button("Select all shown", size="sm", scale=0, min_width=160)
+                            batch_none_btn = gr.Button("Clear selection", size="sm", scale=0, min_width=160)
                         with gr.Row(elem_classes="pla-actionrow"):
-                            bulk_note = gr.Textbox(label="Note for every approval (optional)", scale=3)
-                            bulk_approve_btn = gr.Button("Approve selected", variant="primary", scale=1)
-                    bulk_msg = H()   # outside the panel: stays visible when the panel closes after approving
+                            batch_note = gr.Textbox(label="Note for every approval (optional)", scale=3)
+                            batch_approve_btn = gr.Button("Approve selected", variant="primary", scale=1)
+                    batch_msg = H()   # outside the panel: stays visible when the panel closes after approving
                     with gr.Row():
                         pid = gr.Number(value=None, precision=0, minimum=1, label="Open proposal #",
                                         elem_classes="pla-compact", scale=0, min_width=180)
@@ -1168,7 +1170,7 @@ def build_app(services: Services) -> gr.Blocks:
         home_outputs = [home_title, home_kpis, next_html, next_btn, next_target, activity, welcome_col, dash_col]
         gate_outputs = [docs_gate, ask_gate, je_gate, rq_gate, rc_gate, au_gate,
                         docs_body, ask_body, je_body, rq_body, rc_body, au_body]
-        queue_outputs = [workload, queue_table, queue_empty, review_tab, bulk_select, bulk_acc]
+        queue_outputs = [workload, queue_table, queue_empty, review_tab, batch_select, batch_acc]
         recon_clear = [recon_msg, m_title, m_table, e_title, e_table, o_title, o_table, m_none, p_table, recon_dl,
                        exc_state, acct_state, exc_panel, p_acc]
 
@@ -1196,7 +1198,7 @@ def build_app(services: Services) -> gr.Blocks:
         client.change(lambda c, st, k: queue_view(c, st, k), [client, status_filter, kind_filter], queue_outputs)
         client.change(lambda: (None, ui.empty_state("Select a proposal", "Click a row in the list above to open it."),
                                None, gr.Column(visible=False), "", ""), None,
-                      [pid, summary, detail_json, decision_col, decision_msg, bulk_msg])
+                      [pid, summary, detail_json, decision_col, decision_msg, batch_msg])
         client.change(recon_choices, [client], [recon_doc, recon_acct, rc_hint])
         client.change(reset_recon, None, recon_clear)
         client.change(lambda c: (q.audit_rows(ws_of(c)) if c else [], "", q.trial_balance_rows(ws_of(c)) if c else []),
@@ -1267,13 +1269,13 @@ def build_app(services: Services) -> gr.Blocks:
                 refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(
                 lambda c: (q.trial_balance_rows(ws_of(c)) if c else [], ""), [client], [tb_table, note]).then(
                 next_pending, [client, pid, decision_msg, auto_next], [pid])
-        bulk_all_btn.click(lambda c, k: [r[0] for r in q.queue_rows(ws_of(c), "Pending", k)] if c else [],
-                           [client, kind_filter], [bulk_select])
-        bulk_none_btn.click(lambda: [], None, [bulk_select])
-        bulk_approve_btn.click(approve_selected, [client, bulk_select, reviewer, bulk_note], [bulk_msg]).then(
+        batch_all_btn.click(lambda c, k: [r[0] for r in q.queue_rows(ws_of(c), "Pending", k)] if c else [],
+                            [client, kind_filter], [batch_select])
+        batch_none_btn.click(lambda: [], None, [batch_select])
+        batch_approve_btn.click(approve_selected, [client, batch_select, reviewer, batch_note], [batch_msg]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(
             load_proposal, [client, pid], [summary, detail_json, decision_col]).then(
-            lambda c: (q.trial_balance_rows(ws_of(c)) if c else [], ""), [client], [tb_table, bulk_note])
+            lambda c: (q.trial_balance_rows(ws_of(c)) if c else [], ""), [client], [tb_table, batch_note])
 
         # posted journal
         pj_inputs = [client, pj_search, pj_from, pj_to]
@@ -1313,7 +1315,9 @@ def build_app(services: Services) -> gr.Blocks:
         # system
         system_tab.select(lambda c: (system_html(), header(c)), [client], [sys_box, header_box])
         sys_btn.click(lambda c: (system_html(), header(c)), [client], [sys_box, header_box])
-        demo.load(lambda: (system_html(), *home(None)), None, [sys_box, *home_outputs])
+        # Each page load reads the client list afresh (clients created since start-up must appear).
+        demo.load(lambda: (system_html(), gr.Dropdown(choices=client_choices(), value=None), *home(None)), None,
+                  [sys_box, client, *home_outputs])
 
     return demo
 

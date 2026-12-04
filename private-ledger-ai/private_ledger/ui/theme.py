@@ -209,7 +209,8 @@ footer { display: none !important; }
 .pla-recon .head .t { font-size: 16px; font-weight: 650; color: var(--pla-text); }
 .pla-recon .head .c { font-size: 14px; color: var(--pla-text-2); }
 .pla-recon table { width: 100%; max-width: 760px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.pla-recon td { padding: 5px 4px; border: 0 !important; color: var(--pla-text); font-size: 14.5px; }
+.pla-recon table, .pla-recon tr, .pla-recon td, .pla-recon tbody { border: 0 !important; background: transparent !important; }
+.pla-recon td { padding: 5px 4px; color: var(--pla-text); font-size: 14.5px; }
 .pla-recon td.amt { text-align: right; white-space: nowrap; }
 .pla-recon tr.em td { font-weight: 650; border-top: 1px solid var(--pla-border-strong) !important; }
 

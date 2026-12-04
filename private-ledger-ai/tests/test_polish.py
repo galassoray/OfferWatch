@@ -162,3 +162,36 @@ def test_ui_package_never_writes_ledger_tables_or_calls_private_writers():
             if isinstance(node, ast.Attribute) and node.attr in ("approve", "reject"):
                 # The only approve/reject calls in the UI are the review queue's own (named reviewer required).
                 assert isinstance(node.value, ast.Name) and node.value.id == "review_queue", path.name
+
+
+def test_every_ui_component_has_a_unique_name():
+    """Two components bound to the same variable silently send one screen's messages to another
+    (this happened once with the bulk-upload and batch-approval messages)."""
+    path = Path(__file__).resolve().parents[1] / "private_ledger" / "ui" / "app.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    build = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "build_app")
+    loop_vars = {"row", "acct", "dr", "cr", "lm", "first"}
+    seen: dict[str, int] = {}
+
+    def layout_nodes(node):
+        """Walk build_app's own statements, not the handler functions defined inside it."""
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.Lambda)):
+                continue
+            yield child
+            yield from layout_nodes(child)
+
+    for node in layout_nodes(build):
+        names = []
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+            f = node.value.func
+            is_component = (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == "gr") or \
+                           (isinstance(f, ast.Name) and f.id == "H")
+            if is_component:
+                names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+        elif isinstance(node, ast.With):
+            names = [i.optional_vars.id for i in node.items if isinstance(i.optional_vars, ast.Name)]
+        for name in names:
+            if name not in loop_vars:
+                seen[name] = seen.get(name, 0) + 1
+    assert {n: c for n, c in seen.items() if c > 1} == {}

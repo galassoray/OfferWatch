@@ -15,7 +15,8 @@ from private_ledger.workspaces import Workspace
 
 STATUS_FILTERS = {"Pending": "pending", "Approved": "approved", "Rejected": "rejected", "All": None}
 KIND_FILTERS = {"All types": None, "Journal entries": "journal_entry", "Bank matches": "bank_match"}
-QUEUE_HEADERS = ["#", "Proposed", "From", "Type", "Status", "Validation now", "Date", "Description", "Amount"]
+QUEUE_HEADERS = ["#", "Proposed", "From", "Type", "Status", "Validation", "Date", "Description", "Amount"]
+QUEUE_WIDTHS = ["4%", "13%", "15%", "9%", "7%", "8%", "8%", "28%", "8%"]
 DOC_HEADERS = ["#", "File", "Type", "Pages / rows", "Searchable sections", "Status", "Uploaded", "By", "Notes"]
 AUDIT_HEADERS = ["#", "Time", "Who", "What happened", "Event", "Details"]
 TB_HEADERS = ["Account", "Name", "Type", "Debits", "Credits", "Balance"]
@@ -193,6 +194,7 @@ def live_validation(ws: Workspace, row) -> dict:
 
 # ------------------------------------------------------------------ posted journal (read-only)
 JOURNAL_HEADERS = ["Entry #", "Date", "Memo", "Accounts", "Debits", "Credits", "Approved by", "Approved"]
+JOURNAL_WIDTHS = ["6%", "9%", "16%", "33%", "8%", "8%", "8%", "12%"]
 JOURNAL_LINE_HEADERS = ["Line", "Account", "Name", "Debit", "Credit", "Line memo"]
 
 
