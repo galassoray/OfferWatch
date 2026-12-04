@@ -509,7 +509,7 @@ def build_app(services: Services) -> gr.Blocks:
         who = reviewer.strip()
         if d.status == "approved" and d.bank_match_id:
             return ui.banner("success", f"Proposal #{d.proposal_id} approved: bank match #{d.bank_match_id} recorded",
-                             "The statement line and ledger line are now linked. No journal entry was created or "
+                             "The statement line and the posted entry are now linked. No journal entry was created or "
                              f"changed. Approved by {who}.")
         if d.status == "approved":
             return ui.banner("success", f"Proposal #{d.proposal_id} approved and posted as journal entry "
@@ -591,6 +591,42 @@ def build_app(services: Services) -> gr.Blocks:
             f"#{entry['proposal_id']}. Approved and posted by {entry['approved_by']} on {ui.fmt_ts(entry['approved_at'])}."
             + (f" Rationale: {entry['rationale']}" if entry["rationale"] else ""))
         return entry_id, head, q.journal_line_rows(entry), gr.Column(visible=True)
+
+    def revise_visible(cid, pid):
+        if not cid or not pid:
+            return gr.Row(visible=False)
+        conn = ws_of(cid).connect()
+        try:
+            row = review_queue.get_proposal(conn, int(pid))
+        except review_queue.ReviewError:
+            return gr.Row(visible=False)
+        finally:
+            conn.close()
+        return gr.Row(visible=row["kind"] == "journal_entry" and row["status"] != "approved")
+
+    def revise_proposal(cid, pid):
+        """Prefill the voucher from a journal-entry proposal so a corrected version can be proposed.
+        The original proposal is immutable and stays as recorded."""
+        n = 6 + MAX_FORM_LINES + 4 * MAX_FORM_LINES
+        if not cid or not pid:
+            return [gr.skip()] * n
+        conn = ws_of(cid).connect()
+        try:
+            row = review_queue.get_proposal(conn, int(pid))
+        finally:
+            conn.close()
+        payload = json.loads(row["payload"])
+        raw_lines = [ln for ln in payload.get("lines") or [] if isinstance(ln, dict)][:MAX_FORM_LINES]
+        lines = [(str(ln.get("account", "")), str(ln.get("debit", "") or ""), str(ln.get("credit", "") or ""),
+                  str(ln.get("memo", "") or "")) for ln in raw_lines]
+        rows = [gr.Row(visible=i < max(2, len(lines))) for i in range(MAX_FORM_LINES)]
+        status = "is still pending" if row["status"] == "pending" else f"was {row['status']}"
+        msg = ui.banner("info", f"Revising proposal #{row['id']} as a new entry",
+                        f"Proposal #{row['id']} {status} and is kept exactly as recorded. Correct the voucher below and "
+                        "add it to the queue; if it replaces the original, reject the original in the Review Queue.")
+        date = payload.get("date") if isinstance(payload.get("date"), str) else None
+        return [gr.Tabs(selected="journal"), gr.Tabs(selected="je_form"), msg, date,
+                str(payload.get("memo") or "")[:200], max(2, len(lines)), *rows, *_form_values(lines, _labels(cid))]
 
     def reverse_entry(cid, entry_id):
         """Prefill the voucher with the entry's lines, sides swapped. Nothing is posted until approved."""
@@ -793,9 +829,9 @@ def build_app(services: Services) -> gr.Blocks:
             ("success" if st.ollama_ok else "danger", "Local AI (Ollama)",
              f"Reachable at {s.ollama_url}, version {st.ollama_version}." if st.ollama_ok else
              f"Not reachable at {s.ollama_url}. Start Ollama from the Start menu, then click Check again."),
-            ("success" if st.chat_model_ok else "warning", f"Chat model {s.chat_model}",
+            ("success" if st.chat_model_ok else "warning", f"Language model (answers and drafting): {s.chat_model}",
              "Installed." if st.chat_model_ok else f"Missing. In Command Prompt run: ollama pull {s.chat_model}"),
-            ("success" if st.embed_model_ok else "warning", f"Embedding model {s.embed_model}",
+            ("success" if st.embed_model_ok else "warning", f"Search model (document search): {s.embed_model}",
              "Installed." if st.embed_model_ok else f"Missing. In Command Prompt run: ollama pull {s.embed_model}"),
             ("success" if guard_on and not blocked else "warning", "Offline network guard",
              ("On: this app can only connect to this computer." if guard_on else "Off.")
@@ -858,7 +894,7 @@ def build_app(services: Services) -> gr.Blocks:
                                               show_label=False, visible=False)
                     with gr.Accordion("Maintenance", open=False):
                         H('<div class="pla-help">Use these only if documents show "Waiting for AI" or you '
-                                "changed the embedding model.</div>")
+                                "changed the search model (PLA_EMBED_MODEL).</div>")
                         with gr.Row():
                             retry_btn = gr.Button("Index documents waiting for the AI", size="sm")
                             rebuild_btn = gr.Button("Rebuild the search index", size="sm")
@@ -1039,6 +1075,8 @@ def build_app(services: Services) -> gr.Blocks:
                             approve_btn = gr.Button("Approve", variant="primary", scale=3)
                             reject_btn = gr.Button("Reject", variant="stop", scale=1)
                     decision_msg = H()
+                    with gr.Row(visible=False) as revise_row:
+                        revise_btn = gr.Button("Revise as a new entry", scale=0, min_width=240)
                     with gr.Accordion("Raw proposal data (JSON, for auditors)", open=False):
                         detail_json = gr.JSON(show_label=False)
 
@@ -1144,7 +1182,14 @@ def build_app(services: Services) -> gr.Blocks:
         client.change(home, [client], home_outputs)
         client.change(gates, [client], gate_outputs)
         client.change(docs_view, [client], [docs_table, docs_empty, docs_title])
-        client.change(lambda c: ([], "", "", ask_hint(c)), [client], [chat, sources, ask_msg, ask_info])
+        client.change(lambda c: ([], "", "", ask_hint(c), ""), [client], [chat, sources, ask_msg, ask_info, question])
+        # Unsent drafts belong to the previous client: clear them so nothing is submitted to the wrong books.
+        client.change(lambda: (*_blank_form(), "", "", "", gr.Button(visible=False), "", "", gr.Button(visible=False),
+                               None, "", gr.Dataframe(value=[], visible=False), gr.Button(visible=False), "",
+                               gr.Row(visible=False)), None,
+                      [form_date, form_memo, line_count, *line_rows, *line_inputs, quick_text, quick_msg, form_msg,
+                       form_goto, agent_task, agent_msg, agent_goto, bulk_file, bulk_msg, bulk_table, bulk_goto,
+                       manual_msg, revise_row])
         client.change(entry_accounts, [client], line_inputs[0::4])
         client.change(lambda c: (lock_banner(c, "Entries"), lock_banner(c, "Journal entries"), lock_panel(c)),
                       [client], [je_lock, rq_lock, lock_status])
@@ -1156,7 +1201,13 @@ def build_app(services: Services) -> gr.Blocks:
         client.change(reset_recon, None, recon_clear)
         client.change(lambda c: (q.audit_rows(ws_of(c)) if c else [], "", q.trial_balance_rows(ws_of(c)) if c else []),
                       [client], [audit_table, verify_msg, tb_table])
-        next_btn.click(lambda t: gr.Tabs(selected=t), [next_target], [tabs])
+        def go_next(cid, target):
+            if target != "review" or not cid:
+                return gr.Tabs(selected=target), gr.skip(), gr.skip(), gr.skip()
+            pending = q.queue_rows(ws_of(cid), "Pending", "All types")
+            return gr.Tabs(selected="review"), "Pending", "All types", (pending[0][0] if pending else gr.skip())
+
+        next_btn.click(go_next, [client, next_target], [tabs, status_filter, kind_filter, pid])
         home_tab.select(home, [client], home_outputs)
 
         # documents
@@ -1206,6 +1257,9 @@ def build_app(services: Services) -> gr.Blocks:
         queue_table.select(open_from_table, None, [pid]).then(lambda: "", None, [decision_msg])
         pid.input(lambda: "", None, [decision_msg])
         pid.change(load_proposal, [client, pid], [summary, detail_json, decision_col])
+        pid.change(revise_visible, [client, pid], [revise_row])
+        revise_btn.click(revise_proposal, [client, pid],
+                         [tabs, je_tabs, quick_msg, form_date, form_memo, line_count, *line_rows, *line_inputs])
         for trigger, approve in ((approve_btn.click, True), (note.submit, True), (reject_btn.click, False)):
             trigger(lambda c, p, r, n, a=approve: decide(c, p, r, n, a), [client, pid, reviewer, note],
                     [decision_msg]).then(
@@ -1247,6 +1301,7 @@ def build_app(services: Services) -> gr.Blocks:
 
         # audit & controls
         verify_btn.click(verify, [client], [verify_msg])
+        audit_tab.select(verify, [client], [verify_msg])
         audit_tab.select(lambda c: (q.audit_rows(ws_of(c)) if c else [], lock_panel(c),
                                     q.trial_balance_rows(ws_of(c)) if c else []),
                          [client], [audit_table, lock_status, tb_table])

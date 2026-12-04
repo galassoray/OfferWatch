@@ -168,7 +168,7 @@ def describe_event(action: str, target: str, details_json: str) -> str:
     if action == "document.uploaded":
         return f"Uploaded {d.get('name', 'a document')}"
     if action == "document.indexed":
-        return f"Indexed document {num} ({d.get('chunks', '?')} passages)"
+        return f"Made document {num} searchable ({d.get('chunks', '?')} sections)"
     if action == "document.failed":
         return f"Could not read document {num}"
     if action == "document.index_deferred":

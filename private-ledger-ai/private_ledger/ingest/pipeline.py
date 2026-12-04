@@ -145,7 +145,7 @@ def _index_document(ws: Workspace, doc_id: int, name: str, *, embedder: Embedder
                          (embedder.model_id, doc_id))
             audit.record(conn, actor, "document.indexed", f"document:{doc_id}",
                          {"chunks": len(rows), "embed_model": embedder.model_id})
-        return IngestResult(name, "indexed", f"{len(rows)} chunks indexed", doc_id)
+        return IngestResult(name, "indexed", f"ready to search ({len(rows)} section{'s' if len(rows) != 1 else ''})", doc_id)
     finally:
         conn.close()
 

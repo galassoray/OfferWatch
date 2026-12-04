@@ -73,7 +73,8 @@ Do these once, in order. Each step names the exact button you will see.
   click **Create client workspace**. The header now shows the client's name and **No period
   lock**, and Home shows the overview cards.
 - [ ] **Documents:** drop a bank statement (PDF or CSV) on the upload area and click **Upload
-  and index**. The green message says it is searchable, and the list shows status **Ready**.
+  and index**. The green message says it is ready to search, and the list shows status
+  **Ready**.
 - [ ] **Ask:** type *What was the ending balance?* and click **Ask**. The answer cites `[S1]`,
   and the cited source opens below it.
 - [ ] **Journal Entries → Enter an entry:** in **Quick entry**, type
@@ -81,20 +82,26 @@ Do these once, in order. Each step names the exact button you will see.
   voucher**. Enter your initials in **Proposed by**. The badge turns green (*Balanced*) and
   the message says *Ready to submit*. Click **Add to review queue**. The confirmation names
   the proposal number and the form clears.
-- [ ] **Review Queue** (the tab shows the pending count, e.g. *Review Queue (1)*): click the
-  row to open it. You see a voucher table, who proposed it, and *Passes every check*. Type
-  your initials as **Reviewer** and click **Approve**. Expect *Approved and posted as journal
-  entry #1*.
+- [ ] **Home:** the card *Waiting for review* shows 1. Click **Open Review Queue**. The queue
+  opens with that proposal already open.
+- [ ] **Review Queue:** type your initials in **Reviewer** at the top (it is used for every
+  decision on this screen). The summary says *Passes every check as of now*. Click
+  **Approve**. Expect *Proposal #1 approved and posted as journal entry #1*.
 - [ ] **Journal Entries → Bulk upload:** drop `samples\bulk_upload_test.csv` (or the
   `.xlsx`) on the upload area and click **Check and add to review queue**. Expect *2 entries
   queued for review · 4 rejected*, and a table of problems with row numbers.
+- [ ] **Review Queue → Approve several proposals at once:** click **Select all shown**, then
+  **Approve selected**. Expect *Batch approval by …: 2 approved*, with each result listed.
+- [ ] **Journal Entries → Posted journal:** the three posted entries are listed with who
+  approved them. Click one to see its lines. Click **Export the full posted journal (CSV)**,
+  then **Download posted journal (CSV)**.
 - [ ] **Bank Reconciliation:** choose the statement and **1000 - Operating cash**, then
-  click **Run matching**. A summary (*N matches proposed · N statement exceptions · N
-  outstanding ledger items*) and three tables appear. **Download report** gives the CSV
-  workpaper. Click an exception, then **Prepare a journal entry from this line**.
-- [ ] **Audit & Controls → Audit trail:** click **Verify audit trail integrity**. Expect the
-  green *Audit trail verified* message. **Home** shows the same under *Audit trail:
-  Verified*.
+  click **Run matching**. The summary card shows the statement balance, the book balance,
+  both adjusted balances and the unexplained difference, followed by three tables.
+  **Download report (CSV)** gives the workpaper. Click an exception, then **Prepare a journal
+  entry from this line**.
+- [ ] **Audit & Controls:** opening the tab verifies the audit trail at once. Expect the green
+  *Audit trail verified* message (re-run it with **Verify audit trail integrity**).
 
 The test client can stay; create a fresh workspace (**+ New client**) for real work.
 
@@ -219,7 +226,10 @@ another client's data. In addition:
   client is refused;
 - every Chroma result is checked for the right `client_id` tag;
 - the UI resolves the client from the dropdown on every request. The server keeps no
-  "current client" state.
+  "current client" state;
+- switching clients clears every unsent draft (voucher, quick entry, AI instruction, bulk
+  file, question), so nothing typed for one client can be submitted to another client's
+  books.
 
 ### Proposal → review → ledger
 
@@ -387,49 +397,112 @@ under "Advanced: propose as JSON (for technical users)"; it is not the default p
 ### Reviewing proposals (no JSON)
 
 The **Review Queue** tab shows the workload at a glance (pending, by type, approved,
-rejected), with filters for status and type, and the tab title shows the pending count.
-Clicking a row opens a plain summary:
-- who proposed it (a person, a bulk upload, or an AI agent, marked as a machine suggestion);
-- whether it passes validation, in words;
-- for a journal entry, a voucher table with account names and debit/credit totals;
-- for a bank match, a side-by-side table of the **statement line and the ledger line**, plus
-  the note that approving creates no journal entry;
-- the **rationale**, the **evidence** (document, page or row, excerpt, and ledger
-  references), and the decision once taken.
+rejected), with status and type filters; the tab title shows the pending count. **Home →
+Open Review Queue** lands here with the first pending proposal already open.
 
-Pending proposals show a decision panel. **Reviewer** is required; **Approve** is the
-primary action and **Reject** is visually secondary. The result appears right under the
-buttons, for example *Approved and posted as journal entry #12*, or *Approval blocked by the
-validator. Nothing was posted.* with the reasons. The raw JSON is available in a collapsed
-"Raw proposal data" panel for auditors.
+- **Reviewer, once:** type your name or initials in **Reviewer** at the top. It is used for
+  every decision on the screen and is still required by the control layer for each one.
+- **The list re-checks pending items now.** The *Validation now* column runs the validator
+  read-only against today's chart of accounts, period lock and matches. A proposal that
+  passed when queued but falls inside a later period lock shows **Fails** before anyone
+  approves it.
+- **Opening a proposal** (click its row) shows a plain summary:
+  - who proposed it (a person, a bulk upload, or an AI agent, marked as a machine
+    suggestion);
+  - validation as of now, in words;
+  - a voucher table with account names and totals, or for a bank match, a side-by-side
+    statement-line vs posted-entry table;
+  - the rationale, the evidence (document, page or row, excerpt, ledger references), and the
+    decision once taken.
+- **Deciding:** **Approve** (primary) or **Reject** (secondary). Pressing **Enter** in the
+  note field approves. The result appears under the buttons and names the proposal. With
+  *After each decision, open the next pending proposal* ticked (the default), the next one
+  opens at once.
+- **Revise as a new entry** (journal entries that are pending or rejected) prefills the
+  voucher from the proposal so you can propose a corrected version. Proposals are immutable,
+  so the original stays as recorded; reject it if the revision replaces it.
+
+#### Bulk approval
+
+**Approve several proposals at once** lists the pending proposals, each with its validation
+status as of now. Tick them, or use **Select all shown**, then click **Approve selected**.
+- **One reviewer:** the batch uses the reviewer name at the top; nothing happens without it.
+- **Each proposal is approved individually** through the same path as a single approval:
+  fresh validation against the chart and the period lock, its own transaction, its own audit
+  rows, and the database triggers. A batch can never approve something a single approval
+  would refuse.
+- **Valid proposals are approved; failing ones stay pending.** The result lists every item,
+  for example *#5: posted as journal entry #4* or *#2: NOT approved, stays pending: the
+  books are locked through 2026-04-01*. This is the safer and clearer choice: blocking the
+  whole batch would add no protection and would hide which items need attention.
+- **The batch is bracketed by `proposal.batch_started` and `proposal.batch_completed` audit
+  events.** An interrupted batch is visible as a start without a completion, and every item
+  processed before the interruption already has its own record. If the database refuses an
+  item (a trigger), that is recorded as blocked and the batch continues.
+
+The raw JSON is available in a collapsed "Raw proposal data" panel for auditors.
+
+### Posted journal
+
+**Journal Entries → Posted journal** lists every posted entry, oldest first: entry number,
+date, memo, accounts affected (with Dr/Cr), debit and credit totals, and who approved it and
+when.
+- **Finding entries:** search by memo, account or entry number, and filter by date. A
+  summary shows the count and the debit and credit totals.
+- **Opening an entry** (click it) shows its lines, who proposed it, the rationale, and the
+  approval.
+- **Read-only:** there is no edit or delete path. **Prepare a reversing entry** prefills the
+  voucher with debits and credits swapped; it goes through the Review Queue like any other
+  entry.
+- **Export:** **Export the full posted journal (CSV)** writes one row per line (entry, date,
+  memo, line, account, account name, debit, credit, line memo, approved by and at, proposal,
+  proposed by). The file is saved in the client's folder and recorded as `ledger.exported`
+  with its SHA-256, counts and totals.
 
 ### Reconciliation report
 
-After **Run matching**, the tab shows a one-line summary (*4 matches proposed · 2
-statement exceptions · 1 outstanding ledger item*) and three tables: **Proposed matches**,
-**Statement exceptions** and **Outstanding ledger items**. Clicking an exception offers
-**Prepare a journal entry from this line**. That opens the voucher prefilled with the date,
-memo, amount and cash side; you choose the other account. **Ask the AI drafter instead**
-hands the line to the journal-drafter.
+After **Run matching**, the screen opens with a reconciliation summary card: statement,
+period and cash account, then
 
-**Download report** gives a CSV workpaper that opens in Excel, with columns *Section, Date,
-Description, Amount, Status / reason, Reference*:
-- a *Report details* block: client, statement, statement period, cash account with name,
-  run time (UTC), prepared by, summary, completeness, book balance;
-- *Proposed match* rows, with each proposal's status at export time;
-- *Statement exception* rows;
-- *Outstanding ledger item* rows;
-- *Matched earlier / awaiting review* rows;
-- a **Total** row closing each section.
+| | |
+|---|---|
+| Statement closing balance | from the statement |
+| Add: outstanding ledger items | posted cash entries in the period not on the statement |
+| **Adjusted bank balance** | |
+| Book balance at period end | posted cash entries up to the last statement date |
+| Add: statement items not yet in the books | the statement exceptions |
+| **Adjusted book balance** | |
+| **Unexplained difference** | adjusted bank − adjusted book (0.00 = reconciled) |
+
+The status line says *Reconciled*, *Unexplained difference … investigate before sign-off*
+(e.g. an opening balance that was never booked), or that the statement balance is not
+available.
+- **Where the statement balances come from:** for PDFs, the opening and closing balances the
+  local model read, kept only if they appear in the statement text. For CSVs, the `Balance`
+  column, read in code; oldest-first and newest-first exports both work.
+- **Unverifiable lines:** statement lines that could not be verified against the document
+  are excluded from the totals and counted separately.
+
+Below the card are three tables: **Proposed matches**, **Statement exceptions** and
+**Outstanding ledger items**. Clicking an exception offers **Prepare a journal entry from this
+line**, which prefills the voucher (you choose the other account), or **Ask the AI drafter
+instead**.
+
+**Download report (CSV)** gives the workpaper, with columns *Section, Date, Description,
+Amount, Status / reason, Reference*:
+- a *Reconciliation summary* block: client, statement, period, cash account, the balances
+  above, status, counts, completeness, prepared by, run time;
+- *Proposed match*, *Statement exception*, *Outstanding ledger item* and *Matched earlier /
+  awaiting review* rows, each section closed by a **Total** row.
 
 The same file is saved in the client's folder (`clients/<id>/reports/`) and recorded as
-`reconciliation.report_saved` with its SHA-256. Text that would run as a spreadsheet
-formula is neutralised.
+`reconciliation.report_saved` with its SHA-256. Text that would run as a spreadsheet formula
+is neutralised. Matching logic is unchanged by the summary.
 
 ### Period lock (close the books)
 
-**Audit & Controls → Period lock**. The current lock is also shown in the header, on Home,
-on Journal Entries and on the Review Queue. Setting "lock entries dated on or before *date*"
+**Audit & Controls → Period lock**. The current lock is also shown in the header (every
+screen), on Home, on Journal Entries and on the Review Queue. Setting "lock entries dated on or before *date*"
 means no
 journal entry dated on or before that day can be queued as valid, approved or posted. It is
 enforced three times:
@@ -463,8 +536,11 @@ schemas.
 ### Audit trail
 
 Every workspace creation, upload, parse, index, chat answer, proposal and decision appends
-a row to the audit log. Each row hashes the previous one. **Verify audit trail integrity**
-(Audit & Controls), or the *Audit trail* card on Home, which verifies on every visit,
+a row to the audit log, as do batch approvals (`proposal.batch_started` /
+`proposal.batch_completed`), posted-journal exports (`ledger.exported`) and reconciliation
+reports (`reconciliation.report_saved`). Each row hashes the previous one. Opening **Audit &
+Controls** verifies the chain at once, **Verify audit trail integrity** re-runs it, and the
+*Audit trail* card on Home verifies on every visit. Verification
 recomputes the chain and detects any row edited or removed outside the app. Chat
 questions and answers are kept in `chat_log`, together with the chunk ids that were shown
 to the model.
@@ -488,7 +564,9 @@ python -m pytest
 ```
 
 The tests use a fake embedder and a fake chat model, so they need neither Ollama nor a
-GPU. They cover:
+GPU. They cover, among other things, bulk approval (validation, lock, reviewer, interrupted
+items), the posted-journal export (completeness, audit, read-only) and the reconciliation
+summary arithmetic. Overall they cover:
 - that no path can bypass the review queue or the database triggers: both agents, the form,
   quick entry, bulk CSV/Excel and the period lock;
 - the validator, the bank-match and period-lock triggers, and the v1 → v3 and v2 → v3
@@ -515,12 +593,17 @@ GPU. They cover:
   - a recorded match cannot be undone yet (matches are immutable); an "unmatch" proposal
     kind is the planned fix;
   - PDF completeness can only be proven when the statement prints opening and closing
-    balances.
-- **Ledger**: corrections need reversing entries (posted entries are immutable). A
-  chart-of-accounts import and an optional "proposer cannot approve own entry" (segregation
+    balances;
+  - outstanding ledger items are limited to the statement period, so older uncleared items
+    show up in the unexplained difference rather than as listed items.
+- **Ledger**: corrections are made with reversing entries (posted entries are immutable;
+  the Posted journal prepares them). A chart-of-accounts import and an optional "proposer cannot approve own entry" (segregation
   of duties) rule are planned. The period lock is one date per client; it has no per-period
   open/close history beyond the audit trail.
-- **Reports**: the reconciliation report is CSV only (no PDF).
+- **Reports**: the reconciliation report and the journal export are CSV only (no PDF or Excel
+  workbook).
+- **Bulk decisions**: bulk *approval* only; rejections are made one at a time, each with its
+  own reason.
 - **Single local user**: actions are attributed to the OS user, and to the reviewer name typed
   at approval time. Multi-user sign-in is out of scope for this MVP.
 - **Requests run one at a time** (`queue(default_concurrency_limit=1)`), so a large upload

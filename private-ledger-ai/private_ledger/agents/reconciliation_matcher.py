@@ -334,13 +334,13 @@ def find_matches(lines: list[StatementLine], ledger: list[CashLine], window: int
             overlap = len(_words(ln.description) & _words(f"{cl.memo} {cl.line_memo}"))
             scored.append(((gap, -overlap), cl))
         if not scored:
-            exceptions.append((ln, "no posted ledger line with this amount and direction within "
+            exceptions.append((ln, "no posted cash entry with this amount and direction within "
                                    f"{window} days"))
             continue
         scored.sort(key=lambda s: (s[0], s[1].line_id))
         if len(scored) > 1 and scored[0][0] == scored[1][0]:
             ids = ", ".join(str(s[1].entry_id) for s in scored if s[0] == scored[0][0])
-            exceptions.append((ln, f"ambiguous: several equally good ledger candidates (entries {ids})"))
+            exceptions.append((ln, f"ambiguous: more than one posted cash entry fits equally well (entries {ids}); match it manually"))
             continue
         best = scored[0][1]
         used.add(best.line_id)
@@ -436,7 +436,7 @@ def _run(ws: Workspace, document_id: int, account: str, complete: CompleteFn) ->
         finally:
             conn.close()
         if not check.ok:
-            exceptions.append(_exception_row(ln, "candidate failed validation: "
+            exceptions.append(_exception_row(ln, "the possible match failed validation: "
                                              + ", ".join(e["code"] for e in check.errors)))
             continue
         shared = sorted(_words(ln.description) & _words(f"{cl.memo} {cl.line_memo}"))

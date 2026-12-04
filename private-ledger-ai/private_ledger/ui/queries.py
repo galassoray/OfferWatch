@@ -16,7 +16,7 @@ from private_ledger.workspaces import Workspace
 STATUS_FILTERS = {"Pending": "pending", "Approved": "approved", "Rejected": "rejected", "All": None}
 KIND_FILTERS = {"All types": None, "Journal entries": "journal_entry", "Bank matches": "bank_match"}
 QUEUE_HEADERS = ["#", "Proposed", "From", "Type", "Status", "Validation now", "Date", "Description", "Amount"]
-DOC_HEADERS = ["#", "File", "Type", "Pages / rows", "Passages", "Status", "Uploaded", "By", "Notes"]
+DOC_HEADERS = ["#", "File", "Type", "Pages / rows", "Searchable sections", "Status", "Uploaded", "By", "Notes"]
 AUDIT_HEADERS = ["#", "Time", "Who", "What happened", "Event", "Details"]
 TB_HEADERS = ["Account", "Name", "Type", "Debits", "Credits", "Balance"]
 
@@ -111,8 +111,10 @@ def queue_rows(ws: Workspace, status_label: str = "Pending", kind_label: str = "
             checks = "Passed" if r["status"] == "approved" else "—"
         if r["kind"] == "bank_match":
             bank = payload.get("bank_line") or {}
+            target = ledger_line(ws, payload.get("journal_line_id"))
+            where = f"journal entry #{target['entry_id']}" if target else "a ledger line"
             out.append([r["id"], fmt_ts(r["created_at"]), actor_label(r["source"]), "Bank match", r["status"], checks,
-                        bank.get("date", ""), f"{bank.get('description', '')} ↔ ledger", bank.get("amount", "")])
+                        bank.get("date", ""), f"{bank.get('description', '')} ↔ {where}", bank.get("amount", "")])
             continue
         total = sum(line["debit_cents"] for line in validation["entry"]["lines"]) if validation.get("entry") else None
         out.append([r["id"], fmt_ts(r["created_at"]), actor_label(r["source"]), "Journal entry", r["status"], checks,
