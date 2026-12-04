@@ -81,7 +81,7 @@ def _match_table(payload: dict, ledger_line: dict | None, chart: dict) -> list[s
         f"| Date | {_cell(bank.get('date'))} | {_cell(ledger[0])} |",
         f"| Description | {_cell(bank.get('description'))} | {ledger[1]} |",
         f"| Account | | {_cell(account)} {_cell(acct_name)} |",
-        f"| Amount | {_cell(bank.get('amount'))}{direction} | {ledger[2]} |",
+        f"| Amount | {_money(amt) if amt is not None else _cell(bank.get('amount'))}{direction} | {ledger[2]} |",
         f"| Where | {_cell(bank.get('line_ref'))} | |",
         "",
         "Approving records that these two are the same transaction. **It does not create or change any "

@@ -36,10 +36,24 @@ echo Components installed.
 echo.
 
 where ollama >NUL 2>NUL || goto no_ollama
-echo Ollama is installed. Models currently on this computer:
-ollama list
-echo.
-echo If llama3.1:8b and nomic-embed-text are NOT listed above, run these two commands once:
+ollama list > "%TEMP%\pla_models.txt" 2>NUL
+if errorlevel 1 goto ollama_stopped
+set "MISSING="
+findstr /i /c:"llama3.1:8b" "%TEMP%\pla_models.txt" >NUL || set "MISSING=llama3.1:8b"
+findstr /i /c:"nomic-embed-text" "%TEMP%\pla_models.txt" >NUL || set "MISSING=%MISSING% nomic-embed-text"
+del "%TEMP%\pla_models.txt" >NUL 2>NUL
+if not defined MISSING (
+  echo Ollama is installed and both models are present.
+  goto done
+)
+echo Ollama is installed, but these models are missing:%MISSING%
+echo Run these commands once (about 5 GB in total; needs internet):
+for %%M in (%MISSING%) do echo     ollama pull %%M
+goto done
+
+:ollama_stopped
+echo Ollama is installed but not running. Start "Ollama" from the Start menu,
+echo then open a NEW Command Prompt and run these two commands once:
 echo     ollama pull llama3.1:8b
 echo     ollama pull nomic-embed-text
 goto done

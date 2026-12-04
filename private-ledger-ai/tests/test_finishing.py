@@ -217,25 +217,31 @@ def test_reconciliation_report_matches_the_run(settings, tmp_path):
     saved = ws.root / "reports" / out.name
     assert saved.exists() and out.read_bytes() == saved.read_bytes()
     rows = list(csv.DictReader(io.StringIO(out.read_text(encoding="utf-8-sig"))))
-    meta = {r["description"]: r["status_or_reason"] for r in rows if r["section"] == "report"}
-    assert meta["Client"] == "Recon Co" and meta["Statement"] == "march_bank.csv" and meta["Cash account"] == "1000"
+    meta = {r["Description"]: r["Status / reason"] for r in rows if r["Section"] == "Report details"}
+    assert meta["Client"] == "Recon Co" and meta["Statement"] == "march_bank.csv"
+    assert meta["Cash account"] == "1000 Operating cash" and meta["Prepared by"] == "RG"
     assert meta["Run at (UTC)"] == result.run_at[:19].replace("T", " ")
-    sections = [r["section"] for r in rows if r["section"] != "report"]
-    assert sections.count("matched") == len(result.proposals) == 3
-    assert sections.count("statement exception") == len(result.exceptions) == 2
-    assert sections.count("outstanding ledger item") == len(result.outstanding) == 1
-    matched = [r for r in rows if r["section"] == "matched"]
-    assert matched[0]["status_or_reason"] == "match proposal approved"
-    assert matched[1]["status_or_reason"] == "match proposal pending"
-    injected = next(r for r in rows if "HYPERLINK" in r["description"])
-    assert injected["description"].startswith("'=")  # spreadsheet formula neutralised
+    assert meta["Statement period"] == "2026-03-03 to 2026-03-31"
+    body = [r for r in rows if r["Section"] != "Report details" and not r["Description"].startswith("Total (")]
+    sections = [r["Section"] for r in body]
+    assert sections.count("Proposed match") == len(result.proposals) == 3
+    assert sections.count("Statement exception") == len(result.exceptions) == 2
+    assert sections.count("Outstanding ledger item") == len(result.outstanding) == 1
+    totals = {r["Section"]: r["Amount"] for r in rows if r["Description"].startswith("Total (")}
+    assert totals["Proposed match"] == "-675.00" and totals["Outstanding ledger item"] == "-300.00"
+    matched = [r for r in rows if r["Section"] == "Proposed match" and not r["Description"].startswith("Total")]
+    assert matched[0]["Status / reason"] == "match proposal approved"
+    assert matched[1]["Status / reason"] == "match proposal pending"
+    injected = next(r for r in rows if "HYPERLINK" in r["Description"])
+    assert injected["Description"].startswith("'=")  # spreadsheet formula neutralised
     event = next(r for r in audit.recent(conn) if r["action"] == "reconciliation.report_saved")
     assert json.loads(event["details"])["sha256"] == hashlib.sha256(saved.read_bytes()).hexdigest()
     # A second run shows the earlier lines as matched / pending, in the tab and the report.
     again = svc.reconcile(ws.id, doc_id, "1000")
     assert {a["status"] for a in again.already} == {"matched", "pending review"}
     rows2 = list(csv.DictReader(io.StringIO(recon_report.render_csv(again, ws.name, {}))))
-    assert sum(r["section"] == "previously matched / pending" for r in rows2) == 3
+    assert sum(r["Section"] == "Matched earlier / awaiting review" and not r["Description"].startswith("Total")
+               for r in rows2) == 3
 
 
 # ================================================== 5. period lock

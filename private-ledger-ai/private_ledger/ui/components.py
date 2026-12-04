@@ -1,0 +1,201 @@
+"""Pure rendering helpers: one way to show a message, a timestamp, an actor, an
+amount, an empty state or a status pill everywhere in the app.
+
+Everything user- or document-supplied is HTML-escaped here.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+from dataclasses import dataclass
+
+
+# ------------------------------------------------------------------ formats
+def esc(value) -> str:
+    return html.escape("" if value is None else str(value))
+
+
+def fmt_ts(iso: str | None, seconds: bool = False) -> str:
+    """'2026-12-04T15:50:49.123+00:00' -> '2026-12-04 15:50 UTC' (or with :49)."""
+    if not iso:
+        return ""
+    text = str(iso).replace("T", " ")
+    return text[: 19 if seconds else 16] + " UTC"
+
+
+def plural(n: int, word: str, many: str | None = None) -> str:
+    """plural(1, "entry", "entries") -> '1 entry'; plural(2, "match", "matches") -> '2 matches'."""
+    return f"{n} {word if n == 1 else (many or word + 's')}"
+
+
+def money(cents: int | None) -> str:
+    return "" if cents is None else f"{cents / 100:,.2f}"
+
+
+def actor_label(actor: str | None) -> str:
+    """One way to name who did something: 'agent:journal-drafter' -> 'AI agent (journal-drafter)'."""
+    actor = (actor or "").strip()
+    kind, sep, name = actor.partition(":")
+    if sep and kind == "agent":
+        return f"AI agent ({name})"
+    if sep and kind == "user":
+        return "Bulk upload" if name == "bulk-upload" else name
+    return actor or "unknown"
+
+
+# ------------------------------------------------------------------ banners
+KINDS = {"success": "✓", "warning": "!", "danger": "✕", "info": "i"}
+
+
+def banner(kind: str, title: str, body: str = "", items: list[str] | None = None, raw_body: bool = False) -> str:
+    """A message box shown right next to the control that produced it.
+
+    ``title``/``body``/``items`` are escaped; pass ``raw_body=True`` only for HTML built here.
+    """
+    kind = kind if kind in KINDS else "info"
+    parts = [f'<div class="pla-banner {kind}" role="{"alert" if kind == "danger" else "status"}">',
+             f'<span class="t">{esc(title)}</span>']
+    if body:
+        parts.append(f'<div class="body">{body if raw_body else esc(body)}</div>')
+    if items:
+        parts.append("<ul>" + "".join(f"<li>{esc(i)}</li>" for i in items) + "</ul>")
+    parts.append("</div>")
+    return "".join(parts)
+
+
+def empty_state(title: str, body: str, next_step: str = "") -> str:
+    out = f'<div class="pla-empty"><div class="t">{esc(title)}</div><div>{esc(body)}</div>'
+    if next_step:
+        out += f'<div class="next">→ {esc(next_step)}</div>'
+    return out + "</div>"
+
+
+def page_title(title: str, subtitle: str = "") -> str:
+    out = f'<div class="pla-page-title">{esc(title)}</div>'
+    if subtitle:
+        out += f'<div class="pla-page-sub">{esc(subtitle)}</div>'
+    return out
+
+
+def section(title: str, count: int | None = None) -> str:
+    c = f'<span class="count">({count})</span>' if count is not None else ""
+    return f'<div class="pla-section">{esc(title)}{c}</div>'
+
+
+# ------------------------------------------------------------------ header
+@dataclass
+class HeaderState:
+    client_name: str | None = None
+    lock_date: str | None = None
+    ai_state: str = "unknown"          # ok | models_missing | down | unknown
+    guard_on: bool = True
+    blocked: int = 0
+
+
+def header_html(h: HeaderState) -> str:
+    if h.client_name:
+        client = f'<div class="lbl">Client</div><div class="name">{esc(h.client_name)}</div>'
+    else:
+        client = '<div class="lbl">Client</div><div class="name none">No client selected</div>'
+    pills = []
+    if h.client_name:
+        if h.lock_date:
+            pills.append(("lock", f"Books locked through {h.lock_date}"))
+        else:
+            pills.append(("open", "No period lock"))
+    pills.append({"ok": ("ok", "Local AI ready"), "models_missing": ("warn", "AI models missing"),
+                  "down": ("bad", "Local AI not running")}.get(h.ai_state, ("warn", "AI status unknown")))
+    if h.guard_on and not h.blocked:
+        pills.append(("ok", "Offline"))
+    elif h.guard_on:
+        pills.append(("warn", f"Offline guard blocked {h.blocked}"))
+    else:
+        pills.append(("warn", "Offline guard off"))
+    pill_html = "".join(f'<span class="pla-pill {k}"><span class="dot"></span>{esc(t)}</span>' for k, t in pills)
+    return ('<div class="pla-header" role="banner">'
+            '<div class="pla-brand"><b>Private Ledger AI</b><span>Local · private · human-approved</span></div>'
+            f'<div class="pla-header-client">{client}</div>'
+            f'<div class="pla-pills">{pill_html}</div></div>')
+
+
+# ------------------------------------------------------------------ dashboard
+def kpi(label: str, value: str, sub: str = "", tone: str = "") -> str:
+    return (f'<div class="pla-kpi {tone}"><div class="k">{esc(label)}</div><div class="v">{esc(value)}</div>'
+            f'<div class="s">{esc(sub)}</div></div>')
+
+
+def kpi_grid(cards: list[str]) -> str:
+    return '<div class="pla-kpis">' + "".join(cards) + "</div>"
+
+
+def activity_list(events: list[tuple[str, str, str]]) -> str:
+    """events: (iso time, actor, plain-language description)."""
+    if not events:
+        return empty_state("No activity yet", "Actions in this workspace will appear here.")
+    rows = "".join(f'<li><span class="when">{esc(fmt_ts(t))}</span><span class="who">{esc(actor_label(a))}</span>'
+                   f"<span>{esc(d)}</span></li>" for t, a, d in events)
+    return f'<ul class="pla-activity">{rows}</ul>'
+
+
+def workload_html(pending: int, journal: int, matches: int, approved: int, rejected: int) -> str:
+    tone = "attn" if pending else ""
+    return ('<div class="pla-workload">'
+            f'<span class="pla-count {tone}"><b>{pending}</b>pending review</span>'
+            f'<span class="pla-count"><b>{journal}</b>{"journal entry" if journal == 1 else "journal entries"} pending</span>'
+            f'<span class="pla-count"><b>{matches}</b>{"bank match" if matches == 1 else "bank matches"} pending</span>'
+            f'<span class="pla-count"><b>{approved}</b>approved</span>'
+            f'<span class="pla-count"><b>{rejected}</b>rejected</span></div>')
+
+
+# ------------------------------------------------------------------ audit events in words
+def describe_event(action: str, target: str, details_json: str) -> str:
+    """Plain-language description of an audit event for the dashboard."""
+    try:
+        d = json.loads(details_json or "{}")
+    except ValueError:
+        d = {}
+    num = (target or "").partition(":")[2]
+    simple = {
+        "workspace.created": "Created this client workspace",
+        "accounts.seeded": "Set up the starter chart of accounts",
+        "document.parsed": "Read a document",
+        "index.rebuild_started": "Started rebuilding the search index",
+        "schema.migrated": "Upgraded the client database (backup kept)",
+    }
+    if action in simple:
+        return simple[action]
+    if action == "document.uploaded":
+        return f"Uploaded {d.get('name', 'a document')}"
+    if action == "document.indexed":
+        return f"Indexed document {num} ({d.get('chunks', '?')} passages)"
+    if action == "document.failed":
+        return f"Could not read document {num}"
+    if action == "document.index_deferred":
+        return f"Document {num} is waiting for the local AI to index it"
+    if action == "chat.answered":
+        return "Answered a question from the documents"
+    if action == "proposal.queued":
+        what = "bank match" if d.get("kind") == "bank_match" else "journal entry"
+        return f"Proposal #{num} ({what}) added to the review queue"
+    if action == "proposal.approved":
+        return f"Approved proposal #{num}"
+    if action == "proposal.rejected":
+        return f"Rejected proposal #{num}"
+    if action == "proposal.approval_blocked":
+        return f"Approval of proposal #{num} was blocked by the validator"
+    if action == "ledger.posted":
+        return f"Posted journal entry #{num} ({money(d.get('total_cents'))})"
+    if action == "reconciliation.matched":
+        return f"Recorded bank match #{num}"
+    if action == "reconciliation.report_saved":
+        return "Saved a bank reconciliation report"
+    if action == "bulk_upload.processed":
+        return (f"Bulk upload {target.partition(':')[2]}: {len(d.get('queued_proposal_ids') or [])} queued, "
+                f"{len(d.get('rejected') or [])} rejected")
+    if action == "period_lock.changed":
+        return f"Period lock set to {d['to']}" if d.get("to") else "Period lock cleared"
+    if action == "agent.run":
+        agent = (target or "").partition(":")[2]
+        return f"AI agent {agent} ran ({d.get('outcome', '?')})"
+    return action

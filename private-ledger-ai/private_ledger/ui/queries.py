@@ -1,0 +1,159 @@
+"""Read-only data for the screens. Nothing here writes to a database."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+
+from private_ledger.controls import audit, ledger, review_queue
+from private_ledger.controls.period import get_period_lock
+from private_ledger.ingest.pipeline import list_documents
+from private_ledger.ui.components import actor_label, describe_event, fmt_ts, money
+from private_ledger.workspaces import Workspace
+
+STATUS_FILTERS = {"Pending": "pending", "Approved": "approved", "Rejected": "rejected", "All": None}
+KIND_FILTERS = {"All types": None, "Journal entries": "journal_entry", "Bank matches": "bank_match"}
+QUEUE_HEADERS = ["#", "Proposed", "From", "Type", "Status", "Checks", "Date", "Description", "Amount"]
+DOC_HEADERS = ["#", "File", "Type", "Pages / rows", "Passages", "Status", "Uploaded", "By", "Notes"]
+AUDIT_HEADERS = ["#", "Time", "Who", "What happened", "Event", "Details"]
+TB_HEADERS = ["Account", "Name", "Type", "Debits", "Credits", "Balance"]
+
+
+@dataclass
+class Dashboard:
+    client_name: str
+    pending: int = 0
+    pending_journal: int = 0
+    pending_matches: int = 0
+    approved: int = 0
+    rejected: int = 0
+    posted_entries: int = 0
+    docs_total: int = 0
+    docs_indexed: int = 0
+    docs_waiting: int = 0
+    lock_date: str | None = None
+    audit_ok: bool = True
+    audit_events: int = 0
+    audit_problem: str = ""
+    last_activity: tuple[str, str, str] | None = None
+    recent: list[tuple[str, str, str]] = field(default_factory=list)
+
+
+def dashboard(ws: Workspace) -> Dashboard:
+    d = Dashboard(ws.name)
+    docs = list_documents(ws)
+    d.docs_total = len(docs)
+    d.docs_indexed = sum(x["status"] == "indexed" for x in docs)
+    d.docs_waiting = sum(x["status"] == "parsed" for x in docs)
+    conn = ws.connect()
+    try:
+        for r in conn.execute("SELECT status, kind, COUNT(*) n FROM proposals GROUP BY status, kind"):
+            if r["status"] == "pending":
+                d.pending += r["n"]
+                if r["kind"] == "bank_match":
+                    d.pending_matches += r["n"]
+                else:
+                    d.pending_journal += r["n"]
+            elif r["status"] == "approved":
+                d.approved += r["n"]
+            else:
+                d.rejected += r["n"]
+        d.posted_entries = conn.execute("SELECT COUNT(*) FROM journal_entries WHERE status = 'posted'").fetchone()[0]
+        d.lock_date = get_period_lock(conn)
+        chk = audit.verify_chain(conn)
+        d.audit_ok, d.audit_events = chk.ok, chk.events
+        d.audit_problem = "" if chk.ok else f"event #{chk.first_bad_seq}: {chk.reason}"
+        d.recent = [(r["ts"], r["actor"], describe_event(r["action"], r["target"], r["details"]))
+                    for r in conn.execute("SELECT ts, actor, action, target, details FROM audit_log "
+                                          "WHERE action NOT IN ('document.parsed', 'accounts.seeded') "
+                                          "ORDER BY seq DESC LIMIT 8")]
+        d.last_activity = d.recent[0] if d.recent else None
+    finally:
+        conn.close()
+    return d
+
+
+def queue_counts(ws: Workspace) -> dict:
+    db = dashboard(ws)
+    return {"pending": db.pending, "journal": db.pending_journal, "matches": db.pending_matches,
+            "approved": db.approved, "rejected": db.rejected}
+
+
+def queue_rows(ws: Workspace, status_label: str = "Pending", kind_label: str = "All types") -> list[list]:
+    status = STATUS_FILTERS.get(status_label, "pending")
+    kind = KIND_FILTERS.get(kind_label)
+    conn = ws.connect()
+    try:
+        rows = review_queue.list_proposals(conn, status)
+    finally:
+        conn.close()
+    out = []
+    for r in sorted(rows, key=lambda r: r["id"], reverse=status != "pending"):
+        if kind and r["kind"] != kind:
+            continue
+        payload = json.loads(r["payload"])
+        validation = json.loads(r["validation"] or "{}")
+        checks = "Passes" if validation.get("ok") else "Problems"
+        if r["kind"] == "bank_match":
+            bank = payload.get("bank_line") or {}
+            out.append([r["id"], fmt_ts(r["created_at"]), actor_label(r["source"]), "Bank match", r["status"], checks,
+                        bank.get("date", ""), f"{bank.get('description', '')} ↔ ledger", bank.get("amount", "")])
+            continue
+        total = sum(line["debit_cents"] for line in validation["entry"]["lines"]) if validation.get("entry") else None
+        out.append([r["id"], fmt_ts(r["created_at"]), actor_label(r["source"]), "Journal entry", r["status"], checks,
+                    payload.get("date", ""), payload.get("memo", ""), money(total)])
+    return out
+
+
+def doc_rows(ws: Workspace) -> list[list]:
+    status_words = {"indexed": "Ready", "parsed": "Waiting for AI", "failed": "Could not read", "received": "Received"}
+    return [[d["id"], d["original_name"], d["kind"].upper(), d["units"] or "", d["chunks"],
+             status_words.get(d["status"], d["status"]), fmt_ts(d["uploaded_at"]), d["uploaded_by"],
+             d["error"] or d["warnings"] or ""] for d in list_documents(ws)]
+
+
+def audit_rows(ws: Workspace, limit: int = 300) -> list[list]:
+    conn = ws.connect()
+    try:
+        return [[r["seq"], fmt_ts(r["ts"], seconds=True), actor_label(r["actor"]),
+                 describe_event(r["action"], r["target"], r["details"]), r["action"], r["details"][:240]]
+                for r in audit.recent(conn, limit)]
+    finally:
+        conn.close()
+
+
+def trial_balance_rows(ws: Workspace) -> list[list]:
+    conn = ws.connect()
+    try:
+        rows = ledger.trial_balance(conn)
+    finally:
+        conn.close()
+    out = []
+    for r in rows:
+        bal = r["debit_cents"] - r["credit_cents"]
+        if r["debit_cents"] or r["credit_cents"]:
+            out.append([r["code"], r["name"], r["type"], money(r["debit_cents"]), money(r["credit_cents"]),
+                        (money(bal) + " Dr") if bal > 0 else (money(-bal) + " Cr") if bal < 0 else "0.00"])
+    return out
+
+
+def latest_event_seq(ws: Workspace, action: str) -> int | None:
+    conn = ws.connect()
+    try:
+        row = conn.execute("SELECT MAX(seq) FROM audit_log WHERE action = ?", (action,)).fetchone()
+        return row[0]
+    finally:
+        conn.close()
+
+
+def ledger_line(ws: Workspace, line_id) -> dict | None:
+    if not isinstance(line_id, int):
+        return None
+    conn = ws.connect()
+    try:
+        row = conn.execute(
+            "SELECT l.entry_id, l.line_no, l.debit_cents, l.credit_cents, e.entry_date, e.memo "
+            "FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id WHERE l.id = ?", (line_id,)).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()

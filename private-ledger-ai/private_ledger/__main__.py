@@ -30,10 +30,30 @@ def main() -> int:
     from private_ledger.ui.app import build_app, launch_kwargs
 
     services = Services(settings)
-    print(f"Private Ledger AI - data folder: {settings.data_dir}")
-    print(f"Open http://{settings.host}:{settings.port} (local only). Ctrl+C to stop.")
+    st = services.system_status()
+    print("Private Ledger AI")
+    print(f"  Data folder : {settings.data_dir}")
+    if st.ollama_ok and st.chat_model_ok and st.embed_model_ok:
+        print(f"  Local AI    : ready (Ollama {st.ollama_version})")
+    elif st.ollama_ok:
+        print("  Local AI    : Ollama is running but a model is missing. In Command Prompt run:")
+        for model, ok in ((settings.chat_model, st.chat_model_ok), (settings.embed_model, st.embed_model_ok)):
+            if not ok:
+                print(f"                ollama pull {model}")
+    else:
+        print("  Local AI    : NOT RUNNING. Start 'Ollama' from the Start menu. The app still opens;")
+        print("                search, Ask and the AI drafter work once Ollama is running.")
+    print(f"  Address     : http://{settings.host}:{settings.port} (this computer only). Ctrl+C to stop.")
     demo = build_app(services)
-    demo.queue(default_concurrency_limit=1).launch(**launch_kwargs(services))
+    try:
+        demo.queue(default_concurrency_limit=1).launch(**launch_kwargs(services))
+    except OSError as exc:
+        if "port" in str(exc).lower():
+            print(f"\nPort {settings.port} is already in use. Private Ledger AI is probably open in another "
+                  f"window: use http://{settings.host}:{settings.port} in your browser, or start this copy on "
+                  "another port (Command Prompt: set PLA_PORT=7861, then run.bat).", file=sys.stderr)
+            return 3
+        raise
     return 0
 
 

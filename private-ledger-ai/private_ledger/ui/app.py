@@ -1,35 +1,38 @@
-"""Gradio UI. Every handler receives the selected client id explicitly."""
+"""Gradio UI: layout and wiring only.
+
+Rendering lives in ``components`` (pure HTML helpers) and ``review_view``;
+read-only data in ``queries``. Every handler resolves the client from the
+selected id on each request: there is no server-side "current client".
+Nothing here writes to a ledger: all ledger-affecting actions call the
+review queue, the period-lock control or the agents' submit functions.
+"""
 
 from __future__ import annotations
 
-import html
 import json
 import os
 from pathlib import Path
 
 import gradio as gr
 
-from private_ledger.controls import audit, ledger, period, reconciliation, review_queue
+from private_ledger.controls import audit, period, reconciliation, review_queue
 from private_ledger.entries import bulk_csv, form
 from private_ledger.entries import common as entries_common
 from private_ledger.entries.form import MAX_FORM_LINES
 from private_ledger.entries.quick_text import QuickEntryError, parse_quick_entry
 from private_ledger.ingest.loaders import SUPPORTED
-from private_ledger.ingest.pipeline import list_documents
-from private_ledger.services import Services
 from private_ledger.reports import reconciliation as recon_report
+from private_ledger.services import Services
+from private_ledger.ui import components as ui
+from private_ledger.ui import queries as q
 from private_ledger.ui.review_view import proposal_summary_md
 from private_ledger.ui.theme import CSS, HEAD_JS, TOGGLE_JS, build_theme
 from private_ledger.workspaces import WorkspaceError
 
-DOC_HEADERS = ["ID", "File", "Type", "Pages/rows", "Chunks", "Status", "Uploaded (UTC)", "By", "Notes"]
-QUEUE_HEADERS = ["ID", "Created (UTC)", "Source", "Kind", "Status", "Valid", "Date", "Memo", "Amount"]
-EXC_HEADERS = ["Date", "Description", "Amount", "Reason", "Where"]
-OUT_HEADERS = ["Entry", "Date", "Memo", "Amount"]
-PREV_HEADERS = ["Date", "Description", "Amount", "Status", "Proposal"]
-RECON_PROPOSAL_HEADERS = ["Proposal", "Date", "Description", "Amount", "Journal entry"]
-AUDIT_HEADERS = ["#", "Time (UTC)", "Actor", "Action", "Target", "Details"]
-TB_HEADERS = ["Account", "Name", "Type", "Debits", "Credits"]
+MATCH_HEADERS = ["Proposal #", "Statement date", "Description", "Amount", "Matched to journal entry"]
+EXC_HEADERS = ["Statement date", "Description", "Amount", "Why it did not match", "Source"]
+OUT_HEADERS = ["Journal entry #", "Date", "Memo", "Amount"]
+PREV_HEADERS = ["Statement date", "Description", "Amount", "Status", "Proposal #"]
 BULK_HEADERS = ["Row(s)", "Entry date", "Entry memo", "Problem"]
 MANUAL_EXAMPLE = json.dumps({
     "date": "2026-03-31",
@@ -39,343 +42,239 @@ MANUAL_EXAMPLE = json.dumps({
         {"account": "1000", "credit": "25.00"},
     ],
 }, indent=2)
+NO_CLIENT = ui.empty_state("No client selected",
+                           "Choose a client in the bar above, or create one on the Home tab.",
+                           "Every screen works on one client at a time.")
 
 
-def _money(cents: int) -> str:
-    return f"{cents / 100:,.2f}"
-
-
-def _short_ts(ts: str | None) -> str:
-    return (ts or "")[:19].replace("T", " ")
-
-
-def _err(exc: Exception) -> gr.Error:
-    return gr.Error(str(exc))
+def H(value="", **kwargs) -> gr.HTML:
+    """HTML slot without its own frame or padding, so empty message slots take no space."""
+    kwargs.setdefault("padding", False)
+    kwargs.setdefault("container", False)
+    return gr.HTML(value, **kwargs)
 
 
 def build_app(services: Services) -> gr.Blocks:
     s = services.settings
 
-    # ------------------------------------------------------------- helpers
-    def client_choices() -> list[tuple[str, str]]:
+    # ================================================================ shared helpers
+    def ws_of(cid):
+        return services.workspace(cid)
+
+    def client_choices():
         return [(w.name, w.id) for w in services.workspaces.list()]
 
-    def status_chips(client_id: str | None) -> str:
+    def ai_state() -> str:
         st = services.system_status()
-        guard_on, blocked = services.guard_status()
-        chips = []
         if st.ollama_ok and st.chat_model_ok and st.embed_model_ok:
-            chips.append(("ok", f"Ollama {st.ollama_version} · models ready"))
-        elif st.ollama_ok:
-            chips.append(("warn", "Ollama up · models missing"))
-        else:
-            chips.append(("bad", "Ollama not running"))
-        if guard_on and not blocked:
-            chips.append(("ok", "Offline guard on"))
-        elif guard_on:
-            chips.append(("warn", f"Offline guard blocked {len(blocked)} attempt(s)"))
-        else:
-            chips.append(("warn", "Offline guard off"))
-        chips.append(("ok", "No telemetry"))
-        if client_id:
-            try:
-                chips.append(("ok", f"Client: {services.workspace(client_id).name}"))
-            except (WorkspaceError, ValueError):
-                pass
-        return '<div class="pla-chips">' + "".join(
-            f'<span class="pla-chip {cls}">{html.escape(text)}</span>' for cls, text in chips) + "</div>"
+            return "ok"
+        return "models_missing" if st.ollama_ok else "down"
 
-    def docs_table(client_id: str | None) -> list[list]:
-        if not client_id:
-            return []
-        rows = []
-        for d in list_documents(services.workspace(client_id)):
-            notes = d["error"] or d["warnings"] or ""
-            rows.append([d["id"], d["original_name"], d["kind"], d["units"] or "", d["chunks"], d["status"],
-                         _short_ts(d["uploaded_at"]), d["uploaded_by"], notes])
-        return rows
+    def lock_of(cid):
+        return entries_common.read_lock(ws_of(cid)) if cid else None
 
-    def queue_table(client_id: str | None, show_all: bool) -> list[list]:
-        if not client_id:
-            return []
-        conn = services.workspace(client_id).connect()
-        try:
-            rows = review_queue.list_proposals(conn, None if show_all else "pending")
-        finally:
-            conn.close()
-        out = []
-        for r in rows:
-            payload = json.loads(r["payload"])
-            validation = json.loads(r["validation"] or "{}")
-            valid = "yes" if validation.get("ok") else "NO"
-            if r["kind"] == "bank_match":
-                bank = payload.get("bank_line") or {}
-                memo = f"Match: {bank.get('description', '')} ↔ ledger line {payload.get('journal_line_id')}"
-                out.append([r["id"], _short_ts(r["created_at"]), r["source"], "bank match", r["status"], valid,
-                            bank.get("date", ""), memo, bank.get("amount", "")])
-                continue
-            total = 0
-            if validation.get("entry"):
-                total = sum(line["debit_cents"] for line in validation["entry"]["lines"])
-            out.append([r["id"], _short_ts(r["created_at"]), r["source"], "journal entry", r["status"], valid,
-                        payload.get("date", ""), payload.get("memo", ""), _money(total) if total else ""])
-        return out
-
-    def trial_balance_table(client_id: str | None) -> list[list]:
-        if not client_id:
-            return []
-        conn = services.workspace(client_id).connect()
-        try:
-            return [[r["code"], r["name"], r["type"], _money(r["debit_cents"]), _money(r["credit_cents"])]
-                    for r in ledger.trial_balance(conn)]
-        finally:
-            conn.close()
-
-    def audit_table(client_id: str | None) -> list[list]:
-        if not client_id:
-            return []
-        conn = services.workspace(client_id).connect()
-        try:
-            return [[r["seq"], _short_ts(r["ts"]), r["actor"], r["action"], r["target"], r["details"][:300]]
-                    for r in audit.recent(conn, 300)]
-        finally:
-            conn.close()
-
-    def system_md() -> str:
-        st = services.system_status()
+    def header(cid):
         guard_on, blocked = services.guard_status()
-        reg = services.workspaces.registry_audit_ok()
-        lines = [
-            "### Local runtime",
-            f"- **Ollama** at `{s.ollama_url}`: {'reachable, version ' + st.ollama_version if st.ollama_ok else 'NOT reachable'}",
-            f"- **Chat model** `{s.chat_model}`: {'installed' if st.chat_model_ok else 'missing'}",
-            f"- **Embedding model** `{s.embed_model}`: {'installed' if st.embed_model_ok else 'missing'}",
-            f"- Status: {st.message}",
-            "",
-            "### Privacy",
-            f"- Offline network guard: **{'ON' if guard_on else 'OFF'}** (this process may only connect to loopback)",
-            f"- Blocked outbound attempts this session: **{len(blocked)}**"
-            + (f" (`{'`, `'.join(blocked[-5:])}`)" if blocked else ""),
-            "- Telemetry: Gradio analytics, Chroma telemetry and Hugging Face hub are forced off at startup.",
-            f"- UI bound to `{s.host}:{s.port}` (this computer only)."
-            + (" Password required." if s.ui_password else ""),
-            "",
-            "### Storage",
-            f"- Data folder: `{s.data_dir}`",
-            f"- Client registry audit chain: {'intact' if reg.ok else 'BROKEN at #' + str(reg.first_bad_seq)} ({reg.events} events)",
+        name = ws_of(cid).name if cid else None
+        return ui.header_html(ui.HeaderState(name, lock_of(cid), ai_state(), guard_on, len(blocked)))
+
+    def lock_banner(cid, where: str):
+        lock = lock_of(cid)
+        if not lock:
+            return ""
+        return ui.banner("info", f"Books are locked through {lock}",
+                         f"{where} dated on or before {lock} will be refused. Use a later date, or change the "
+                         "lock on Audit & Controls → Period lock.")
+
+    def audit_note(cid, action: str) -> str:
+        seq = q.latest_event_seq(ws_of(cid), action)
+        return f" Recorded in the audit trail as event #{seq}." if seq else ""
+
+    # ================================================================ home
+    def home(cid):
+        """Returns: title, kpis, next html, next button, next target, activity, welcome col, dash col."""
+        if not cid:
+            has_clients = bool(client_choices())
+            title = ui.page_title("Welcome to Private Ledger AI",
+                                  "Private, local bookkeeping assistance. AI proposes; you approve.")
+            choose = ui.empty_state("Choose a client to begin",
+                                    "Pick a client in the Client workspace list above to see its overview.",
+                                    "Or click + New client to add another.") if has_clients else ""
+            return (title, choose, "", gr.Button(visible=False), "home", "",
+                    gr.Column(visible=not has_clients), gr.Column(visible=has_clients))
+        d = q.dashboard(ws_of(cid))
+        last = d.last_activity
+        cards = [
+            ui.kpi("Waiting for review", str(d.pending),
+                   f"{ui.plural(d.pending_journal, 'journal entry', 'journal entries')} · "
+                   f"{ui.plural(d.pending_matches, 'bank match', 'bank matches')}", "attn" if d.pending else ""),
+            ui.kpi("Searchable documents", str(d.docs_indexed),
+                   f"{d.docs_waiting} waiting for the AI" if d.docs_waiting else f"of {d.docs_total} uploaded"),
+            ui.kpi("Period lock", "Locked" if d.lock_date else "Open",
+                   f"through {d.lock_date}" if d.lock_date else "no lock set"),
+            ui.kpi("Audit trail", "Verified" if d.audit_ok else "BROKEN",
+                   f"{d.audit_events} events, hash chain intact" if d.audit_ok else d.audit_problem,
+                   "good" if d.audit_ok else "bad"),
+            ui.kpi("Last activity", ui.fmt_ts(last[0])[:10] if last else "—",
+                   f"{ui.fmt_ts(last[0])[11:]} · {ui.actor_label(last[1])}" if last else "nothing yet"),
         ]
-        return "\n".join(lines)
+        if d.docs_total == 0:
+            nxt = ("Upload this client's documents", "Bank statements, invoices and exports make search, drafting "
+                   "and reconciliation possible.", "Upload documents", "docs")
+        elif d.pending:
+            nxt = (f"{d.pending} proposal{'s' if d.pending != 1 else ''} waiting for your review",
+                   "Nothing reaches the ledger until a named reviewer approves it.", "Open Review Queue", "review")
+        elif d.docs_waiting:
+            nxt = ("Some documents are not searchable yet", "Start Ollama, then retry indexing on the Documents tab.",
+                   "Open Documents", "docs")
+        elif d.posted_entries == 0:
+            nxt = ("Record the first journal entry", "Use the voucher form, the AI drafter, or a bulk upload.",
+                   "Open Journal Entries", "journal")
+        else:
+            nxt = ("Reconcile the bank account", "Match a statement against posted cash entries.",
+                   "Open Bank Reconciliation", "recon")
+        next_html = ui.banner("warning" if d.pending else "info", nxt[0], nxt[1])
+        if not d.audit_ok:
+            next_html = ui.banner("danger", "The audit trail failed verification",
+                                  f"{d.audit_problem}. Stop and investigate before approving anything.")
+        title = ui.page_title(d.client_name, "Overview of this client workspace")
+        return (title, ui.kpi_grid(cards), next_html, gr.Button(value=nxt[2], visible=True), nxt[3],
+                ui.section("Recent activity") + ui.activity_list(d.recent), gr.Column(visible=False),
+                gr.Column(visible=True))
 
-    def recon_choices(client_id):
-        if not client_id:
-            return gr.Dropdown(choices=[], value=None), gr.Dropdown(choices=[], value=None)
-        docs = [(f"{d['original_name']} ({d['kind']})", d["id"])
-                for d in list_documents(services.workspace(client_id)) if d["status"] == "indexed"]
-        accts = services.cash_accounts(client_id)
-        return (gr.Dropdown(choices=docs, value=docs[0][1] if docs else None),
-                gr.Dropdown(choices=accts, value=accts[0][1] if accts else None))
-
-    def run_recon(client_id, document_id, account, show_all, progress=gr.Progress()):
-        if not client_id:
-            raise gr.Error("Select a client first.")
-        if not document_id or not account:
-            raise gr.Error("Choose a statement document and a cash account.")
-        progress(0.1, desc="Reading the statement and matching…")
-        r = services.reconcile(client_id, int(document_id), account)
-        icon = {"completed": "✅", "declined": "ℹ️", "error": "⚠️"}[r.status]
-        lines = [f"{icon} {html.escape(r.message)}"]
-        if r.completeness:
-            lines.append(f"- **Completeness:** {html.escape(r.completeness)}")
-        if r.book_balance_cents is not None:
-            lines.append(f"- **Book balance of {account}** at the last statement date: {_money(r.book_balance_cents)}")
-        if r.proposals:
-            lines.append("- Approve or reject the match proposals on the **Review queue** tab.")
-        if r.exceptions:
-            lines.append("- Select an exception to copy it into the journal-drafter on the Review queue tab.")
-        exc = [[e["date"], e["description"], e["amount"], e["reason"], f"{e.get('document', '')} {e.get('locator', '')}"]
-               for e in r.exceptions]
-        outs = [[o["journal_entry_id"], o["date"], o["memo"], o["amount"]] for o in r.outstanding]
-        props = [[p["proposal_id"], p["date"], p["description"], p["amount"], p["journal_entry_id"]] for p in r.proposals]
-        prev = [[a["date"], a["description"], a["amount"], a["status"], a.get("proposal_id") or ""] for a in r.already]
-        report = gr.DownloadButton(visible=False)
-        if r.status == "completed":
-            path = recon_report.export_report(services.workspace(client_id), r, services.actor,
-                                              services.settings.upload_tmp_dir / "reports")
-            report = gr.DownloadButton(value=str(path), visible=True, label=f"Download reconciliation report ({path.name})")
-            lines.append("- The report (CSV) has also been saved in this client's folder and noted in the audit trail.")
-        return ("\n".join(lines), props, exc, outs, gr.Dataframe(value=prev, visible=bool(prev)), report,
-                queue_table(client_id, show_all), audit_table(client_id))
-
-    def exception_to_drafter(evt: gr.SelectData):
-        row = evt.row_value or []
-        if len(row) < 3:
-            return gr.skip(), gr.skip()
-        text = f"Record the bank statement line dated {row[0]}: '{row[1]}' for {row[2]}"
-        return text, f"Copied to the journal-drafter on the Review queue tab: _{html.escape(text)}_"
-
-    def refresh_all(client_id):
-        show_all = False
-        return (status_chips(client_id), docs_table(client_id), [], "", queue_table(client_id, show_all),
-                trial_balance_table(client_id), audit_table(client_id), "")
-
-    # ------------------------------------------------------------ handlers
-    def create_client(name: str):
+    def create_client(name):
         try:
             ws = services.workspaces.create(name, services.actor)
         except WorkspaceError as exc:
-            raise _err(exc)
-        return gr.Dropdown(choices=client_choices(), value=ws.id), "", f"Created workspace **{ws.name}**."
+            return gr.skip(), gr.skip(), ui.banner("danger", "Could not create the workspace", str(exc)), gr.skip()
+        gr.Info(f"Created and opened {ws.name}", duration=3)
+        return (gr.Dropdown(choices=client_choices(), value=ws.id), "",
+                ui.banner("success", f"Created {ws.name}", "This client now has its own private database, "
+                          "documents folder and search index."), gr.Row(visible=False))
 
-    def upload(client_id, files, progress=gr.Progress()):
-        if not client_id:
-            raise gr.Error("Select or create a client first.")
+    def on_switch(cid):
+        if cid:
+            gr.Info(f"Now working in: {ws_of(cid).name}", duration=3)
+        return header(cid), ""
+
+    def gates(cid):
+        has = bool(cid)
+        return [gr.HTML(visible=not has) for _ in range(6)] + [gr.Column(visible=has) for _ in range(6)]
+
+    # ================================================================ documents
+    def docs_view(cid):
+        if not cid:
+            return gr.Dataframe(value=[], visible=False), "", ui.section("Documents", 0)
+        rows = q.doc_rows(ws_of(cid))
+        empty = "" if rows else ui.empty_state(
+            "No documents yet", "Drop bank statements, invoices or exports above, then click Upload and index.",
+            "Supported: " + ", ".join(sorted(SUPPORTED)))
+        return gr.Dataframe(value=rows, visible=bool(rows)), empty, ui.section("Documents", len(rows))
+
+    def upload(cid, files, progress=gr.Progress()):
+        if not cid:
+            return ui.banner("warning", "Select a client first"), gr.skip(), gr.skip(), gr.skip(), gr.skip()
         if not files:
-            raise gr.Error("Choose one or more files to upload.")
+            return (ui.banner("warning", "No files chosen", "Drop files on the area above or click it to choose."),
+                    gr.skip(), gr.skip(), gr.skip(), gr.skip())
         paths = [Path(f if isinstance(f, str) else f.name) for f in files]
-        lines = []
+        done, problems = [], []
         try:
             for i, p in enumerate(paths):
-                progress((i, len(paths)), desc=f"Indexing {p.name}")
-                (res,) = services.ingest(client_id, [(p, p.name)])
-                icon = {"indexed": "✅", "parsed": "⏳", "duplicate": "↺", "failed": "❌", "rejected": "⛔"}[res.status]
-                lines.append(f"{icon} **{html.escape(res.name)}**: {res.status}. {html.escape(res.message)}")
-        except (WorkspaceError, ValueError) as exc:
-            raise _err(exc)
+                progress((i, len(paths)), desc=f"Reading and indexing {p.name} ({i + 1} of {len(paths)})…")
+                (res,) = services.ingest(cid, [(p, p.name)])
+                line = f"{res.name}: {res.message}"
+                (done if res.status in ("indexed", "duplicate") else problems).append(line)
         finally:
             for p in paths:  # uploads are client data: never leave copies in the temp folder
                 try:
                     os.remove(p)
                 except OSError:
                     pass
-        return "\n\n".join(lines), docs_table(client_id), status_chips(client_id), audit_table(client_id), None
+        if problems and not done:
+            msg = ui.banner("danger", f"{len(problems)} file(s) need attention", items=problems)
+        elif problems:
+            msg = ui.banner("warning", f"{len(done)} file(s) ready, {len(problems)} need attention", items=done + problems)
+        else:
+            msg = ui.banner("success", f"{len(done)} file(s) uploaded and searchable", items=done)
+        table, empty, title = docs_view(cid)
+        return msg, table, empty, title, None
 
-    def retry_index(client_id):
-        if not client_id:
-            raise gr.Error("Select a client first.")
-        results = services.index_pending(client_id)
-        msg = "\n\n".join(f"**{html.escape(r.name)}**: {r.status}. {html.escape(r.message)}" for r in results) \
-            or "Nothing waiting to be indexed."
-        return msg, docs_table(client_id), audit_table(client_id)
+    def retry_index(cid, progress=gr.Progress()):
+        progress(0.2, desc="Indexing documents that were waiting for the local AI…")
+        results = services.index_pending(cid)
+        if not results:
+            msg = ui.banner("info", "Nothing is waiting to be indexed")
+        else:
+            ok = [r for r in results if r.status == "indexed"]
+            msg = ui.banner("success" if len(ok) == len(results) else "warning",
+                            f"{len(ok)} of {len(results)} document(s) indexed",
+                            items=[f"{r.name}: {r.message}" for r in results])
+        return (msg, *docs_view(cid))
 
-    def rebuild(client_id):
-        if not client_id:
-            raise gr.Error("Select a client first.")
-        results = services.rebuild_index(client_id)
+    def rebuild(cid, progress=gr.Progress()):
+        progress(0.2, desc="Rebuilding the search index from the stored text…")
+        results = services.rebuild_index(cid)
         ok = sum(r.status == "indexed" for r in results)
-        return f"Rebuilt index: {ok}/{len(results)} documents indexed.", docs_table(client_id), audit_table(client_id)
+        return (ui.banner("success" if ok == len(results) else "warning", f"Search index rebuilt: {ok} of {len(results)} "
+                          "documents indexed"), *docs_view(cid))
 
-    def ask(client_id, question, history):
-        if not client_id:
-            raise gr.Error("Select a client first.")
+    # ================================================================ ask
+    def ask_hint(cid):
+        if not cid:
+            return ""
+        d = q.dashboard(ws_of(cid))
+        if d.docs_indexed == 0:
+            return ui.banner("info", "No searchable documents yet",
+                             "Upload documents on the Documents tab first; answers only come from this client's files.")
+        return ""
+
+    def ask(cid, question, history):
+        """Streams (chat, question box, message, sources)."""
         question = (question or "").strip()
-        if not question:
-            raise gr.Error("Type a question.")
+        if not cid or not question:
+            yield gr.skip(), gr.skip(), ui.banner("warning", "Type a question first"), gr.skip()
+            return
         history = list(history or [])
         prior = [m for m in history if isinstance(m, dict)]
-        history += [{"role": "user", "content": question}, {"role": "assistant", "content": "Searching documents…"}]
-        yield history, "", ""
+        history += [{"role": "user", "content": question},
+                    {"role": "assistant", "content": "_Searching this client's documents…_"}]
+        yield history, "", "", ""
         try:
-            for partial, final in services.ask(client_id, question, prior):
+            for partial, final in services.ask(cid, question, prior):
                 if final is None:
                     history[-1] = {"role": "assistant", "content": partial}
-                    yield history, "", ""
+                    yield history, "", "", ""
                     continue
                 text = final.text
                 for w in final.warnings:
                     text += f"\n\n> ⚠️ {w}"
                 history[-1] = {"role": "assistant", "content": text}
-                yield history, "", sources_md(final)
-        except Exception as exc:  # surface Ollama / index problems in the chat itself
-            history[-1] = {"role": "assistant", "content": f"⚠️ {exc}"}
-            yield history, "", ""
+                yield history, "", "", sources_md(final)
+        except Exception as exc:  # surface Ollama / index problems next to the question
+            history[-1] = {"role": "assistant", "content": "I could not answer that."}
+            yield history, "", ui.banner("danger", "The local AI could not answer", str(exc)), ""
 
     def sources_md(final) -> str:
         if not final.sources:
             return ""
         cited = set(final.cited)
         ordered = sorted(final.sources, key=lambda src: (src.tag not in cited, int(src.tag[1:])))
-        parts = ["#### Sources"]
+        parts = ['<div class="pla-section">Sources</div>']
         for src in ordered:
-            mark = "cited" if src.tag in cited else "retrieved, not cited"
-            snippet = src.text[:600].replace("```", "'''")
-            parts.append(f"**[{src.tag}] {html.escape(src.document)}, {src.label}** · relevance {src.score:.2f} · _{mark}_\n"
-                         f"```text\n{snippet}{'…' if len(src.text) > 600 else ''}\n```")
-        return "\n\n".join(parts)
+            mark = "cited in the answer" if src.tag in cited else "retrieved, not cited"
+            parts.append(f"<details {'open' if src.tag in cited else ''}><summary><b>[{src.tag}] {ui.esc(src.document)}, "
+                         f"{ui.esc(src.label)}</b> · {mark} · relevance {src.score:.2f}</summary>"
+                         f'<pre class="pla-mono" style="white-space:pre-wrap">{ui.esc(src.text[:900])}</pre></details>')
+        return "".join(parts)
 
-    def load_proposal(client_id, proposal_id):
-        if not client_id or not proposal_id:
-            return None, ""
-        ws = services.workspace(client_id)
-        conn = ws.connect()
-        try:
-            row = dict(review_queue.get_proposal(conn, int(proposal_id)))
-            ledger_line = None
-            if row["kind"] == "bank_match":
-                line_id = json.loads(row["payload"]).get("journal_line_id")
-                found = conn.execute(
-                    "SELECT l.entry_id, l.line_no, l.debit_cents, l.credit_cents, e.entry_date, e.memo "
-                    "FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id WHERE l.id = ?",
-                    (line_id if isinstance(line_id, int) else -1,)).fetchone()
-                ledger_line = dict(found) if found else None
-        except review_queue.ReviewError as exc:
-            raise _err(exc)
-        finally:
-            conn.close()
-        detail = {
-            "id": row["id"], "status": row["status"], "source": row["source"], "kind": row["kind"],
-            "payload": json.loads(row["payload"]), "rationale": row["rationale"],
-            "citations": json.loads(row["citations"]), "validation": json.loads(row["validation"] or "{}"),
-            "decided_by": row["decided_by"], "decided_at": row["decided_at"], "note": row["decision_note"],
-        }
-        return detail, proposal_summary_md(row, entries_common.read_chart(ws), ledger_line)
-
-    def decide(client_id, proposal_id, reviewer, note, approve: bool, show_all):
-        if not client_id or not proposal_id:
-            raise gr.Error("Choose a proposal ID first.")
-        conn = services.workspace(client_id).connect()
-        try:
-            fn = review_queue.approve if approve else review_queue.reject
-            d = fn(conn, int(proposal_id), reviewer, note or "")
-        except review_queue.ReviewError as exc:
-            raise _err(exc)
-        finally:
-            conn.close()
-        if d.status == "approved" and d.bank_match_id:
-            msg = (f"✅ Proposal {d.proposal_id} approved: bank match {d.bank_match_id} recorded "
-                   "(no ledger entries were created or changed).")
-        elif d.status == "approved":
-            msg = f"✅ Proposal {d.proposal_id} approved and posted as journal entry {d.journal_entry_id}."
-        elif d.status == "rejected":
-            msg = f"Proposal {d.proposal_id} rejected."
-        else:
-            msg = "❌ Approval blocked by the validator:\n" + "\n".join(
-                f"- `{e['code']}`: {e['message']}" for e in d.validation.errors)
-        return msg, queue_table(client_id, show_all), trial_balance_table(client_id), audit_table(client_id)
-
-    def draft_with_agent(client_id, instruction, show_all, progress=gr.Progress()):
-        if not client_id:
-            raise gr.Error("Select a client first.")
-        progress(0.1, desc="Reading documents and drafting…")
-        result = services.draft_entry(client_id, instruction or "")
-        if result.status == "proposed":
-            cites = ", ".join(f"{html.escape(c['document'])} ({c['locator']})" for c in result.citations)
-            msg = (f"✅ {result.message} Based on: {cites}. Review it below; it is loaded in the form.")
-            new_pid = result.proposal_id
-        else:
-            icon = "ℹ️" if result.status == "declined" else "⚠️"
-            msg = f"{icon} {html.escape(result.message)}"
-            if result.errors:
-                msg += "\n" + "\n".join(f"- `{e['code']}`: {html.escape(e['message'])}" for e in result.errors)
-            new_pid = gr.skip()
-        return msg, queue_table(client_id, show_all), audit_table(client_id), new_pid
-
-    # ------------------------------------------------- journal entry form
+    # ================================================================ journal entries: form
     def _rows(count, vals):
         count = max(1, min(int(count or 2), MAX_FORM_LINES))
         return [tuple(vals[i * 4:(i + 1) * 4]) for i in range(count)]
 
-    def entry_accounts(client_id):
-        choices = entries_common.account_choices(services.workspace(client_id)) if client_id else []
+    def entry_accounts(cid):
+        choices = entries_common.account_choices(ws_of(cid)) if cid else []
         return [gr.Dropdown(choices=choices) for _ in range(MAX_FORM_LINES)]
 
     def change_lines(count, delta):
@@ -386,16 +285,16 @@ def build_app(services: Services) -> gr.Blocks:
             cleared += [None, "", "", ""] if i >= new else [gr.skip()] * 4
         return [new, *rows, *cleared]
 
-    def live_check(client_id, entry_date, memo, who, count, *vals):
-        """Runs on every edit: balance badge, plain-language problems (real validator), and
-        typed account codes expanded to "code - name"."""
+    def live_check(cid, entry_date, memo, who, count, *vals):
+        """Every edit: balance badge, the real validator's problems in plain words, and typed account
+        codes expanded to "code - name"."""
         rows = _rows(count, vals)
         badge = form.balance_html(rows)
         no_change = [gr.skip()] * MAX_FORM_LINES
         typed = any(str(v or "").strip() for row in rows for v in row) or str(memo or "").strip()
-        if not client_id or not typed:
+        if not cid or not typed:
             return [badge, "", *no_change]
-        ws = services.workspace(client_id)
+        ws = ws_of(cid)
         chart = entries_common.read_chart(ws)
         expand = []
         for i in range(MAX_FORM_LINES):
@@ -406,380 +305,749 @@ def build_app(services: Services) -> gr.Blocks:
         if not str(who or "").strip():
             problems.append("Enter your name or initials in Proposed by.")
         if not problems:
-            return [badge, "✅ **Ready.** This entry passes every check. Click **Add to review queue**.", *expand]
-        return [badge, "**Before you can submit:**\n" + "\n".join(f"- {html.escape(p)}" for p in problems), *expand]
+            return [badge, ui.banner("success", "Ready to submit", "This entry passes every check."), *expand]
+        return [badge, ui.banner("warning", "Before you can submit", items=problems), *expand]
 
-    def lock_note(client_id):
-        if not client_id:
-            return ""
-        lock = entries_common.read_lock(services.workspace(client_id))
-        return f"🔒 Books are locked through **{lock}**. Entries must be dated after it." if lock else ""
-
-    def fill_from_text(client_id, text, count, *vals):
-        try:
-            q = parse_quick_entry(text)
-        except QuickEntryError as exc:  # leave the form exactly as it is
-            return [f"⚠️ {html.escape(str(exc))}"] + [gr.skip()] * (3 + MAX_FORM_LINES + 4 * MAX_FORM_LINES)
-        new = max(2, len(q.lines))
-        labels = {}
-        if client_id:  # show "6100 - Bank and merchant fees" rather than a bare code
-            labels = {c: f"{c} - {a.name}" for c, a in entries_common.read_chart(services.workspace(client_id)).items()}
+    def _form_values(lines, labels):
         values = []
         for i in range(MAX_FORM_LINES):
-            if i < len(q.lines):
-                acct, dr, cr, lm = q.lines[i]
-                values += [labels.get(acct, acct), dr, cr, lm]
+            if i < len(lines):
+                acct, dr, cr, lm = lines[i]
+                values += [labels.get(acct, acct) if acct else None, dr, cr, lm]
             else:
                 values += [None, "", "", ""]
-        msg = (f"✅ Filled {len(q.lines)} line(s) from your text. Check the form, then click **Add to review queue**."
-               + ("" if q.date else " No date was given: pick one."))
-        rows = [gr.Row(visible=i < new) for i in range(MAX_FORM_LINES)]
-        return [msg, q.date or gr.skip(), q.memo or gr.skip(), new, *rows, *values]
+        return values
 
-    def submit_form(client_id, entry_date, memo, who, count, show_all, *vals):
-        if not client_id:
-            raise gr.Error("Select a client first.")
+    def _labels(cid):
+        if not cid:
+            return {}
+        return {c: f"{c} - {a.name}" for c, a in entries_common.read_chart(ws_of(cid)).items()}
+
+    def fill_from_text(cid, text, count, *vals):
         try:
-            who = entries_common.check_proposer(who)
-        except ValueError as exc:
-            raise _err(exc)
-        payload = form.build_payload(entry_date, memo, _rows(count, vals))
-        ws = services.workspace(client_id)
-        result = entries_common.submit_user_entry(ws, f"user:{who}", payload,
-                                                  f"Entered with the journal entry form by {who}")
-        keep = [gr.skip()] * (3 + MAX_FORM_LINES + 4 * MAX_FORM_LINES)
-        if not result.queued:
-            problems = "\n".join(f"- {html.escape(p)}" for p in entries_common.describe_errors(result.errors))
-            return [f"❌ Not queued. Fix these and try again:\n{problems}", gr.skip(), gr.skip(), gr.skip(), *keep]
-        msg = (f"✅ Queued as proposal **{result.proposal_id}** for review (loaded in the review form above). "
-               "The form has been cleared for the next entry.")
-        return [msg, queue_table(client_id, show_all), audit_table(client_id), result.proposal_id, *_blank_form()]
+            parsed = parse_quick_entry(text)
+        except QuickEntryError as exc:  # leave the form exactly as it is
+            return [ui.banner("warning", "Could not read that entry", str(exc))] + \
+                [gr.skip()] * (3 + MAX_FORM_LINES + 4 * MAX_FORM_LINES)
+        new = max(2, len(parsed.lines))
+        msg = ui.banner("success", f"Filled {len(parsed.lines)} line(s) from your text",
+                        "Check the voucher below, then click Add to review queue."
+                        + ("" if parsed.date else " No date was given: pick one."))
+        rows = [gr.Row(visible=i < new) for i in range(MAX_FORM_LINES)]
+        return [msg, parsed.date or gr.skip(), parsed.memo or gr.skip(), new, *rows,
+                *_form_values(parsed.lines, _labels(cid))]
 
     def _blank_form():
         rows = [gr.Row(visible=i < 2) for i in range(MAX_FORM_LINES)]
         return [None, "", 2, *rows, *([None, "", "", ""] * MAX_FORM_LINES)]
 
-    def clear_form():
-        return [*_blank_form(), ""]
-
-    def upload_bulk(client_id, file, show_all):
-        if not client_id:
-            raise gr.Error("Select a client first.")
-        if not file:
-            raise gr.Error("Choose a CSV file.")
-        path = Path(file if isinstance(file, str) else file.name)
+    def submit_form(cid, entry_date, memo, who, count, *vals):
+        keep = [gr.skip()] * (3 + MAX_FORM_LINES + 4 * MAX_FORM_LINES)
+        if not cid:
+            return [ui.banner("warning", "Select a client first"), gr.skip(), gr.Button(visible=False), *keep]
         try:
-            result = bulk_csv.process_bulk_csv(services.workspace(client_id), path, path.name, services.actor)
+            who = entries_common.check_proposer(who)
+        except ValueError as exc:
+            return [ui.banner("warning", "Who is proposing this entry?", str(exc)), gr.skip(),
+                    gr.Button(visible=False), *keep]
+        payload = form.build_payload(entry_date, memo, _rows(count, vals))
+        result = entries_common.submit_user_entry(ws_of(cid), f"user:{who}", payload,
+                                                  f"Entered with the journal entry form by {who}")
+        if not result.queued:
+            return [ui.banner("danger", "Not added to the queue. Fix these first:",
+                              items=entries_common.describe_errors(result.errors)),
+                    gr.skip(), gr.Button(visible=False), *keep]
+        msg = ui.banner("success", f"Proposal #{result.proposal_id} is now in the Review Queue",
+                        "Nothing has been posted. A reviewer approves it on the Review Queue tab. "
+                        "The form has been cleared for the next entry.")
+        return [msg, result.proposal_id, gr.Button(visible=True), *_blank_form()]
+
+    def clear_form():
+        return [*_blank_form(), "", ""]
+
+    def propose_json(cid, raw, proposed_by):
+        if not cid:
+            return ui.banner("warning", "Select a client first"), gr.skip()
+        try:
+            who = entries_common.check_proposer(proposed_by)
+            payload = json.loads(raw or "")
+            if not isinstance(payload, dict):
+                raise ValueError("The proposal must be a JSON object.")
+        except (ValueError, json.JSONDecodeError) as exc:
+            return ui.banner("danger", "Not queued", str(exc)), gr.skip()
+        conn = ws_of(cid).connect()
+        try:
+            new_id = review_queue.enqueue(conn, source=f"user:{who}", kind="journal_entry", payload=payload,
+                                          rationale="Proposed as JSON (advanced)")
+        except review_queue.ReviewError as exc:
+            return ui.banner("danger", "Not queued", str(exc)), gr.skip()
+        finally:
+            conn.close()
+        return ui.banner("success", f"Proposal #{new_id} is in the Review Queue",
+                         "JSON proposals are queued even when invalid; the reviewer sees the problems."), new_id
+
+    # ================================================================ journal entries: AI and bulk
+    def draft_with_agent(cid, instruction, progress=gr.Progress()):
+        if not cid:
+            return ui.banner("warning", "Select a client first"), gr.skip(), gr.Button(visible=False)
+        progress(0.15, desc="Searching this client's documents and drafting with the local model "
+                            "(can take a minute on a laptop)…")
+        result = services.draft_entry(cid, instruction or "")
+        trail = audit_note(cid, "agent.run")
+        if result.status == "proposed":
+            cites = [f"{c['document']} ({c['locator']})" for c in result.citations]
+            return (ui.banner("success", f"Proposal #{result.proposal_id} drafted and added to the Review Queue",
+                              "Nothing has been posted. Check the evidence before approving." + trail,
+                              items=[f"Evidence: {c}" for c in cites]),
+                    result.proposal_id, gr.Button(visible=True))
+        kind = "info" if result.status == "declined" else "danger"
+        title = "The AI did not propose an entry" if result.status == "declined" else "The AI drafter failed"
+        return (ui.banner(kind, title, result.message + trail,
+                          items=entries_common.describe_errors(result.errors) if result.errors else None),
+                gr.skip(), gr.Button(visible=False))
+
+    def upload_bulk(cid, file, progress=gr.Progress()):
+        if not cid:
+            return ui.banner("warning", "Select a client first"), gr.Dataframe(visible=False), None, gr.Button(visible=False)
+        if not file:
+            return (ui.banner("warning", "No file chosen", "Drop a CSV or Excel file on the area above."),
+                    gr.Dataframe(visible=False), gr.skip(), gr.Button(visible=False))
+        path = Path(file if isinstance(file, str) else file.name)
+        progress(0.3, desc=f"Checking every entry in {path.name}…")
+        try:
+            result = bulk_csv.process_bulk_csv(ws_of(cid), path, path.name, services.actor)
         except bulk_csv.BulkUploadError as exc:
-            return (f"❌ {html.escape(str(exc))}", gr.Dataframe(value=[], visible=False),
-                    queue_table(client_id, show_all), audit_table(client_id))
+            text = str(exc)
+            if "already uploaded" in text:
+                msg = ui.banner("warning", "This file was already uploaded",
+                                f"{text} The app recognises a file by its fingerprint (SHA-256), so the same file "
+                                "can never queue the same entries twice. To resubmit corrected rows, save them "
+                                "as a new file containing only those entries.")
+            else:
+                msg = ui.banner("danger", "The file could not be used", text)
+            return msg, gr.Dataframe(value=[], visible=False), None, gr.Button(visible=False)
         finally:
             try:
                 os.remove(path)  # the upload is client data: never leave a copy in the temp folder
             except OSError:
                 pass
-        ids = ", ".join(str(o.proposal_id) for o in result.queued)
-        msg = f"{'✅' if not result.rejected else '⚠️'} {html.escape(result.summary)}"
-        if result.rejected:
-            msg += " Fix the rows listed below and upload just those entries again."
-        if ids:
-            msg += f" Queued proposal IDs: {ids}."
+        nq, nr = len(result.queued), len(result.rejected)
+        ids = ", ".join(f"#{o.proposal_id}" for o in result.queued)
+        body = (f"Queued as proposals {ids}. " if ids else "") + (
+            "Rejected entries were not queued: fix the rows listed below and upload only those entries again."
+            if nr else "Every entry passed the checks.")
+        msg = ui.banner("success" if not nr else ("warning" if nq else "danger"),
+                        f"{nq} entr{'y' if nq == 1 else 'ies'} queued for review · {nr} rejected", body)
         rejected = [[where, o.date, o.memo, problem] for o in result.rejected for where, problem in o.problem_rows()]
-        return (msg, gr.Dataframe(value=rejected, visible=bool(rejected)),
-                queue_table(client_id, show_all), audit_table(client_id))
+        return msg, gr.Dataframe(value=rejected, visible=bool(rejected)), None, gr.Button(visible=bool(nq))
 
-    def lock_status_md(client_id):
-        if not client_id:
-            return ""
-        lock = entries_common.read_lock(services.workspace(client_id))
-        return f"🔒 Books are locked through **{lock}**." if lock else "🔓 No period lock is set."
+    # ================================================================ review queue
+    def queue_view(cid, status_label, kind_label):
+        """Returns: workload html, table, empty html, tab label."""
+        if not cid:
+            return "", gr.Dataframe(value=[], visible=False), "", gr.Tab(label="Review Queue")
+        ws = ws_of(cid)
+        c = q.queue_counts(ws)
+        rows = q.queue_rows(ws, status_label, kind_label)
+        if rows:
+            empty = ""
+        elif status_label == "Pending":
+            empty = ui.empty_state("Nothing is waiting for review",
+                                   "Proposals from the journal entry form, bulk uploads and the AI agents appear here.",
+                                   "Create one on Journal Entries, or run Bank Reconciliation.")
+        else:
+            empty = ui.empty_state("No proposals match this filter", "Try another status or type.")
+        label = f"Review Queue ({c['pending']})" if c["pending"] else "Review Queue"
+        return (ui.workload_html(c["pending"], c["journal"], c["matches"], c["approved"], c["rejected"]),
+                gr.Dataframe(value=rows, visible=bool(rows)), empty, gr.Tab(label=label))
 
-    def change_lock(client_id, new_date, who, reason, clear: bool):
-        if not client_id:
-            raise gr.Error("Select a client first.")
-        if not clear and not new_date:
-            raise gr.Error("Pick the last date to lock.")
-        conn = services.workspace(client_id).connect()
+    def open_from_table(evt: gr.SelectData):
+        row = evt.row_value or []
         try:
-            period.set_period_lock(conn, None if clear else new_date, who, reason)
-        except period.PeriodLockError as exc:
-            raise _err(exc)
-        finally:
-            conn.close()
-        return lock_status_md(client_id), lock_note(client_id), audit_table(client_id), ""
+            return int(row[0])
+        except (IndexError, TypeError, ValueError):
+            return gr.skip()
 
-    def propose_manual(client_id, raw, proposed_by, show_all):
-        if not client_id:
-            raise gr.Error("Select a client first.")
-        who = (proposed_by or "").strip()
-        if len(who) < 2:
-            raise gr.Error("Enter who is proposing the entry.")
+    def load_proposal(cid, pid):
+        """Returns: summary, json, decision panel visibility, decision banner."""
+        if not cid or not pid:
+            return (ui.empty_state("Select a proposal", "Click a row in the list above to open it."), None,
+                    gr.Column(visible=False), "")
+        ws = ws_of(cid)
+        conn = ws.connect()
         try:
-            payload = json.loads(raw or "")
-        except json.JSONDecodeError as exc:
-            raise gr.Error(f"Not valid JSON: {exc}")
-        if not isinstance(payload, dict):
-            raise gr.Error("The proposal must be a JSON object.")
-        conn = services.workspace(client_id).connect()
-        try:
-            new_id = review_queue.enqueue(conn, source=f"user:{who}", kind="journal_entry", payload=payload,
-                                          rationale="Manual proposal from the Review tab")
+            row = dict(review_queue.get_proposal(conn, int(pid)))
         except review_queue.ReviewError as exc:
-            raise _err(exc)
+            return ui.banner("warning", "Proposal not found", str(exc)), None, gr.Column(visible=False), ""
         finally:
             conn.close()
-        return (f"Queued as proposal **{new_id}**. Enter that ID above to review it.",
-                queue_table(client_id, show_all), audit_table(client_id))
+        line = q.ledger_line(ws, json.loads(row["payload"]).get("journal_line_id")) if row["kind"] == "bank_match" else None
+        detail = {k: row[k] for k in ("id", "status", "source", "kind", "rationale", "decided_by", "decided_at",
+                                      "decision_note")}
+        detail.update(payload=json.loads(row["payload"]), citations=json.loads(row["citations"]),
+                      validation=json.loads(row["validation"] or "{}"))
+        return (proposal_summary_md(row, entries_common.read_chart(ws), line), detail,
+                gr.Column(visible=row["status"] == "pending"), "")
 
-    def verify(client_id):
-        if not client_id:
-            raise gr.Error("Select a client first.")
-        conn = services.workspace(client_id).connect()
+    def decide(cid, pid, reviewer, note, approve: bool):
+        if not cid or not pid:
+            return ui.banner("warning", "Open a proposal first", "Click a row in the list above.")
+        conn = ws_of(cid).connect()
+        try:
+            d = (review_queue.approve if approve else review_queue.reject)(conn, int(pid), reviewer, note or "")
+        except review_queue.ReviewError as exc:
+            return ui.banner("warning", "Decision not recorded", str(exc))
+        finally:
+            conn.close()
+        if d.status == "approved" and d.bank_match_id:
+            return ui.banner("success", f"Approved: bank match #{d.bank_match_id} recorded",
+                             "The statement line and ledger line are now linked. No journal entry was created or "
+                             f"changed. Approved by {reviewer.strip()}.")
+        if d.status == "approved":
+            return ui.banner("success", f"Approved and posted as journal entry #{d.journal_entry_id}",
+                             f"Approved by {reviewer.strip()}; the validator re-checked it before posting.")
+        if d.status == "rejected":
+            return ui.banner("info", f"Proposal #{d.proposal_id} rejected",
+                             f"Recorded with your name ({reviewer.strip()}). It will not reach the ledger.")
+        return ui.banner("danger", "Approval blocked by the validator. Nothing was posted.",
+                         items=entries_common.describe_errors(d.validation.errors))
+
+    # ================================================================ reconciliation
+    def recon_choices(cid):
+        if not cid:
+            return gr.Dropdown(choices=[], value=None), gr.Dropdown(choices=[], value=None), ""
+        docs = [(f"{d['original_name']}", d["id"]) for d in q.list_documents(ws_of(cid)) if d["status"] == "indexed"]
+        accts = services.cash_accounts(cid)
+        hint = "" if docs else ui.empty_state("No statements to reconcile yet",
+                                              "Upload a bank statement (PDF or CSV) on the Documents tab first.")
+        return (gr.Dropdown(choices=docs, value=docs[0][1] if docs else None),
+                gr.Dropdown(choices=accts, value=accts[0][1] if accts else None), hint)
+
+    def run_recon(cid, document_id, account, progress=gr.Progress()):
+        hide = gr.Dataframe(value=[], visible=False)
+        blank = ("", hide, "", hide, "", hide, "", hide, gr.DownloadButton(visible=False), [], "", gr.Column(visible=False),
+                 gr.Accordion(visible=False))
+        if not cid or not document_id or not account:
+            return (ui.banner("warning", "Choose a statement and a cash account first"), *blank)
+        progress(0.15, desc="Reading the statement and comparing it with posted cash entries "
+                            "(PDF statements are read by the local model and can take a minute)…")
+        r = services.reconcile(cid, int(document_id), account)
+        trail = audit_note(cid, "agent.run")
+        if r.status != "completed":
+            kind = "info" if r.status == "declined" else "danger"
+            return (ui.banner(kind, "Reconciliation did not run", r.message + trail), *blank)
+        n_m, n_e, n_o = len(r.proposals), len(r.exceptions), len(r.outstanding)
+        summary = (f"{ui.plural(n_m, 'match', 'matches')} proposed · {ui.plural(n_e, 'statement exception')} · "
+                   f"{ui.plural(n_o, 'outstanding ledger item')}")
+        details = [r.completeness]
+        if r.book_balance_cents is not None:
+            details.append(f"Book balance of {account} at the last statement date: {ui.money(r.book_balance_cents)}")
+        if r.already:
+            details.append(f"{len(r.already)} statement line(s) were matched earlier or are awaiting review.")
+        if n_m:
+            details.append("Approve or reject the proposed matches on the Review Queue tab.")
+        path = recon_report.export_report(ws_of(cid), r, services.actor, services.settings.upload_tmp_dir / "reports")
+        details.append(f"Report saved in this client's folder.{audit_note(cid, 'reconciliation.report_saved')}")
+        msg = ui.banner("warning" if (n_e or "WARNING" in r.completeness) else "success", summary, items=details)
+        props = [[p["proposal_id"], p["date"], p["description"], p["amount"], f"#{p['journal_entry_id']}"]
+                 for p in r.proposals]
+        exc = [[e["date"], e["description"], e["amount"], e["reason"], f"{e.get('document', '')} {e.get('locator', '')}"]
+               for e in r.exceptions]
+        outs = [[f"#{o['journal_entry_id']}", o["date"], o["memo"], o["amount"]] for o in r.outstanding]
+        prev = [[a["date"], a["description"], a["amount"], a["status"], a.get("proposal_id") or ""] for a in r.already]
+
+        def table(rows, title, n, none):
+            return ui.section(title, n), gr.Dataframe(value=rows, visible=bool(rows)), "" if rows else \
+                f'<div class="pla-help">{ui.esc(none)}</div>'
+
+        s1 = table(props, "Proposed matches", n_m, "No new matches were found.")
+        s2 = table(exc, "Statement exceptions", n_e, "Every statement line was matched or is already being reviewed.")
+        s3 = table(outs, "Outstanding ledger items", n_o, "No posted cash entries in this period are missing from the statement.")
+        return (msg, s1[0], s1[1], s2[0] + s2[2], s2[1], s3[0] + s3[2], s3[1], s1[2],
+                gr.Dataframe(value=prev, visible=bool(prev)),
+                gr.DownloadButton(value=str(path), visible=True, label=f"Download report ({path.name})"),
+                r.exceptions, account, gr.Column(visible=False), gr.Accordion(visible=bool(prev)))
+
+    def pick_exception(exceptions, evt: gr.SelectData):
+        try:
+            e = exceptions[evt.index[0]]
+        except (IndexError, TypeError, KeyError):
+            return gr.skip(), gr.Column(visible=False)
+        return e, gr.Column(visible=True)
+
+    def exception_card(e):
+        if not e:
+            return ""
+        return ui.banner("info", f"Selected: {e['date']} · {e['description']} · {e['amount']}",
+                         f"Why it did not match: {e['reason']}. If the books are missing this transaction, prepare a "
+                         "journal entry for it. It will go to the Review Queue like any other proposal.")
+
+    def exception_to_form(cid, e, account):
+        """Prefill the voucher from a statement exception; the user picks the other account."""
+        if not cid or not e:
+            return [gr.skip()] * (6 + MAX_FORM_LINES + 4 * MAX_FORM_LINES)
+        amount = str(e.get("amount", "")).replace(",", "")
+        out = amount.startswith("-")
+        amt = amount.lstrip("-")
+        cash = _labels(cid).get(account, account)
+        desc = e.get("description", "")
+        lines = ([("", amt, "", desc), (cash, "", amt, "")] if out else [(cash, amt, "", ""), ("", "", amt, desc)])
+        msg = ui.banner("info", "Prefilled from the bank statement",
+                        f"{e['date']} · {desc} · {e['amount']}. Choose the {'expense or other account to debit' if out else 'account to credit'} "
+                        "on the empty line, enter your name, then click Add to review queue.")
+        rows = [gr.Row(visible=i < 2) for i in range(MAX_FORM_LINES)]
+        return [gr.Tabs(selected="journal"), gr.Tabs(selected="je_form"), msg, e.get("date"), desc, 2, *rows,
+                *_form_values(lines, {})]
+
+    def exception_to_ai(e):
+        if not e:
+            return gr.skip(), gr.skip(), gr.skip()
+        text = f"Record the bank statement line dated {e['date']}: '{e['description']}' for {e['amount']}"
+        return gr.Tabs(selected="journal"), gr.Tabs(selected="je_ai"), text
+
+    # ================================================================ audit & controls
+    def verify(cid):
+        if not cid:
+            return ui.banner("warning", "Select a client first")
+        conn = ws_of(cid).connect()
         try:
             chk = audit.verify_chain(conn)
         finally:
             conn.close()
         if chk.ok:
-            return f"✅ Audit chain intact: {chk.events} events, every hash verified."
-        return f"❌ Audit chain BROKEN at event #{chk.first_bad_seq}: {chk.reason}"
+            return ui.banner("success", f"Audit trail verified: {chk.events} events, every hash checked",
+                             "No event has been edited, removed or reordered since it was written. "
+                             f"Checked {ui.fmt_ts(audit.utc_now(), seconds=True)}.")
+        return ui.banner("danger", f"Audit trail BROKEN at event #{chk.first_bad_seq}",
+                         f"{chk.reason}. The database was changed outside the app. Stop and investigate; restore "
+                         "from a backup if needed.")
 
-    # ---------------------------------------------------------------- layout
-    with gr.Blocks(title="Private Ledger AI", analytics_enabled=False, delete_cache=(1800, 3600)) as demo:
-        with gr.Row(elem_classes="pla-header"):
-            gr.HTML('<div class="pla-title"><h1>Private Ledger AI</h1>'
-                    '<p>Local-only document intelligence for client books. Nothing leaves this computer.</p></div>')
-            chips = gr.HTML(status_chips(None))
-            theme_btn = gr.Button("◐ Light / Dark", size="sm", elem_id="pla-theme-btn", scale=0)
+    def lock_panel(cid):
+        if not cid:
+            return ""
+        lock = lock_of(cid)
+        if lock:
+            return ui.banner("info", f"Books are locked through {lock}",
+                             "No journal entry dated on or before this date can be queued, approved or posted.")
+        return ui.banner("info", "No period lock is set", "Every date is open for new entries.")
 
-        with gr.Row(elem_classes="pla-clientbar"):
-            client = gr.Dropdown(choices=client_choices(), value=None, label="Client workspace",
-                                 info="Each client has its own database, files and index.", scale=3)
-            new_name = gr.Textbox(label="New client", placeholder="e.g. Acme Plumbing LLC", scale=2)
-            create_btn = gr.Button("Create workspace", variant="primary", scale=1, elem_id="pla-create-btn")
-        client_msg = gr.Markdown()
+    def change_lock(cid, new_date, who, reason, clear: bool):
+        if not cid:
+            return ui.banner("warning", "Select a client first"), gr.skip(), gr.skip(), gr.skip()
+        if not clear and not new_date:
+            return ui.banner("warning", "Pick the last date to lock"), gr.skip(), gr.skip(), gr.skip()
+        conn = ws_of(cid).connect()
+        try:
+            new = period.set_period_lock(conn, None if clear else new_date, who, reason)
+        except period.PeriodLockError as exc:
+            return ui.banner("warning", "Lock not changed", str(exc)), gr.skip(), gr.skip(), gr.skip()
+        finally:
+            conn.close()
+        msg = (ui.banner("success", f"Books locked through {new}", "Recorded in the audit trail with your name.")
+               if new else ui.banner("success", "Period lock cleared", "Recorded in the audit trail with your reason."))
+        return msg, lock_panel(cid), header(cid), ""
 
-        with gr.Tabs():
-            with gr.Tab("Documents"):
-                gr.Markdown(f"Upload statements, invoices and exports ({', '.join(sorted(SUPPORTED))}). "
-                            "Originals are kept read-only and fingerprinted (SHA-256).", elem_classes="pla-note")
-                files = gr.File(label="Files", file_count="multiple", file_types=sorted(SUPPORTED))
-                with gr.Row():
-                    upload_btn = gr.Button("Upload & index", variant="primary")
-                    retry_btn = gr.Button("Retry pending indexing")
-                    rebuild_btn = gr.Button("Rebuild index")
-                upload_msg = gr.Markdown()
-                docs = gr.Dataframe(headers=DOC_HEADERS, value=[], interactive=False, wrap=True, label="Documents")
+    def system_html():
+        st = services.system_status()
+        guard_on, blocked = services.guard_status()
+        reg = services.workspaces.registry_audit_ok()
+        items = [
+            ("success" if st.ollama_ok else "danger", "Local AI (Ollama)",
+             f"Reachable at {s.ollama_url}, version {st.ollama_version}." if st.ollama_ok else
+             f"Not reachable at {s.ollama_url}. Start Ollama from the Start menu, then click Check again."),
+            ("success" if st.chat_model_ok else "warning", f"Chat model {s.chat_model}",
+             "Installed." if st.chat_model_ok else f"Missing. In Command Prompt run: ollama pull {s.chat_model}"),
+            ("success" if st.embed_model_ok else "warning", f"Embedding model {s.embed_model}",
+             "Installed." if st.embed_model_ok else f"Missing. In Command Prompt run: ollama pull {s.embed_model}"),
+            ("success" if guard_on and not blocked else "warning", "Offline network guard",
+             ("On: this app can only connect to this computer." if guard_on else "Off.")
+             + (f" Blocked {len(blocked)} outbound attempt(s): {', '.join(blocked[-3:])}" if blocked else "")),
+            ("success", "Telemetry", "Off: Gradio analytics, Chroma telemetry and the Hugging Face hub are disabled."),
+            ("info", "Where your data lives", f"{s.data_dir} (this computer only). The app is served at "
+             f"http://{s.host}:{s.port}" + (", password protected." if s.ui_password else ".")),
+            ("success" if reg.ok else "danger", "Client list audit trail",
+             f"Verified, {reg.events} events." if reg.ok else f"BROKEN at event #{reg.first_bad_seq}."),
+        ]
+        return "".join(ui.banner(k, t, b) for k, t, b in items)
 
-            with gr.Tab("Ask"):
-                gr.Markdown("Answers come only from this client's documents and cite them as [S1], [S2]… "
-                            "Always verify figures against the cited source.", elem_classes="pla-note")
-                chat = gr.Chatbot(label="Document Q&A", height=460, buttons=["copy"], feedback_options=None)
-                with gr.Row():
-                    question = gr.Textbox(placeholder="e.g. What was the ending balance on the March statement?",
-                                          show_label=False, scale=5, lines=1)
-                    ask_btn = gr.Button("Ask", variant="primary", scale=1)
-                    clear_btn = gr.Button("Clear", scale=0)
-                sources = gr.Markdown()
+    # ================================================================ layout
+    with gr.Blocks(title="Private Ledger AI", analytics_enabled=False, delete_cache=(1800, 3600),
+                   fill_width=True) as demo:
+        header_box = H(header(None))
+        with gr.Row(elem_classes="pla-bar", equal_height=True):
+            client = gr.Dropdown(choices=client_choices(), value=None, label="Client workspace", scale=5)
+            new_client_btn = gr.Button("+ New client", scale=0, min_width=150)
+            theme_btn = gr.Button("◐ Light / Dark", scale=0, min_width=150, elem_id="pla-theme-btn")
+        with gr.Row(visible=False, elem_classes="pla-actionrow") as new_client_row:
+            new_name = gr.Textbox(label="New client name", placeholder="e.g. Acme Plumbing LLC", scale=4)
+            create_btn = gr.Button("Create workspace", variant="primary", scale=1)
+            cancel_new_btn = gr.Button("Cancel", scale=0)
+        client_msg = H()
 
-            with gr.Tab("Review queue") as review_tab:
-                gr.Markdown(
-                    "Every ledger-affecting suggestion lands here first. Nothing is posted until a named reviewer "
-                    "approves it, and the deterministic double-entry validator runs again at that moment.",
-                    elem_classes="pla-note")
-                with gr.Accordion("Draft an entry with the AI agent (journal-drafter)", open=True):
-                    gr.Markdown(
-                        "The agent reads this client's documents, drafts one entry with a rationale and "
-                        "citations, and adds it to the queue below as a **pending proposal**. It cannot approve "
-                        "or post. Check its citations before approving.", elem_classes="pla-note")
+        with gr.Tabs(selected="home") as tabs:
+            # ---------------------------------------------------------------- Home
+            with gr.Tab("Home", id="home") as home_tab:
+                home_title = H()
+                with gr.Column(visible=True) as welcome_col:
+                    H(ui.banner("info", "Create your first client workspace",
+                                      "Each client gets an isolated database, documents folder and search index on "
+                                      "this computer. Nothing is sent anywhere."))
+                    with gr.Row(elem_classes="pla-actionrow"):
+                        first_name = gr.Textbox(label="Client name", placeholder="e.g. Acme Plumbing LLC", scale=4)
+                        first_create = gr.Button("Create client workspace", variant="primary", scale=1)
+                    first_msg = H()
+                with gr.Column(visible=False) as dash_col:
+                    home_kpis = H()
+                    with gr.Row(elem_classes="pla-nextrow"):
+                        next_html = H()
+                        next_btn = gr.Button("Next step", variant="primary", visible=False, scale=0, min_width=220)
+                    next_target = gr.State("home")
+                    activity = H()
+
+            # ---------------------------------------------------------------- Documents
+            with gr.Tab("Documents", id="docs") as docs_tab:
+                docs_gate = H(NO_CLIENT)
+                with gr.Column(visible=False) as docs_body:
+                    H(ui.page_title("Documents", "Statements, invoices and exports for this client. Originals "
+                                          "are kept read-only and fingerprinted; text is indexed on this computer."))
+                    files = gr.File(label="Drop files here, or click to choose (" + ", ".join(sorted(SUPPORTED)) + ")",
+                                    file_count="multiple", file_types=sorted(SUPPORTED), height=150)
+                    upload_btn = gr.Button("Upload and index", variant="primary")
+                    upload_msg = H()
+                    docs_title = H(ui.section("Documents", 0))
+                    docs_empty = H()
+                    docs_table = gr.Dataframe(headers=q.DOC_HEADERS, value=[], interactive=False, wrap=True,
+                                              show_label=False, visible=False)
+                    with gr.Accordion("Maintenance", open=False):
+                        H('<div class="pla-help">Use these only if documents show "Waiting for AI" or you '
+                                "changed the embedding model.</div>")
+                        with gr.Row():
+                            retry_btn = gr.Button("Index documents waiting for the AI", size="sm")
+                            rebuild_btn = gr.Button("Rebuild the search index", size="sm")
+                        maint_msg = H()
+
+            # ---------------------------------------------------------------- Ask
+            with gr.Tab("Ask", id="ask") as ask_tab:
+                ask_gate = H(NO_CLIENT)
+                with gr.Column(visible=False) as ask_body:
+                    H(ui.page_title("Ask", "Questions are answered only from this client's documents, with "
+                                          "sources cited as [S1], [S2]… Verify figures against the source."))
+                    ask_info = H()
+                    chat = gr.Chatbot(show_label=False, height=420, buttons=["copy"], feedback_options=None,
+                                      placeholder="Ask about this client's documents, e.g. "
+                                                  "“What was the ending balance on the March statement?”")
+                    with gr.Row(elem_classes="pla-actionrow"):
+                        question = gr.Textbox(placeholder="Type a question and press Enter", show_label=False,
+                                              scale=6, lines=1)
+                        ask_btn = gr.Button("Ask", variant="primary", scale=1)
+                        clear_chat_btn = gr.Button("New conversation", scale=0, size="sm")
+                    ask_msg = H()
+                    sources = H()
+
+            # ---------------------------------------------------------------- Journal Entries
+            with gr.Tab("Journal Entries", id="journal") as journal_tab:
+                je_gate = H(NO_CLIENT)
+                with gr.Column(visible=False) as je_body:
+                    H(ui.page_title("Journal Entries", "Every entry becomes a proposal in the Review Queue. "
+                                          "Nothing is posted until a named reviewer approves it."))
+                    je_lock = H()
+                    with gr.Tabs(selected="je_form") as je_tabs:
+                        with gr.Tab("Enter an entry", id="je_form"):
+                            with gr.Row(elem_classes="pla-actionrow"):
+                                quick_text = gr.Textbox(
+                                    label="Quick entry (optional): type the entry in plain words, then fill the voucher",
+                                    placeholder="e.g. Dr 6100 25.00, Cr 1000 25.00, memo: Bank fee, date: 4/28/2026",
+                                    scale=5)
+                                quick_btn = gr.Button("Fill voucher", scale=1)
+                            quick_msg = H()
+                            with gr.Row():
+                                form_date = gr.DateTime(label="Date", include_time=False, type="string", scale=1)
+                                form_memo = gr.Textbox(label="Memo", placeholder="e.g. Monthly bank service fee",
+                                                       scale=3)
+                                form_by = gr.Textbox(label="Proposed by", placeholder="your name or initials", scale=1)
+                            H('<div class="pla-voucher-head" style="display:grid;grid-template-columns:'
+                                    '3fr 1fr 1fr 2fr;gap:16px;padding:0 12px"><span>Account</span><span>Debit</span>'
+                                    "<span>Credit</span><span>Line memo (optional)</span></div>")
+                            line_rows, line_inputs = [], []
+                            for i in range(MAX_FORM_LINES):
+                                with gr.Row(visible=i < 2, elem_classes="pla-lines") as row:
+                                    acct = gr.Dropdown(show_label=False, choices=[], value=None,
+                                                       allow_custom_value=True, filterable=True, scale=3,
+                                                       label=f"Line {i + 1} account")
+                                    dr = gr.Textbox(show_label=False, placeholder="0.00", scale=1,
+                                                    label=f"Line {i + 1} debit")
+                                    cr = gr.Textbox(show_label=False, placeholder="0.00", scale=1,
+                                                    label=f"Line {i + 1} credit")
+                                    lm = gr.Textbox(show_label=False, scale=2, label=f"Line {i + 1} memo")
+                                line_rows.append(row)
+                                line_inputs += [acct, dr, cr, lm]
+                            line_count = gr.State(2)
+                            with gr.Row():
+                                add_line_btn = gr.Button("+ Add line", size="sm", scale=0)
+                                remove_line_btn = gr.Button("− Remove last line", size="sm", scale=0)
+                            balance = H(form.balance_html([]))
+                            form_issues = H()
+                            with gr.Row():
+                                form_submit = gr.Button("Add to review queue", variant="primary", scale=3)
+                                form_clear = gr.Button("Clear", scale=1)
+                            form_msg = H()
+                            form_goto = gr.Button("Open Review Queue →", visible=False, size="sm")
+                            with gr.Accordion("Advanced: propose as JSON (for technical users)", open=False):
+                                H('<div class="pla-help">Not needed for normal work. JSON proposals go through '
+                                        "the same queue and validator.</div>")
+                                manual_json = gr.Code(value=MANUAL_EXAMPLE, language="json", label="Proposed entry")
+                                manual_by = gr.Textbox(label="Proposed by", placeholder="your name or initials")
+                                manual_btn = gr.Button("Add JSON proposal to the queue", size="sm")
+                                manual_msg = H()
+                        with gr.Tab("Draft with AI", id="je_ai"):
+                            H('<div class="pla-help">Describe the transaction. The local AI reads this '
+                                    "client's documents, drafts one entry with a rationale and citations, and adds "
+                                    "it to the Review Queue. It cannot approve or post.</div>")
+                            agent_task = gr.Textbox(label="What should be recorded?", lines=2,
+                                                    placeholder="e.g. Record the March bank service fee from the statement")
+                            agent_btn = gr.Button("Draft proposal", variant="primary")
+                            agent_msg = H()
+                            agent_goto = gr.Button("Open Review Queue →", visible=False, size="sm")
+                        with gr.Tab("Bulk upload", id="je_bulk"):
+                            H('<div class="pla-help"><b>Accepted: CSV (.csv) and Excel (.xlsx, first sheet).'
+                                    "</b> One row per journal line with columns <code>entry, date, memo, account, "
+                                    "debit, credit, line_memo</code> (<code>entry</code> and <code>line_memo</code> "
+                                    "are optional). Valid entries are queued for review; invalid ones are listed with "
+                                    "their row and reason and are not queued.</div>")
+                            bulk_file = gr.File(label="Drop a CSV or Excel file here, or click to choose",
+                                                file_types=[".csv", ".xlsx"], file_count="single", height=140)
+                            with gr.Row():
+                                bulk_btn = gr.Button("Check and add to review queue", variant="primary", scale=3)
+                                gr.DownloadButton("CSV template", value=str(bulk_csv.TEMPLATE_PATH), size="sm", scale=1)
+                                gr.DownloadButton("Excel template", value=str(bulk_csv.XLSX_TEMPLATE_PATH), size="sm",
+                                                  scale=1)
+                            bulk_msg = H()
+                            bulk_table = gr.Dataframe(headers=BULK_HEADERS, value=[], interactive=False, wrap=True,
+                                                      label="Problems to fix (these entries were not queued)",
+                                                      visible=False)
+                            bulk_goto = gr.Button("Open Review Queue →", visible=False, size="sm")
+
+            # ---------------------------------------------------------------- Review Queue
+            with gr.Tab("Review Queue", id="review") as review_tab:
+                rq_gate = H(NO_CLIENT)
+                with gr.Column(visible=False) as rq_body:
+                    H(ui.page_title("Review Queue", "The only way anything reaches the ledger. Each decision "
+                                          "is recorded with the reviewer's name; approvals are re-validated."))
+                    rq_lock = H()
+                    workload = H()
                     with gr.Row():
-                        agent_task = gr.Textbox(show_label=False, scale=5, lines=1,
-                                                placeholder="e.g. Record the March bank service fee from the statement")
-                        agent_btn = gr.Button("Draft proposal", variant="primary", scale=1)
-                    agent_msg = gr.Markdown()
-                with gr.Row():
-                    show_all = gr.Checkbox(label="Show decided proposals too", value=False)
-                    refresh_q = gr.Button("Refresh", size="sm", scale=0)
-                queue = gr.Dataframe(headers=QUEUE_HEADERS, value=[], interactive=False, label="Proposals")
-                with gr.Row():
-                    pid = gr.Number(label="Proposal ID", value=None, precision=0, minimum=1)
-                    reviewer = gr.Textbox(label="Reviewer (name or initials)", placeholder="required")
-                    note = gr.Textbox(label="Decision note", placeholder="optional")
-                vstatus = gr.Markdown(elem_classes="pla-summary")
-                with gr.Accordion("Raw proposal data (JSON, for auditors)", open=False):
-                    detail = gr.JSON(label="Proposal detail")
-                with gr.Row():
-                    approve_btn = gr.Button("Approve", variant="primary")
-                    reject_btn = gr.Button("Reject", variant="stop")
-                decision_msg = gr.Markdown()
-                with gr.Accordion("Ledger: trial balance (posted entries only)", open=False):
-                    tb = gr.Dataframe(headers=TB_HEADERS, value=[], interactive=False)
-                with gr.Accordion("Period lock (close the books)", open=False):
-                    gr.Markdown("No journal entry dated **on or before** the lock date can be queued as valid, "
-                                "approved or posted. Posted entries stay immutable either way. Moving the lock "
-                                "earlier or clearing it needs a reason; every change is in the audit trail.",
-                                elem_classes="pla-note")
-                    lock_status = gr.Markdown()
+                        status_filter = gr.Radio(["Pending", "Approved", "Rejected", "All"], value="Pending",
+                                                 label="Show", scale=2)
+                        kind_filter = gr.Radio(list(q.KIND_FILTERS), value="All types", label="Type", scale=2)
+                    queue_empty = H()
+                    queue_table = gr.Dataframe(headers=q.QUEUE_HEADERS, value=[], interactive=False, wrap=True,
+                                               label="Click a row to open it", visible=False)
                     with gr.Row():
-                        lock_date = gr.DateTime(label="Lock entries on or before", include_time=False, type="string")
-                        lock_by = gr.Textbox(label="Your name or initials")
-                        lock_reason = gr.Textbox(label="Reason (required to unlock or move earlier)")
+                        pid = gr.Number(value=None, precision=0, minimum=1, label="Open proposal #",
+                                        elem_classes="pla-compact", scale=0, min_width=180)
+                        H('<div class="pla-help" style="padding-top:28px">Click a row above, or type a proposal '
+                          "number.</div>")
+                    summary = gr.Markdown(elem_classes="pla-summary")
+                    with gr.Column(visible=False, elem_classes="pla-decision") as decision_col:
+                        with gr.Row():
+                            reviewer = gr.Textbox(label="Reviewer (your name or initials, required)", scale=1)
+                            note = gr.Textbox(label="Note (optional)", scale=2)
+                        with gr.Row():
+                            approve_btn = gr.Button("Approve", variant="primary", scale=3)
+                            reject_btn = gr.Button("Reject", variant="stop", scale=1)
+                    decision_msg = H()
+                    with gr.Accordion("Raw proposal data (JSON, for auditors)", open=False):
+                        detail_json = gr.JSON(show_label=False)
+
+            # ---------------------------------------------------------------- Bank Reconciliation
+            with gr.Tab("Bank Reconciliation", id="recon") as recon_tab:
+                rc_gate = H(NO_CLIENT)
+                with gr.Column(visible=False) as rc_body:
+                    H(ui.page_title(
+                        "Bank Reconciliation",
+                        "Compares a bank statement with posted cash entries (exact amount and direction, within "
+                        f"{reconciliation.MATCH_WINDOW_DAYS} days). Matches become proposals in the Review Queue; "
+                        "approving one links the two and never changes the ledger."))
+                    rc_hint = H()
+                    with gr.Row(elem_classes="pla-actionrow"):
+                        recon_doc = gr.Dropdown(label="Bank statement", choices=[], scale=3)
+                        recon_acct = gr.Dropdown(label="Cash account", choices=[], scale=2)
+                        recon_btn = gr.Button("Run matching", variant="primary", scale=1)
+                    recon_msg = H(ui.empty_state("No reconciliation run yet",
+                                                       "Choose a statement and a cash account, then click Run matching."))
                     with gr.Row():
-                        lock_set_btn = gr.Button("Set lock date", variant="primary")
-                        lock_clear_btn = gr.Button("Clear lock")
-                with gr.Accordion("New journal entry", open=True):
-                    gr.Markdown("Fill in the entry like a journal voucher: one row per account, an amount in "
-                                "**Debit** or **Credit**. It goes to the queue above as a pending proposal; "
-                                "nothing is posted until a reviewer approves it.", elem_classes="pla-note")
-                    with gr.Row(equal_height=True):
-                        quick_text = gr.Textbox(
-                            label="Quick entry (optional): type it in plain English, then fill the form", scale=5,
-                            placeholder="Debit 6100 25.00, Credit 1000 25.00, memo: Monthly service fee, date: 2026-04-28")
-                        quick_btn = gr.Button("Fill form from text", scale=1)
-                    quick_msg = gr.Markdown()
-                    form_lock = gr.Markdown()
-                    with gr.Row():
-                        form_date = gr.DateTime(label="Date", include_time=False, type="string", scale=1)
-                        form_memo = gr.Textbox(label="Memo", placeholder="e.g. Monthly bank service fee", scale=2)
-                        form_by = gr.Textbox(label="Proposed by", placeholder="your name or initials", scale=1)
-                    line_rows, line_inputs = [], []
-                    for i in range(MAX_FORM_LINES):
-                        with gr.Row(visible=i < 2) as row:
-                            first = i == 0
-                            acct = gr.Dropdown(label="Account (pick, or type a code)", show_label=first, choices=[],
-                                               value=None, allow_custom_value=True, filterable=True, scale=3)
-                            dr = gr.Textbox(label="Debit", show_label=first, placeholder="0.00", scale=1)
-                            cr = gr.Textbox(label="Credit", show_label=first, placeholder="0.00", scale=1)
-                            lm = gr.Textbox(label="Line memo (optional)", show_label=first, scale=2)
-                        line_rows.append(row)
-                        line_inputs += [acct, dr, cr, lm]
-                    line_count = gr.State(2)
-                    with gr.Row():
-                        add_line_btn = gr.Button("+ Add line", size="sm", scale=0)
-                        remove_line_btn = gr.Button("− Remove last line", size="sm", scale=0)
-                    balance = gr.HTML(form.balance_html([]))
-                    form_issues = gr.Markdown(elem_classes="pla-issues")
-                    with gr.Row():
-                        form_submit = gr.Button("Add to review queue", variant="primary")
-                        form_clear = gr.Button("Clear form")
-                    form_msg = gr.Markdown()
+                        recon_dl = gr.DownloadButton("Download report", visible=False, scale=0, min_width=420)
+                    m_title = H()
+                    m_table = gr.Dataframe(headers=MATCH_HEADERS, value=[], interactive=False, visible=False,
+                                           show_label=False)
+                    m_none = H()
+                    e_title = H()
+                    e_table = gr.Dataframe(headers=EXC_HEADERS, value=[], interactive=False, wrap=True, visible=False,
+                                           label="Click an exception to prepare a journal entry for it")
+                    with gr.Column(visible=False) as exc_panel:
+                        exc_card = H()
+                        with gr.Row():
+                            exc_form_btn = gr.Button("Prepare a journal entry from this line", scale=0, min_width=320)
+                            exc_ai_btn = gr.Button("Ask the AI drafter instead", scale=0, min_width=240)
+                    o_title = H()
+                    o_table = gr.Dataframe(headers=OUT_HEADERS, value=[], interactive=False, visible=False,
+                                           show_label=False)
+                    with gr.Accordion("Statement lines matched earlier or awaiting review", open=False,
+                                      visible=False) as p_acc:
+                        p_table = gr.Dataframe(headers=PREV_HEADERS, value=[], interactive=False, visible=False,
+                                               show_label=False)
+                    exc_state = gr.State([])
+                    acct_state = gr.State("")
+                    picked_exc = gr.State(None)
 
-                gr.Markdown("**Bulk upload (CSV or Excel).** One row per journal line with columns `entry, date, "
-                            "memo, account, debit, credit, line_memo` (`entry` and `line_memo` are optional; "
-                            "Excel: first sheet). Valid entries are queued as pending proposals from "
-                            "`user:bulk-upload`; invalid ones are listed below by row and are **not** queued.",
-                            elem_classes="pla-note")
-                with gr.Row():
-                    bulk_upload = gr.UploadButton("Upload journal entries (CSV or Excel)", file_types=[".csv", ".xlsx"],
-                                                  file_count="single", variant="primary")
-                    gr.DownloadButton("Download CSV template", value=str(bulk_csv.TEMPLATE_PATH))
-                    gr.DownloadButton("Download Excel template", value=str(bulk_csv.XLSX_TEMPLATE_PATH))
-                bulk_msg = gr.Markdown()
-                bulk_rejected = gr.Dataframe(headers=BULK_HEADERS, value=[], interactive=False, wrap=True,
-                                             label="Rejected entries (not queued)", visible=False)
+            # ---------------------------------------------------------------- Audit & Controls
+            with gr.Tab("Audit & Controls", id="audit") as audit_tab:
+                au_gate = H(NO_CLIENT)
+                with gr.Column(visible=False) as au_body:
+                    H(ui.page_title("Audit & Controls", "The tamper-evident record of everything that happened "
+                                          "in this workspace, the period lock, and the posted ledger."))
+                    with gr.Tabs():
+                        with gr.Tab("Audit trail"):
+                            verify_btn = gr.Button("Verify audit trail integrity", variant="primary")
+                            verify_msg = H()
+                            audit_table = gr.Dataframe(headers=q.AUDIT_HEADERS, value=[], interactive=False,
+                                                       wrap=True, show_label=False)
+                        with gr.Tab("Period lock"):
+                            lock_status = H()
+                            with gr.Row():
+                                lock_date = gr.DateTime(label="Lock entries dated on or before", include_time=False,
+                                                        type="string")
+                                lock_by = gr.Textbox(label="Your name or initials")
+                                lock_reason = gr.Textbox(label="Reason (required to unlock or move the date earlier)")
+                            with gr.Row():
+                                lock_set_btn = gr.Button("Set lock date", variant="primary", scale=3)
+                                lock_clear_btn = gr.Button("Clear lock", variant="stop", scale=1)
+                            lock_msg = H()
+                        with gr.Tab("Trial balance"):
+                            H('<div class="pla-help">Posted entries only. Accounts without activity are '
+                                    "hidden.</div>")
+                            tb_table = gr.Dataframe(headers=q.TB_HEADERS, value=[], interactive=False, show_label=False)
 
-                with gr.Accordion("Advanced: propose from JSON", open=False):
-                    manual_json = gr.Code(value=MANUAL_EXAMPLE, language="json", label="Proposed journal entry")
-                    manual_by = gr.Textbox(label="Proposed by", placeholder="your name or initials")
-                    manual_btn = gr.Button("Add to review queue")
-                    manual_msg = gr.Markdown()
+            # ---------------------------------------------------------------- System
+            with gr.Tab("System", id="system") as system_tab:
+                H(ui.page_title("System", "Local AI, privacy and storage status for this computer."))
+                sys_box = H()
+                sys_btn = gr.Button("Check again", variant="primary")
 
-            with gr.Tab("Bank reconciliation") as recon_tab:
-                gr.Markdown(
-                    "The reconciliation agent reads a bank statement and the posted lines of a cash account, "
-                    "then proposes matches (exact amount and direction, within "
-                    f"{reconciliation.MATCH_WINDOW_DAYS} days) as **pending bank-match proposals** in the Review "
-                    "queue. Lines it cannot match are listed as exceptions. Approving a match records it; it "
-                    "never creates or changes ledger entries.", elem_classes="pla-note")
-                with gr.Row():
-                    recon_doc = gr.Dropdown(label="Bank statement", choices=[], scale=3)
-                    recon_acct = gr.Dropdown(label="Cash account", choices=[], scale=2)
-                    recon_btn = gr.Button("Run matching", variant="primary", scale=1)
-                recon_msg = gr.Markdown()
-                recon_props = gr.Dataframe(headers=RECON_PROPOSAL_HEADERS, value=[], interactive=False,
-                                           label="Match proposals queued for review")
-                recon_exc = gr.Dataframe(headers=EXC_HEADERS, value=[], interactive=False, wrap=True,
-                                         label="Exceptions: statement lines not matched")
-                recon_copy = gr.Markdown()
-                recon_out = gr.Dataframe(headers=OUT_HEADERS, value=[], interactive=False,
-                                         label="Ledger items in the statement period not on the statement (outstanding)")
-                recon_prev = gr.Dataframe(headers=PREV_HEADERS, value=[], interactive=False, visible=False,
-                                          label="Statement lines matched earlier or awaiting review")
-                recon_dl = gr.DownloadButton("Download reconciliation report", visible=False, variant="primary")
-
-            with gr.Tab("Audit trail") as audit_tab:
-                gr.Markdown("Append-only and hash-chained. Edits made to the database outside the app are detected "
-                            "by **Verify integrity**.", elem_classes="pla-note")
-                with gr.Row():
-                    verify_btn = gr.Button("Verify integrity", variant="primary", scale=0)
-                    refresh_a = gr.Button("Refresh", scale=0)
-                verify_msg = gr.Markdown()
-                audit_df = gr.Dataframe(headers=AUDIT_HEADERS, value=[], interactive=False, wrap=True)
-
-            with gr.Tab("System") as system_tab:
-                sys_md = gr.Markdown(system_md())
-                sys_btn = gr.Button("Check again", scale=0)
-
-        # ------------------------------------------------------------- events
+        # ================================================================ events
         theme_btn.click(None, js=TOGGLE_JS)
-        create_btn.click(create_client, [new_name], [client, new_name, client_msg])
-        new_name.submit(create_client, [new_name], [client, new_name, client_msg])
-        client.change(refresh_all, [client], [chips, docs, chat, sources, queue, tb, audit_df, verify_msg])
+        new_client_btn.click(lambda: gr.Row(visible=True), None, [new_client_row])
+        cancel_new_btn.click(lambda: (gr.Row(visible=False), ""), None, [new_client_row, new_name])
+        create_btn.click(create_client, [new_name], [client, new_name, client_msg, new_client_row])
+        new_name.submit(create_client, [new_name], [client, new_name, client_msg, new_client_row])
+        first_create.click(create_client, [first_name], [client, first_name, first_msg, new_client_row])
+        first_name.submit(create_client, [first_name], [client, first_name, first_msg, new_client_row])
 
-        upload_btn.click(upload, [client, files], [upload_msg, docs, chips, audit_df, files])
-        retry_btn.click(retry_index, [client], [upload_msg, docs, audit_df])
-        rebuild_btn.click(rebuild, [client], [upload_msg, docs, audit_df])
+        home_outputs = [home_title, home_kpis, next_html, next_btn, next_target, activity, welcome_col, dash_col]
+        gate_outputs = [docs_gate, ask_gate, je_gate, rq_gate, rc_gate, au_gate,
+                        docs_body, ask_body, je_body, rq_body, rc_body, au_body]
+        queue_outputs = [workload, queue_table, queue_empty, review_tab]
+        recon_clear = [recon_msg, m_title, m_table, e_title, e_table, o_title, o_table, m_none, p_table, recon_dl,
+                       exc_state, acct_state, exc_panel, p_acc]
 
-        ask_btn.click(ask, [client, question, chat], [chat, question, sources])
-        question.submit(ask, [client, question, chat], [chat, question, sources])
-        clear_btn.click(lambda: ([], ""), None, [chat, sources])
+        def reset_recon():
+            hide = gr.Dataframe(value=[], visible=False)
+            return (ui.empty_state("No reconciliation run yet", "Choose a statement and a cash account, then click "
+                                   "Run matching."), "", hide, "", hide, "", hide, "", hide,
+                    gr.DownloadButton(visible=False), [], "", gr.Column(visible=False), gr.Accordion(visible=False))
 
-        refresh_q.click(lambda c, a: (queue_table(c, a), trial_balance_table(c)), [client, show_all], [queue, tb])
-        show_all.change(lambda c, a: queue_table(c, a), [client, show_all], [queue])
-        pid.change(load_proposal, [client, pid], [detail, vstatus])
-        approve_btn.click(lambda c, p, r, n, a: decide(c, p, r, n, True, a),
-                          [client, pid, reviewer, note, show_all], [decision_msg, queue, tb, audit_df]
-                          ).then(load_proposal, [client, pid], [detail, vstatus])
-        reject_btn.click(lambda c, p, r, n, a: decide(c, p, r, n, False, a),
-                         [client, pid, reviewer, note, show_all], [decision_msg, queue, tb, audit_df]
-                         ).then(load_proposal, [client, pid], [detail, vstatus])
+        client.change(on_switch, [client], [header_box, client_msg])
+        client.change(home, [client], home_outputs)
+        client.change(gates, [client], gate_outputs)
+        client.change(docs_view, [client], [docs_table, docs_empty, docs_title])
+        client.change(lambda c: ([], "", "", ask_hint(c)), [client], [chat, sources, ask_msg, ask_info])
+        client.change(entry_accounts, [client], line_inputs[0::4])
+        client.change(lambda c: (lock_banner(c, "Entries"), lock_banner(c, "Journal entries"), lock_panel(c)),
+                      [client], [je_lock, rq_lock, lock_status])
+        client.change(lambda c, st, k: queue_view(c, st, k), [client, status_filter, kind_filter], queue_outputs)
+        client.change(lambda: (None, ui.empty_state("Select a proposal", "Click a row in the list above to open it."),
+                               None, gr.Column(visible=False), ""), None,
+                      [pid, summary, detail_json, decision_col, decision_msg])
+        client.change(recon_choices, [client], [recon_doc, recon_acct, rc_hint])
+        client.change(reset_recon, None, recon_clear)
+        client.change(lambda c: (q.audit_rows(ws_of(c)) if c else [], "", q.trial_balance_rows(ws_of(c)) if c else []),
+                      [client], [audit_table, verify_msg, tb_table])
+        next_btn.click(lambda t: gr.Tabs(selected=t), [next_target], [tabs])
+        home_tab.select(home, [client], home_outputs)
 
-        agent_btn.click(draft_with_agent, [client, agent_task, show_all], [agent_msg, queue, audit_df, pid])
-        agent_task.submit(draft_with_agent, [client, agent_task, show_all], [agent_msg, queue, audit_df, pid])
+        # documents
+        upload_btn.click(upload, [client, files], [upload_msg, docs_table, docs_empty, docs_title, files])
+        retry_btn.click(retry_index, [client], [maint_msg, docs_table, docs_empty, docs_title])
+        rebuild_btn.click(rebuild, [client], [maint_msg, docs_table, docs_empty, docs_title])
+        docs_tab.select(docs_view, [client], [docs_table, docs_empty, docs_title])
+
+        # ask
+        ask_btn.click(ask, [client, question, chat], [chat, question, ask_msg, sources])
+        question.submit(ask, [client, question, chat], [chat, question, ask_msg, sources])
+        clear_chat_btn.click(lambda: ([], "", ""), None, [chat, sources, ask_msg])
+        ask_tab.select(ask_hint, [client], [ask_info])
+
+        # journal entries
         form_outputs = [form_date, form_memo, line_count, *line_rows, *line_inputs]
         add_line_btn.click(lambda c: change_lines(c, +1), [line_count], [line_count, *line_rows, *line_inputs])
         remove_line_btn.click(lambda c: change_lines(c, -1), [line_count], [line_count, *line_rows, *line_inputs])
-        # One listener for every field, coalesced: the badge and problems follow typing without flooding the queue.
         gr.on([box.change for box in [form_date, form_memo, form_by, *line_inputs]], live_check,
-              [client, form_date, form_memo, form_by, line_count, *line_inputs], [balance, form_issues, *line_inputs[0::4]],
+              [client, form_date, form_memo, form_by, line_count, *line_inputs],
+              [balance, form_issues, *line_inputs[0::4]],
               trigger_mode="always_last", queue=False, show_progress="hidden")
+        for box in [*line_inputs[1::4], *line_inputs[2::4]]:
+            box.blur(form.tidy_amount, [box], [box], queue=False, show_progress="hidden")
         quick_btn.click(fill_from_text, [client, quick_text, line_count, *line_inputs], [quick_msg, *form_outputs])
         quick_text.submit(fill_from_text, [client, quick_text, line_count, *line_inputs], [quick_msg, *form_outputs])
-        form_submit.click(submit_form, [client, form_date, form_memo, form_by, line_count, show_all, *line_inputs],
-                          [form_msg, queue, audit_df, pid, *form_outputs])
-        form_clear.click(clear_form, None, [*form_outputs, form_msg])
-        client.change(lock_note, [client], [form_lock])
-        client.change(lock_status_md, [client], [lock_status])
-        review_tab.select(lock_status_md, [client], [lock_status])
-        lock_set_btn.click(lambda c, d, w, r: change_lock(c, d, w, r, False), [client, lock_date, lock_by, lock_reason],
-                           [lock_status, form_lock, audit_df, lock_reason])
-        lock_clear_btn.click(lambda c, d, w, r: change_lock(c, d, w, r, True), [client, lock_date, lock_by, lock_reason],
-                             [lock_status, form_lock, audit_df, lock_reason])
-        review_tab.select(lock_note, [client], [form_lock])
-        client.change(entry_accounts, [client], line_inputs[0::4])
-        review_tab.select(entry_accounts, [client], line_inputs[0::4])
-        bulk_upload.upload(upload_bulk, [client, bulk_upload, show_all], [bulk_msg, bulk_rejected, queue, audit_df])
-        manual_btn.click(propose_manual, [client, manual_json, manual_by, show_all], [manual_msg, queue, audit_df])
-        recon_tab.select(recon_choices, [client], [recon_doc, recon_acct])
-        client.change(recon_choices, [client], [recon_doc, recon_acct])
-        recon_btn.click(run_recon, [client, recon_doc, recon_acct, show_all],
-                        [recon_msg, recon_props, recon_exc, recon_out, recon_prev, recon_dl, queue, audit_df])
-        recon_exc.select(exception_to_drafter, None, [agent_task, recon_copy])
-        review_tab.select(lambda c, a: (queue_table(c, a), trial_balance_table(c)), [client, show_all], [queue, tb])
-        audit_tab.select(audit_table, [client], [audit_df])
-        system_tab.select(lambda c: (system_md(), status_chips(c)), [client], [sys_md, chips])
+        form_submit.click(submit_form, [client, form_date, form_memo, form_by, line_count, *line_inputs],
+                          [form_msg, pid, form_goto, *form_outputs])
+        form_clear.click(clear_form, None, [*form_outputs, form_msg, quick_msg])
+        manual_btn.click(propose_json, [client, manual_json, manual_by], [manual_msg, pid])
+        agent_btn.click(draft_with_agent, [client, agent_task], [agent_msg, pid, agent_goto])
+        bulk_btn.click(upload_bulk, [client, bulk_file], [bulk_msg, bulk_table, bulk_file, bulk_goto])
+        journal_tab.select(lambda c: (lock_banner(c, "Entries"), *entry_accounts(c)), [client],
+                           [je_lock, *line_inputs[0::4]])
+        for goto in (form_goto, agent_goto, bulk_goto):
+            goto.click(lambda: gr.Tabs(selected="review"), None, [tabs])
+
+        # review queue
+        refresh_queue = lambda c, st, k: queue_view(c, st, k)  # noqa: E731
+        review_tab.select(refresh_queue, [client, status_filter, kind_filter], queue_outputs)
+        review_tab.select(lambda c: lock_banner(c, "Journal entries"), [client], [rq_lock])
+        status_filter.change(refresh_queue, [client, status_filter, kind_filter], queue_outputs)
+        kind_filter.change(refresh_queue, [client, status_filter, kind_filter], queue_outputs)
+        queue_table.select(open_from_table, None, [pid])
+        pid.change(load_proposal, [client, pid], [summary, detail_json, decision_col, decision_msg])
+        for btn, approve in ((approve_btn, True), (reject_btn, False)):
+            btn.click(lambda c, p, r, n, a=approve: decide(c, p, r, n, a), [client, pid, reviewer, note],
+                      [decision_msg]).then(
+                lambda c, p: load_proposal(c, p)[:3], [client, pid], [summary, detail_json, decision_col]).then(
+                refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(
+                lambda c: (q.trial_balance_rows(ws_of(c)) if c else [], ""), [client], [tb_table, note])
+
+        # reconciliation
+        recon_tab.select(recon_choices, [client], [recon_doc, recon_acct, rc_hint])
+        recon_btn.click(run_recon, [client, recon_doc, recon_acct], recon_clear)
+        e_table.select(pick_exception, [exc_state], [picked_exc, exc_panel])
+        picked_exc.change(exception_card, [picked_exc], [exc_card])
+        exc_form_btn.click(exception_to_form, [client, picked_exc, acct_state],
+                           [tabs, je_tabs, quick_msg, form_date, form_memo, line_count, *line_rows, *line_inputs])
+        exc_ai_btn.click(exception_to_ai, [picked_exc], [tabs, je_tabs, agent_task])
+
+        # audit & controls
         verify_btn.click(verify, [client], [verify_msg])
-        refresh_a.click(audit_table, [client], [audit_df])
-        sys_btn.click(lambda c: (system_md(), status_chips(c)), [client], [sys_md, chips])
+        audit_tab.select(lambda c: (q.audit_rows(ws_of(c)) if c else [], lock_panel(c),
+                                    q.trial_balance_rows(ws_of(c)) if c else []),
+                         [client], [audit_table, lock_status, tb_table])
+        lock_set_btn.click(lambda c, d, w, r: change_lock(c, d, w, r, False), [client, lock_date, lock_by, lock_reason],
+                           [lock_msg, lock_status, header_box, lock_reason])
+        lock_clear_btn.click(lambda c, d, w, r: change_lock(c, d, w, r, True), [client, lock_date, lock_by, lock_reason],
+                             [lock_msg, lock_status, header_box, lock_reason])
+
+        # system
+        system_tab.select(lambda c: (system_html(), header(c)), [client], [sys_box, header_box])
+        sys_btn.click(lambda c: (system_html(), header(c)), [client], [sys_box, header_box])
+        demo.load(lambda: (system_html(), *home(None)), None, [sys_box, *home_outputs])
 
     return demo
 
@@ -797,7 +1065,7 @@ def launch_kwargs(services: Services) -> dict:
         footer_links=[],
         mcp_server=False,
         max_file_size=f"{s.max_upload_mb}mb",
-        allowed_paths=[str(bulk_csv.TEMPLATE_PATH.parent)],  # the example CSV template only
+        allowed_paths=[str(bulk_csv.TEMPLATE_PATH.parent)],  # the example templates only
         show_error=True,
     )
     if s.ui_password:

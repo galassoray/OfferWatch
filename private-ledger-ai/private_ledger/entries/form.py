@@ -129,3 +129,18 @@ def form_problems(payload: dict, chart, lock_date: str | None) -> list[str]:
         if text not in out:
             out.append(text)
     return out
+
+
+def tidy_amount(text):
+    """Display tidy-up after typing: '1250' -> '1,250.00'. Anything that is not a plain amount with at
+    most two decimals is returned unchanged, so the validator still sees and reports it."""
+    raw = clean_amount(text)
+    if not raw:
+        return text
+    try:
+        value = Decimal(raw.replace(",", ""))
+    except InvalidOperation:
+        return text
+    if not value.is_finite() or value != value.quantize(Decimal("0.01")) or value < 0:
+        return text
+    return f"{value:,.2f}"

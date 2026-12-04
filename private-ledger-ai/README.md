@@ -63,31 +63,40 @@ app runs fully offline.
 
 ### First-run checklist
 
-Do these once, in order, to confirm everything works end to end:
+Do these once, in order. Each step names the exact button you will see.
 
-- [ ] **System tab:** Ollama shows *reachable* and both models show *installed*;
-  *Offline network guard: ON*. The header chips are green.
-- [ ] **Create a workspace:** type a client name (e.g. *Test Client*) and click **Create
-  workspace**.
-- [ ] **Documents tab:** upload a bank statement PDF or CSV. Its status becomes
-  **indexed**.
-- [ ] **Ask tab:** ask *"What was the ending balance?"*. The answer cites `[S1]`, and the
-  source shows below it.
-- [ ] **Review queue tab → New journal entry:** type
-  `Debit 6100 25.00, Credit 1000 25.00, memo: Test fee, date: 2026-04-28` in **Quick
-  entry**, click **Fill form from text**, enter your initials in **Proposed by** (the badge
-  turns green), then click **Add to review queue**.
-- [ ] **Review it:** the proposal appears in the queue with a plain summary. Enter your
-  initials as reviewer and click **Approve**. The trial balance shows 25.00 on 6100 and 1000.
-- [ ] **Bulk upload:** click **Upload journal entries (CSV or Excel)** and choose
-  `samples\bulk_upload_test.csv` (or the `.xlsx`). Expect 2 entries queued and 4 rejected,
-  each rejection listed with its row and reason.
-- [ ] **Bank reconciliation tab:** pick the statement and account 1000, then click **Run
-  matching**. Matches appear as proposals in the review queue, exceptions and outstanding
-  items are listed, and **Download reconciliation report** gives a CSV.
-- [ ] **Audit trail tab:** click **Verify integrity**. Expect *"Audit chain intact"*.
+- [ ] **Start-up window:** `run.bat` prints *Local AI: ready*. If it prints a warning instead,
+  follow it (start Ollama, or run the `ollama pull` command it shows).
+- [ ] **Header:** the dark bar at the top shows *No client selected*, plus green
+  **Local AI ready** and **Offline** pills.
+- [ ] **Home → Create your first client workspace:** type a name (e.g. *Test Client*) and
+  click **Create client workspace**. The header now shows the client's name and **No period
+  lock**, and Home shows the overview cards.
+- [ ] **Documents:** drop a bank statement (PDF or CSV) on the upload area and click **Upload
+  and index**. The green message says it is searchable, and the list shows status **Ready**.
+- [ ] **Ask:** type *What was the ending balance?* and click **Ask**. The answer cites `[S1]`,
+  and the cited source opens below it.
+- [ ] **Journal Entries → Enter an entry:** in **Quick entry**, type
+  `Dr 6100 25.00, Cr 1000 25.00, memo: Test fee, date: 4/28/2026` and click **Fill
+  voucher**. Enter your initials in **Proposed by**. The badge turns green (*Balanced*) and
+  the message says *Ready to submit*. Click **Add to review queue**. The confirmation names
+  the proposal number and the form clears.
+- [ ] **Review Queue** (the tab shows the pending count, e.g. *Review Queue (1)*): click the
+  row to open it. You see a voucher table, who proposed it, and *Passes every check*. Type
+  your initials as **Reviewer** and click **Approve**. Expect *Approved and posted as journal
+  entry #1*.
+- [ ] **Journal Entries → Bulk upload:** drop `samples\bulk_upload_test.csv` (or the
+  `.xlsx`) on the upload area and click **Check and add to review queue**. Expect *2 entries
+  queued for review · 4 rejected*, and a table of problems with row numbers.
+- [ ] **Bank Reconciliation:** choose the statement and **1000 - Operating cash**, then
+  click **Run matching**. A summary (*N matches proposed · N statement exceptions · N
+  outstanding ledger items*) and three tables appear. **Download report** gives the CSV
+  workpaper. Click an exception, then **Prepare a journal entry from this line**.
+- [ ] **Audit & Controls → Audit trail:** click **Verify audit trail integrity**. Expect the
+  green *Audit trail verified* message. **Home** shows the same under *Audit trail:
+  Verified*.
 
-The test client can stay; create a fresh workspace for real work.
+The test client can stay; create a fresh workspace (**+ New client**) for real work.
 
 ### Troubleshooting (Windows)
 
@@ -95,12 +104,12 @@ The test client can stay; create a fresh workspace for real work.
 |---|---|
 | `setup.bat` says Python was not found | Install 64-bit Python 3.12 from python.org with "Add python.exe to PATH" ticked, then re-run `setup.bat`. |
 | `setup.bat` fails while installing | Usually no internet or a company proxy during setup. Fix that and re-run (safe to repeat). |
-| Chip says **Ollama not running** | Start *Ollama* from the Start menu (tray icon), then click **Check again** on the System tab. |
-| Chip says **models missing** | Run the two `ollama pull` commands above. |
+| Header pill says **Local AI not running** | Start *Ollama* from the Start menu (tray icon), then click **Check again** on the System tab. Documents, journal entries and reviews keep working meanwhile. |
+| Header pill says **AI models missing** | Run the `ollama pull` command(s) that `run.bat` or the System tab shows. |
 | `run.bat` says the port is in use | The app is already open in another window: use that browser tab. Or run `set PLA_PORT=7861` then `run.bat` in the same Command Prompt. |
 | Browser did not open | Open http://127.0.0.1:7860 yourself. |
-| An upload says "already uploaded" | That exact file was processed before; nothing was queued twice. |
-| "Books are locked through …" | A period lock is set (Review queue → Period lock). Use a later date, or have someone move the lock with a reason. |
+| A bulk upload says "This file was already uploaded" | That exact file (same fingerprint) was processed before, so nothing was queued twice. To resubmit corrected rows, save them as a new file. |
+| "Books are locked through …" | A period lock is set (shown in the header). Use a later date, or change it on Audit & Controls → Period lock (moving it earlier needs a reason). |
 | Windows Defender SmartScreen warns about the `.bat` files | They are plain text: right-click → Edit to read them, then **More info → Run anyway**. |
 
 ### macOS / Linux
@@ -188,7 +197,14 @@ private_ledger/
     ledger.py                chart of accounts, private post function, trial balance
     reconciliation.py        bank-match validator, read-only cash-line views, private match writer
     audit.py                 append-only, SHA-256 hash-chained audit log
-  services.py, ui/           Gradio app (light/dark toggle), wiring
+  services.py                wiring between the UI and the modules above
+  ui/                        Gradio app
+    theme.py                 visual system: light and dark palettes, type scale, status colours (system fonts)
+    components.py            header, banners, empty states, dashboard cards; one format for time/actor/money
+    queries.py               read-only data for the screens (dashboard, queue, audit in plain words)
+    review_view.py           plain-language voucher / bank-match summaries for reviewers
+    app.py                   layout and wiring only: Home, Documents, Ask, Journal Entries,
+                             Review Queue, Bank Reconciliation, Audit & Controls, System
 ```
 
 ### Client isolation
@@ -235,8 +251,9 @@ approve/reject functions.
 
 ### The journal-drafter agent
 
-On the **Review queue** tab, describe what to record (e.g. *"Record the March bank service
-fee from the statement"*) and click **Draft proposal**. The agent:
+On **Journal Entries → Draft with AI**, describe what to record (e.g. *"Record the March bank
+service fee from the statement"*) and click **Draft proposal**. The confirmation names the
+proposal number and the audit event of the run. The agent:
 
 1. retrieves the most relevant chunks of the **selected client's** documents with the same
    retriever as the Ask tab. If nothing is found, the model is not called;
@@ -307,7 +324,8 @@ and the side, and make matches immutable. One more trigger guarantees that an ap
 
 ### Entering journal entries (no JSON)
 
-All three ways of entering an entry are on the **Review queue** tab. They build exactly the
+All three ways of entering an entry are on the **Journal Entries** tab (sub-tabs *Enter an
+entry*, *Draft with AI*, *Bulk upload*). They build exactly the
 payload the validator expects, pre-check it with that **pure validator**, and queue it with
 `review_queue.enqueue`, the same call as every other proposal. Invalid input is explained
 and **not queued**. Approval still needs a named reviewer and runs the validator again.
@@ -325,16 +343,25 @@ and **not queued**. Approval still needs a named reviewer and runs the validator
   - After a successful submit the form clears, so the same entry is not queued twice by
     accident.
   - The proposal source is `user:<name>`.
-- **Quick entry.** Type, for example,
-  `Debit 6100 25.00, Credit 1000 25.00, memo: Monthly service fee, date: 2026-04-28`, then
-  click **Fill form from text**.
-  - `Dr`/`Cr`, `$`, thousands separators, US dates and `(line memo)` after an amount all work.
+- **Quick entry.** Type the entry in plain words, then click **Fill voucher**. These all
+  work:
+  - `Debit 6100 25.00, Credit 1000 25.00` and `Dr 6100 $25, Cr acct 1000 for 25.00`
+  - `Debit 25.00 to 6100, credit 25.00 from 1000`
+  - `6100 Dr 25.00, 1000 Cr 25.00`
+  - accounting notation `6100 25.00, 1000 (25.00)`, where a plain amount is a debit and an
+    amount in brackets or with a minus sign is a credit;
+  - a line memo in brackets after the amount: `Dr 6100 25.00 (April fee)`;
+  - dates `date: 2026-04-28`, `on 4/28/2026`, `4/28/26`, `Apr 28, 2026`, `28 April 2026`,
+    `2026/04/28`. A date written after `date`, `on` or `dated` wins, so a date inside a memo
+    is left alone;
+  - memo text after `memo:`, `description:` or `note:`.
   - Parsing is deterministic, with no AI involved.
   - It **only fills the form**, so you review the entry before clicking **Add to review
     queue**.
   - Anything it cannot read is quoted back to you, and the form is left as it was.
-- **Bulk upload (CSV or Excel).** Click **Upload journal entries (CSV or Excel)**.
-  **Download CSV template** / **Download Excel template** show the exact columns, and
+- **Bulk upload (CSV or Excel).** Drop the file on the upload area (or click it to choose),
+  then click **Check and add to review queue**. **CSV template** / **Excel template** show
+  the exact columns, and
   `samples/bulk_upload_test.csv` / `.xlsx` contain 2 valid and 4 deliberately invalid
   entries for testing.
   - Excel: the first sheet is read. Real date cells become `YYYY-MM-DD`. Numbers keep their
@@ -355,11 +382,13 @@ and **not queued**. Approval still needs a named reviewer and runs the validator
 Input cleanup is deliberately small: trimming spaces, dropping a leading `$`, converting US
 `M/D/YYYY` dates to `YYYY-MM-DD`, and reducing `6100 - Name` to `6100`. Everything else
 reaches the validator exactly as typed. The original JSON box is still available, collapsed,
-under "Advanced: propose from JSON"; it is not the default path.
+under "Advanced: propose as JSON (for technical users)"; it is not the default path.
 
 ### Reviewing proposals (no JSON)
 
-Selecting a proposal ID shows a plain summary:
+The **Review Queue** tab shows the workload at a glance (pending, by type, approved,
+rejected), with filters for status and type, and the tab title shows the pending count.
+Clicking a row opens a plain summary:
 - who proposed it (a person, a bulk upload, or an AI agent, marked as a machine suggestion);
 - whether it passes validation, in words;
 - for a journal entry, a voucher table with account names and debit/credit totals;
@@ -368,17 +397,30 @@ Selecting a proposal ID shows a plain summary:
 - the **rationale**, the **evidence** (document, page or row, excerpt, and ledger
   references), and the decision once taken.
 
-The raw JSON is available in a collapsed "Raw proposal data" panel for auditors.
+Pending proposals show a decision panel. **Reviewer** is required; **Approve** is the
+primary action and **Reject** is visually secondary. The result appears right under the
+buttons, for example *Approved and posted as journal entry #12*, or *Approval blocked by the
+validator. Nothing was posted.* with the reasons. The raw JSON is available in a collapsed
+"Raw proposal data" panel for auditors.
 
 ### Reconciliation report
 
-After **Run matching**, **Download reconciliation report** gives a CSV that opens in Excel.
-It holds:
-- client, run time (UTC), statement, cash account, outcome, completeness, and book balance;
-- the matches, with each proposal's status at export time;
-- the statement exceptions;
-- the outstanding ledger items;
-- statement lines matched earlier or awaiting review.
+After **Run matching**, the tab shows a one-line summary (*4 matches proposed · 2
+statement exceptions · 1 outstanding ledger item*) and three tables: **Proposed matches**,
+**Statement exceptions** and **Outstanding ledger items**. Clicking an exception offers
+**Prepare a journal entry from this line**. That opens the voucher prefilled with the date,
+memo, amount and cash side; you choose the other account. **Ask the AI drafter instead**
+hands the line to the journal-drafter.
+
+**Download report** gives a CSV workpaper that opens in Excel, with columns *Section, Date,
+Description, Amount, Status / reason, Reference*:
+- a *Report details* block: client, statement, statement period, cash account with name,
+  run time (UTC), prepared by, summary, completeness, book balance;
+- *Proposed match* rows, with each proposal's status at export time;
+- *Statement exception* rows;
+- *Outstanding ledger item* rows;
+- *Matched earlier / awaiting review* rows;
+- a **Total** row closing each section.
 
 The same file is saved in the client's folder (`clients/<id>/reports/`) and recorded as
 `reconciliation.report_saved` with its SHA-256. Text that would run as a spreadsheet
@@ -386,7 +428,9 @@ formula is neutralised.
 
 ### Period lock (close the books)
 
-Review queue tab → **Period lock**. Setting "lock entries on or before *date*" means no
+**Audit & Controls → Period lock**. The current lock is also shown in the header, on Home,
+on Journal Entries and on the Review Queue. Setting "lock entries dated on or before *date*"
+means no
 journal entry dated on or before that day can be queued as valid, approved or posted. It is
 enforced three times:
 1. by the pure validator (`period_locked`), when the entry is queued from the form, quick
@@ -419,7 +463,8 @@ schemas.
 ### Audit trail
 
 Every workspace creation, upload, parse, index, chat answer, proposal and decision appends
-a row to the audit log. Each row hashes the previous one. **Verify integrity** on the Audit tab
+a row to the audit log. Each row hashes the previous one. **Verify audit trail integrity**
+(Audit & Controls), or the *Audit trail* card on Home, which verifies on every visit,
 recomputes the chain and detects any row edited or removed outside the app. Chat
 questions and answers are kept in `chat_log`, together with the chunk ids that were shown
 to the model.

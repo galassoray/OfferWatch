@@ -1,4 +1,15 @@
-"""Professional, offline-safe theme: system fonts only (no Google Fonts requests)."""
+"""Visual system for Private Ledger AI.
+
+Design principles (accounting software, not a demo):
+* restrained neutral surfaces, one brand blue, and colour used only for meaning
+  (success / warning / danger / info), with WCAG-AA contrast in both modes;
+* a clear type scale (page title 22, section 17, body 15, meta 13 px) on the
+  operating system's own fonts, so nothing is fetched from the internet;
+* 4-px spacing rhythm, 8-px radii, 1-px hairlines, no decorative shadows.
+
+Every colour is a CSS custom property defined for light (:root) and dark
+(.dark), so both modes are designed rather than inverted.
+"""
 
 from __future__ import annotations
 
@@ -7,52 +18,198 @@ import gradio as gr
 SANS = ["Segoe UI", "system-ui", "-apple-system", "Roboto", "Helvetica Neue", "Arial", "sans-serif"]
 MONO = ["Cascadia Mono", "Consolas", "ui-monospace", "SFMono-Regular", "Menlo", "monospace"]
 
+# Light / dark palette. Kept here so CSS and the Gradio theme use the same values.
+LIGHT = {
+    "bg": "#f4f6f8", "surface": "#ffffff", "surface-2": "#f8fafc", "border": "#dde3ea", "border-strong": "#c4ccd6",
+    "text": "#17212d", "text-2": "#4b5767", "text-3": "#6b7684",
+    "brand": "#1f4f8f", "brand-hover": "#183f73", "brand-soft": "#e8f0fb", "brand-ink": "#ffffff",
+    "header": "#14273f", "header-ink": "#ffffff", "header-ink-2": "#b9c6d8",
+    "success": "#13723b", "success-bg": "#ecf8f0", "success-bd": "#9fd8b4",
+    "warning": "#8a4b00", "warning-bg": "#fff7e6", "warning-bd": "#f1cf8b",
+    "danger": "#b42318", "danger-bg": "#fdf1f0", "danger-bd": "#f2b8b2",
+    "info": "#2f4058", "info-bg": "#f1f4f8", "info-bd": "#cfd8e3",
+}
+DARK = {
+    "bg": "#0d131b", "surface": "#141c26", "surface-2": "#1a2330", "border": "#283444", "border-strong": "#384658",
+    "text": "#e7ecf2", "text-2": "#aeb9c7", "text-3": "#8592a3",
+    "brand": "#4b8ad8", "brand-hover": "#62a0ec", "brand-soft": "#17263a", "brand-ink": "#ffffff",
+    "header": "#0a1420", "header-ink": "#f3f6fa", "header-ink-2": "#93a4ba",
+    "success": "#6fd39a", "success-bg": "#0f2519", "success-bd": "#1f5636",
+    "warning": "#f3c56b", "warning-bg": "#2a2010", "warning-bd": "#6a4f14",
+    "danger": "#f6a097", "danger-bg": "#2c1412", "danger-bd": "#7c2c24",
+    "info": "#c6d0dc", "info-bg": "#18212d", "info-bd": "#2e3b4c",
+}
+
+
+def _vars(palette: dict) -> str:
+    return "".join(f"--pla-{k}:{v};" for k, v in palette.items())
+
 
 def build_theme() -> gr.themes.Base:
+    L, D = LIGHT, DARK
     return gr.themes.Base(
         primary_hue=gr.themes.colors.blue,
         secondary_hue=gr.themes.colors.slate,
         neutral_hue=gr.themes.colors.slate,
-        radius_size=gr.themes.sizes.radius_sm,
+        radius_size=gr.themes.sizes.radius_md,
+        text_size=gr.themes.sizes.text_md,
+        spacing_size=gr.themes.sizes.spacing_md,
         font=[gr.themes.Font(f) for f in SANS],
         font_mono=[gr.themes.Font(f) for f in MONO],
     ).set(
-        body_background_fill="*neutral_50",
-        body_background_fill_dark="*neutral_950",
-        block_border_width="1px",
-        block_shadow="none",
-        button_primary_background_fill="*primary_700",
-        button_primary_background_fill_hover="*primary_800",
-        button_primary_background_fill_dark="*primary_600",
-        button_primary_text_color="white",
+        body_background_fill=L["bg"], body_background_fill_dark=D["bg"],
+        body_text_color=L["text"], body_text_color_dark=D["text"],
+        body_text_color_subdued=L["text-2"], body_text_color_subdued_dark=D["text-2"],
+        background_fill_primary=L["surface"], background_fill_primary_dark=D["surface"],
+        background_fill_secondary=L["surface-2"], background_fill_secondary_dark=D["surface-2"],
+        block_background_fill=L["surface"], block_background_fill_dark=D["surface"],
+        block_border_color=L["border"], block_border_color_dark=D["border"],
+        block_border_width="1px", block_shadow="none", block_shadow_dark="none",
+        block_label_text_color=L["text-2"], block_label_text_color_dark=D["text-2"],
+        block_title_text_color=L["text"], block_title_text_color_dark=D["text"],
+        border_color_primary=L["border"], border_color_primary_dark=D["border"],
+        input_background_fill=L["surface"], input_background_fill_dark=D["surface-2"],
+        input_border_color=L["border-strong"], input_border_color_dark=D["border-strong"],
+        input_border_color_focus=L["brand"], input_border_color_focus_dark=D["brand"],
+        input_border_width="1px", input_shadow="none", input_shadow_focus=f"0 0 0 3px {L['brand-soft']}",
+        input_shadow_focus_dark=f"0 0 0 3px {D['brand-soft']}",
+        button_primary_background_fill=L["brand"], button_primary_background_fill_dark=D["brand"],
+        button_primary_background_fill_hover=L["brand-hover"], button_primary_background_fill_hover_dark=D["brand-hover"],
+        button_primary_text_color=L["brand-ink"], button_primary_text_color_dark=D["brand-ink"],
+        button_primary_border_color=L["brand"], button_primary_border_color_dark=D["brand"],
+        button_secondary_background_fill=L["surface"], button_secondary_background_fill_dark=D["surface-2"],
+        button_secondary_background_fill_hover=L["surface-2"], button_secondary_background_fill_hover_dark=D["border"],
+        button_secondary_text_color=L["text"], button_secondary_text_color_dark=D["text"],
+        button_secondary_border_color=L["border-strong"], button_secondary_border_color_dark=D["border-strong"],
+        button_cancel_background_fill=L["surface"], button_cancel_background_fill_dark=D["surface-2"],
+        button_cancel_background_fill_hover=L["danger-bg"], button_cancel_background_fill_hover_dark=D["danger-bg"],
+        button_cancel_text_color=L["danger"], button_cancel_text_color_dark=D["danger"],
+        button_cancel_border_color=L["danger-bd"], button_cancel_border_color_dark=D["danger-bd"],
+        button_large_text_weight="600", button_small_text_weight="500",
+        table_border_color=L["border"], table_border_color_dark=D["border"],
+        table_even_background_fill=L["surface"], table_even_background_fill_dark=D["surface"],
+        table_odd_background_fill=L["surface-2"], table_odd_background_fill_dark=D["surface-2"],
+        checkbox_label_background_fill_selected=L["brand-soft"],
+        checkbox_label_background_fill_selected_dark=D["brand-soft"],
+        link_text_color=L["brand"], link_text_color_dark=D["brand-hover"],
     )
 
 
-CSS = """
-.pla-header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
-.pla-title h1 { margin:0; font-size:1.45rem; letter-spacing:-0.01em; }
-.pla-title p { margin:2px 0 0; opacity:.75; font-size:.9rem; }
-.pla-chips { display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end; }
-.pla-chip { font-size:.78rem; padding:3px 9px; border-radius:999px; border:1px solid var(--border-color-primary);
-            background: var(--background-fill-secondary); white-space:nowrap; }
-.pla-chip.ok::before { content:"\\25CF  "; color:#16a34a; }
-.pla-chip.warn::before { content:"\\25CF  "; color:#d97706; }
-.pla-chip.bad::before { content:"\\25CF  "; color:#dc2626; }
-.pla-clientbar { border:1px solid var(--border-color-primary); border-radius:8px; padding:10px 12px;
-                 background: var(--background-fill-primary); }
-.pla-note { font-size:.85rem; opacity:.8; }
-#pla-theme-btn { max-width: 140px; }
-#pla-create-btn { align-self: flex-end; max-height: 44px; margin-bottom: 10px; }
-.pla-balance { font-size:1.05rem; font-weight:600; padding:10px 14px; border-radius:8px; border:2px solid; }
-.pla-balance-balanced { color:#166534; background:#dcfce7; border-color:#16a34a; }
-.pla-balance-unbalanced, .pla-balance-invalid { color:#991b1b; background:#fee2e2; border-color:#dc2626; }
-.pla-balance-empty { color:var(--body-text-color-subdued); background:var(--background-fill-secondary);
-                     border-color:var(--border-color-primary); font-weight:500; }
-.dark .pla-balance-balanced { color:#bbf7d0; background:#14532d; }
-.dark .pla-balance-unbalanced, .dark .pla-balance-invalid { color:#fecaca; background:#7f1d1d; }
-.pla-issues ul { margin-top:2px; }
-footer { display:none !important; }
+CSS = (
+    ":root{" + _vars(LIGHT) + "}"
+    ".dark{" + _vars(DARK) + "}"
+    + """
+.gradio-container { width: 100% !important; max-width: 1320px !important; margin: 0 auto !important; }
+.gradio-container .main, .gradio-container main.contain, .gradio-container .wrap { width: 100% !important; }
+body, .gradio-container { font-size: 15px; }
+footer { display: none !important; }
+
+/* ---------- header ---------- */
+.pla-header { position: sticky; top: 0; z-index: 50; background: var(--pla-header); color: var(--pla-header-ink);
+  border-radius: 10px; padding: 12px 18px; display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.pla-header, .pla-header * { color: var(--pla-header-ink) !important; }
+.dark .pla-header { border: 1px solid var(--pla-border); }
+.pla-brand { display: flex; flex-direction: column; min-width: 190px; }
+.pla-brand b { font-size: 18px; letter-spacing: -0.01em; }
+.pla-brand span { font-size: 12px; color: var(--pla-header-ink-2) !important; }
+.pla-header-client { flex: 1; min-width: 240px; }
+.pla-header-client .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--pla-header-ink-2) !important; }
+.pla-header-client .name { font-size: 20px; font-weight: 650; line-height: 1.2; }
+.pla-header-client .name.none { color: var(--pla-header-ink-2) !important; font-weight: 500; font-size: 16px; }
+.pla-pills { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.pla-pill { font-size: 12.5px; padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,.22);
+  color: var(--pla-header-ink); background: rgba(255,255,255,.06); white-space: nowrap; }
+.pla-pill .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+.pla-pill.ok .dot { background: #4ade80; } .pla-pill.warn .dot { background: #fbbf24; }
+.pla-pill.bad .dot { background: #f87171; } .pla-pill.lock .dot { background: #93c5fd; }
+.pla-pill.open .dot { background: #cbd5e1; }
+#pla-theme-btn { max-width: 120px; min-width: 96px; }
+
+/* ---------- workspace bar ---------- */
+.pla-bar { border: 1px solid var(--pla-border); border-radius: 10px; background: var(--pla-surface); padding: 6px 10px;
+  align-items: flex-end !important; }
+.pla-bar button { margin-bottom: 4px; }
+.pla-compact { max-width: 220px; }
+.pla-actionrow { align-items: flex-end !important; }
+.pla-actionrow > button { margin-bottom: 4px; max-height: 46px; }
+.pla-nextrow { align-items: center !important; }
+.pla-nextrow > button { max-height: 52px; }
+
+/* ---------- type ---------- */
+.pla-page-title { font-size: 22px; font-weight: 650; margin: 6px 0 2px; color: var(--pla-text); letter-spacing: -0.01em; }
+.pla-page-sub { font-size: 14px; color: var(--pla-text-2); margin: 0 0 6px; }
+.pla-section { font-size: 17px; font-weight: 600; margin: 14px 0 4px; color: var(--pla-text); }
+.pla-section .count { font-weight: 500; color: var(--pla-text-3); font-size: 14px; margin-left: 6px; }
+.pla-help, .pla-help p { font-size: 13.5px; color: var(--pla-text-2) !important; }
+.pla-mono { font-family: Consolas, ui-monospace, monospace; }
+
+/* ---------- banners (messages next to the control that caused them) ---------- */
+.pla-banner { border: 1px solid; border-left-width: 4px; border-radius: 8px; padding: 10px 14px; margin: 6px 0;
+  font-size: 14.5px; line-height: 1.45; }
+.pla-banner .t { font-weight: 650; display: block; margin-bottom: 2px; }
+.pla-banner ul { margin: 4px 0 0 18px; padding: 0; } .pla-banner li { margin: 2px 0; }
+.pla-banner.success { color: var(--pla-success); background: var(--pla-success-bg); border-color: var(--pla-success-bd); }
+.pla-banner.warning { color: var(--pla-warning); background: var(--pla-warning-bg); border-color: var(--pla-warning-bd); }
+.pla-banner.danger  { color: var(--pla-danger);  background: var(--pla-danger-bg);  border-color: var(--pla-danger-bd); }
+.pla-banner.info    { color: var(--pla-info);    background: var(--pla-info-bg);    border-color: var(--pla-info-bd); }
+.pla-banner .body { color: var(--pla-text); }
+.pla-banner code { font-size: 13px; }
+
+/* ---------- empty states ---------- */
+.pla-empty { border: 1px dashed var(--pla-border-strong); border-radius: 10px; padding: 22px; text-align: center;
+  background: var(--pla-surface); color: var(--pla-text-2); }
+.pla-empty .t { font-size: 16px; font-weight: 600; color: var(--pla-text); margin-bottom: 4px; }
+.pla-empty .next { margin-top: 8px; font-size: 14px; }
+
+/* ---------- dashboard ---------- */
+.pla-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin: 6px 0 4px; }
+@media (max-width: 1000px) { .pla-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.pla-kpi { border: 1px solid var(--pla-border); border-radius: 10px; background: var(--pla-surface); padding: 12px 14px; }
+.pla-kpi .k { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--pla-text-3); }
+.pla-kpi .v { font-size: 24px; font-weight: 650; color: var(--pla-text); margin-top: 2px; line-height: 1.2; }
+.pla-kpi .s { font-size: 13px; color: var(--pla-text-2); margin-top: 2px; }
+.pla-kpi.attn { border-color: var(--pla-warning-bd); background: var(--pla-warning-bg); }
+.pla-kpi.attn .v { color: var(--pla-warning); }
+.pla-kpi.good .v { color: var(--pla-success); } .pla-kpi.bad { border-color: var(--pla-danger-bd); }
+.pla-kpi.bad .v { color: var(--pla-danger); }
+.pla-activity { list-style: none; margin: 0; padding: 0; border: 1px solid var(--pla-border); border-radius: 10px;
+  background: var(--pla-surface); }
+.pla-activity li { padding: 8px 14px; border-top: 1px solid var(--pla-border); font-size: 14px; display: grid;
+  grid-template-columns: 170px 240px 1fr; gap: 12px; }
+.pla-activity li:first-child { border-top: 0; }
+.pla-activity .when { color: var(--pla-text-3); font-size: 13px; font-variant-numeric: tabular-nums; }
+.pla-activity .who { color: var(--pla-text-2); }
+
+/* ---------- journal voucher ---------- */
+.pla-balance { font-size: 17px; font-weight: 650; padding: 12px 16px; border-radius: 8px; border: 2px solid;
+  font-variant-numeric: tabular-nums; }
+.pla-balance-balanced { color: var(--pla-success); background: var(--pla-success-bg); border-color: var(--pla-success); }
+.pla-balance-unbalanced, .pla-balance-invalid { color: var(--pla-danger); background: var(--pla-danger-bg); border-color: var(--pla-danger); }
+.pla-balance-empty { color: var(--pla-text-3); background: var(--pla-surface-2); border-color: var(--pla-border); font-weight: 500; }
+.pla-voucher-head { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--pla-text-3); }
+.pla-lines .form { border: 0 !important; }
+.pla-issues ul { margin-top: 2px; }
+
+/* ---------- review ---------- */
+.pla-workload { display: flex; gap: 10px; flex-wrap: wrap; margin: 4px 0; }
+.pla-count { border: 1px solid var(--pla-border); background: var(--pla-surface); border-radius: 8px; padding: 6px 12px;
+  font-size: 14px; color: var(--pla-text-2); }
+.pla-count b { color: var(--pla-text); font-size: 18px; margin-right: 6px; font-variant-numeric: tabular-nums; }
+.pla-count.attn { border-color: var(--pla-warning-bd); background: var(--pla-warning-bg); }
+.pla-count.attn b { color: var(--pla-warning); }
+.pla-summary { border: 1px solid var(--pla-border); border-radius: 10px; padding: 6px 18px 12px; background: var(--pla-surface); }
+.pla-summary table { font-variant-numeric: tabular-nums; }
+.pla-summary h3 { margin-top: 10px !important; }
+.pla-decision { border: 1px solid var(--pla-border-strong); border-radius: 10px; padding: 8px 12px; background: var(--pla-surface-2); }
+
+/* ---------- tables ---------- */
+.table-wrap table th, table thead th { font-weight: 600 !important; }
+.pla-num { font-variant-numeric: tabular-nums; }
+
+/* subordinate actions look quieter than the primary one */
+button.secondary.pla-quiet, .pla-quiet button { opacity: .92; }
 """
+)
 
 # Apply the saved theme on load (default: follow the OS).
 HEAD_JS = """
