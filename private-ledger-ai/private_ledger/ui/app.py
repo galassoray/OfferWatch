@@ -282,6 +282,23 @@ def build_app(services: Services) -> gr.Blocks:
                 f"- `{e['code']}`: {e['message']}" for e in d.validation.errors)
         return msg, queue_table(client_id, show_all), trial_balance_table(client_id), audit_table(client_id)
 
+    def draft_with_agent(client_id, instruction, show_all, progress=gr.Progress()):
+        if not client_id:
+            raise gr.Error("Select a client first.")
+        progress(0.1, desc="Reading documents and drafting…")
+        result = services.draft_entry(client_id, instruction or "")
+        if result.status == "proposed":
+            cites = ", ".join(f"{html.escape(c['document'])} ({c['locator']})" for c in result.citations)
+            msg = (f"✅ {result.message} Based on: {cites}. Review it below; it is loaded in the form.")
+            new_pid = result.proposal_id
+        else:
+            icon = "ℹ️" if result.status == "declined" else "⚠️"
+            msg = f"{icon} {html.escape(result.message)}"
+            if result.errors:
+                msg += "\n" + "\n".join(f"- `{e['code']}`: {html.escape(e['message'])}" for e in result.errors)
+            new_pid = gr.skip()
+        return msg, queue_table(client_id, show_all), audit_table(client_id), new_pid
+
     def propose_manual(client_id, raw, proposed_by, show_all):
         if not client_id:
             raise gr.Error("Select a client first.")
@@ -358,9 +375,18 @@ def build_app(services: Services) -> gr.Blocks:
             with gr.Tab("Review queue") as review_tab:
                 gr.Markdown(
                     "Every ledger-affecting suggestion lands here first. Nothing is posted until a named reviewer "
-                    "approves it, and the deterministic double-entry validator runs again at that moment. "
-                    "_No AI agents generate proposals yet in this MVP; the queue is empty until they do._",
+                    "approves it, and the deterministic double-entry validator runs again at that moment.",
                     elem_classes="pla-note")
+                with gr.Accordion("Draft an entry with the AI agent (journal-drafter)", open=True):
+                    gr.Markdown(
+                        "The agent reads this client's documents, drafts one entry with a rationale and "
+                        "citations, and adds it to the queue below as a **pending proposal**. It cannot approve "
+                        "or post. Check its citations before approving.", elem_classes="pla-note")
+                    with gr.Row():
+                        agent_task = gr.Textbox(show_label=False, scale=5, lines=1,
+                                                placeholder="e.g. Record the March bank service fee from the statement")
+                        agent_btn = gr.Button("Draft proposal", variant="primary", scale=1)
+                    agent_msg = gr.Markdown()
                 with gr.Row():
                     show_all = gr.Checkbox(label="Show decided proposals too", value=False)
                     refresh_q = gr.Button("Refresh", size="sm", scale=0)
@@ -377,7 +403,7 @@ def build_app(services: Services) -> gr.Blocks:
                 decision_msg = gr.Markdown()
                 with gr.Accordion("Ledger: trial balance (posted entries only)", open=False):
                     tb = gr.Dataframe(headers=TB_HEADERS, value=[], interactive=False)
-                with gr.Accordion("Propose an entry manually (exercise the queue before agents exist)", open=False):
+                with gr.Accordion("Propose an entry manually (e.g. adjusting entries)", open=False):
                     gr.Markdown("Manual proposals go through exactly the same queue, validator and approval as "
                                 "agent proposals. Amounts are strings; accounts must exist in the client's chart.",
                                 elem_classes="pla-note")
@@ -421,6 +447,8 @@ def build_app(services: Services) -> gr.Blocks:
         reject_btn.click(lambda c, p, r, n, a: decide(c, p, r, n, False, a),
                          [client, pid, reviewer, note, show_all], [decision_msg, queue, tb, audit_df])
 
+        agent_btn.click(draft_with_agent, [client, agent_task, show_all], [agent_msg, queue, audit_df, pid])
+        agent_task.submit(draft_with_agent, [client, agent_task, show_all], [agent_msg, queue, audit_df, pid])
         manual_btn.click(propose_manual, [client, manual_json, manual_by, show_all], [manual_msg, queue, audit_df])
         review_tab.select(lambda c, a: (queue_table(c, a), trial_balance_table(c)), [client, show_all], [queue, tb])
         audit_tab.select(audit_table, [client], [audit_df])

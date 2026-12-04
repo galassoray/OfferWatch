@@ -9,6 +9,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
+from private_ledger.agents import journal_drafter
 from private_ledger.config import Settings
 from private_ledger.ingest import pipeline
 from private_ledger.llm.ollama import OllamaClient, OllamaError
@@ -29,12 +30,14 @@ class SystemStatus:
 
 
 class Services:
-    def __init__(self, settings: Settings, embedder: Embedder | None = None, chat_fn=None):
+    def __init__(self, settings: Settings, embedder: Embedder | None = None, chat_fn=None, complete_fn=None):
         self.settings = settings
         self.workspaces = WorkspaceManager(settings)
         self.ollama = OllamaClient(settings.ollama_url, settings.request_timeout_s, settings.allow_remote_ollama)
         self.embedder: Embedder = embedder or OllamaEmbedder(self.ollama, settings.embed_model)
         self._chat_fn = chat_fn or (lambda messages: self.ollama.chat_stream(settings.chat_model, messages))
+        self._complete_fn = complete_fn or (
+            lambda messages, schema: self.ollama.complete_json(settings.chat_model, messages, schema))
         self._stores: dict[str, ClientVectorStore] = {}
         self._lock = threading.Lock()
         self.actor = local_user()
@@ -75,6 +78,15 @@ class Services:
         return rag_answer.answer_stream(
             ws, question, store=self.store(ws), embedder=self.embedder, chat=self._chat_fn,
             chat_model=self.settings.chat_model, k=self.settings.top_k, actor=self.actor, history=history,
+        )
+
+    # ---------------------------------------------------------------- agents
+    def draft_entry(self, client_id: str, instruction: str) -> journal_drafter.AgentResult:
+        """Run the journal-drafter agent. It can only queue a proposal for human review."""
+        ws = self.workspace(client_id)
+        return journal_drafter.run_journal_drafter(
+            ws, instruction, store=self.store(ws), embedder=self.embedder, complete=self._complete_fn,
+            chat_model=self.settings.chat_model, k=self.settings.top_k, actor=self.actor,
         )
 
     # ---------------------------------------------------------------- status

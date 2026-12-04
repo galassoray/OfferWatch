@@ -43,6 +43,15 @@ def test_only_review_queue_touches_the_ledger_write_path():
         assert "_post_approved_entry" not in path.read_text(encoding="utf-8"), path
 
 
+def test_agents_reach_the_queue_only_through_proposals_py():
+    for path, tree in modules("agents"):
+        if path.name == "proposals.py":
+            continue
+        # Other agent modules may not import the queue at all (only proposals.submit_*).
+        bad = [n for n in imported_names(tree) if "review_queue" in n]
+        assert not bad, f"{path.name} imports {bad}"
+
+
 def test_ai_side_cannot_approve_or_write_ledger_tables():
     for sub in ("agents", "rag", "llm", "ingest"):
         for path, tree in modules(sub):

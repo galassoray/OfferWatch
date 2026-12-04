@@ -97,8 +97,12 @@ class OllamaClient:
             raise OllamaError("Ollama returned an unexpected number of embeddings")
         return vectors
 
-    def chat_stream(self, model: str, messages: list[dict], temperature: float = 0.1) -> Iterator[str]:
+    def chat_stream(self, model: str, messages: list[dict], temperature: float = 0.1,
+                    format: dict | str | None = None) -> Iterator[str]:
+        """Stream a chat reply. ``format`` = "json" or a JSON schema (Ollama structured outputs)."""
         body = {"model": model, "messages": messages, "stream": True, "options": {"temperature": temperature}}
+        if format is not None:
+            body["format"] = format
         try:
             with self._http.stream("POST", "/api/chat", json=body) as resp:
                 if resp.status_code >= 400:
@@ -121,3 +125,15 @@ class OllamaClient:
             ) from exc
         except httpx.TimeoutException as exc:
             raise OllamaUnavailable("Ollama timed out while answering.") from exc
+
+    def complete_json(self, model: str, messages: list[dict], schema: dict) -> str:
+        """Non-streaming JSON completion at temperature 0, constrained to ``schema``.
+
+        Ollama < 0.5 does not accept a schema; fall back to plain JSON mode there.
+        """
+        try:
+            return "".join(self.chat_stream(model, messages, temperature=0, format=schema))
+        except (ModelMissing, OllamaUnavailable):
+            raise
+        except OllamaError:
+            return "".join(self.chat_stream(model, messages, temperature=0, format="json"))

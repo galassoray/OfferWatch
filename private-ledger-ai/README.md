@@ -10,9 +10,11 @@ This first vertical slice lets you:
 2. upload **PDF, CSV, TXT/MD and OFX/QFX** files into the selected client;
 3. index them locally (Ollama embeddings and a per-client Chroma store);
 4. ask questions over that client's documents, with **citations** to file and page or row;
-5. use a **human review queue** that is wired to a deterministic double-entry validator and
-   an immutable ledger (no AI agents submit to it yet);
-6. view a **hash-chained audit trail** and verify it.
+5. ask the **journal-drafter agent** to propose a journal entry from the client's documents,
+   with a rationale and citations;
+6. use a **human review queue**, the only path to the ledger, backed by a deterministic
+   double-entry validator and an immutable ledger;
+7. view a **hash-chained audit trail** and verify it.
 
 It runs fully offline once the models have been pulled.
 
@@ -124,6 +126,7 @@ private_ledger/
   llm/ollama.py              the only code that talks to a model (loopback HTTP, no proxy)
   rag/                       embedder adapter, per-client Chroma store, cited Q&A
   agents/proposals.py        the ONLY ledger-affecting API agents get: submit to review queue
+  agents/journal_drafter.py  agent: retrieve sources -> draft entry -> self-check -> submit proposal
   controls/                  DETERMINISTIC LAYER (never imports llm/rag/agents)
     validation.py            pure double-entry validator
     review_queue.py          enqueue / approve / reject (approve re-validates + posts atomically)
@@ -174,6 +177,35 @@ Three independent layers protect the ledger:
 LLM, RAG or agent code, and no AI-side module references the ledger tables or the
 approve/reject functions.
 
+### The journal-drafter agent
+
+On the **Review queue** tab, describe what to record (e.g. *"Record the March bank service
+fee from the statement"*) and click **Draft proposal**. The agent:
+
+1. retrieves the most relevant chunks of the **selected client's** documents with the same
+   retriever as the Ask tab. If nothing is found, the model is not called;
+2. sends the model the rules, the client's active chart of accounts, the sources tagged
+   `[S1]`, `[S2]`… and your task. The reply is constrained to a JSON schema using Ollama
+   structured outputs, at temperature 0 (Ollama 0.5+; older versions fall back to plain
+   JSON mode);
+3. keeps only `date`, `memo` and `lines` from the reply as the proposal payload. This is the
+   validator's exact format, so extra fields such as `"status": "approved"` are dropped.
+   Numbers the model writes as JSON numbers are kept as their exact text (`25.10` becomes
+   `"25.10"`), so no float is ever created and the validator's rules apply unchanged;
+4. requires a rationale and at least one citation. Citations must be tags that were actually
+   provided, and each is stored with the chunk id, document, page or rows, and an excerpt.
+   Otherwise it declines;
+5. self-checks with the same pure validator (read-only). On failure it retries once with the
+   error codes, then declines instead of queuing an entry that can never be approved;
+6. submits through `agents/proposals.py` as `agent:journal-drafter`. The proposal is
+   `pending` and is approved exactly like any other: by a named reviewer, after the
+   validator runs again, with the database triggers as the final check.
+
+Every run, whether it proposed, declined or failed, adds an `agent.run` audit event recording
+who triggered it, the instruction, the sources shown, the citations used and the model.
+Document text is treated as untrusted: a malicious document can at worst produce a wrong
+*proposal*, which a human must still approve.
+
 ### Audit trail
 
 Every workspace creation, upload, parse, index, chat answer, proposal and decision appends
@@ -201,7 +233,7 @@ python -m pytest
 ```
 
 The tests use a fake embedder and a fake chat model, so they need neither Ollama nor a
-GPU. They cover the validator, the database triggers, tamper detection, workspace
+GPU. They cover the agent's inability to bypass the queue, the validator, the database triggers, tamper detection, workspace
 isolation, PDF/CSV ingestion and citations, recovery when Ollama is down, the
 embedding-model mismatch check, the Ollama client, the network guard and the layering
 rules.
@@ -212,8 +244,10 @@ rules.
 
 - **OCR**: scanned PDFs without a text layer are flagged, not read. Local OCR (Tesseract) is next.
 - **Excel (.xlsx)** and structured OFX parsing are not supported yet.
-- **Agents**: none ship yet. `agents/proposals.py` is where a categorization or
-  reconciliation agent plugs in. It can only queue proposals.
+- **Agents**: one agent (journal-drafter) drafts one entry per request. Batch drafting
+  (e.g. every line of a statement), duplicate detection against already-posted entries and
+  learning from past approvals are not built yet. Small local models will sometimes decline
+  or pick the wrong account, which is why every draft goes through review.
 - **Ledger**: corrections need reversing entries (posted entries are immutable). Period
   locks, chart-of-accounts import and an optional "proposer cannot approve own entry"
   (segregation of duties) rule are planned.
