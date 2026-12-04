@@ -153,8 +153,10 @@ def test_journal_entry_summary_is_plain_language(ws):
                                         [{"tag": "S1", "document": "march.pdf", "locator": "p. 2",
                                           "excerpt": "Service fee 25.00"}])
     conn = ws.connect()
-    md = proposal_summary_md(_row(conn, pid), CHART)
-    for text in ("Journal entry · pending", "AI agent **journal-drafter**", "Passes every check",
+    from private_ledger.ui.queries import live_validation
+
+    md = proposal_summary_md(_row(conn, pid), CHART, None, live_validation(ws, _row(conn, pid)))
+    for text in ("Journal entry · pending", "AI agent **journal-drafter**", "Passes every check as of now",
                  "| 6100 | Bank and merchant fees | 25.00 |", "| **Total** | | **25.00** | **25.00** | balanced |",
                  "#### Why", "Statement shows a 25.00 fee.", "📄 march.pdf, p. 2: \"Service fee 25.00\""):
         assert text in md, text

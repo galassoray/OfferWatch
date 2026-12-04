@@ -11,6 +11,7 @@ Flow::
 from __future__ import annotations
 
 import json
+import secrets
 import sqlite3
 from dataclasses import dataclass
 
@@ -158,3 +159,93 @@ def reject(conn: sqlite3.Connection, proposal_id: int, reviewer: str, note: str 
         )
         audit.record(conn, reviewer, "proposal.rejected", f"proposal:{proposal_id}", {"note": note})
     return Decision(proposal_id, "rejected")
+
+
+# --------------------------------------------------------------------------- bulk approval
+MAX_BATCH = 200
+
+
+@dataclass(frozen=True)
+class BatchItem:
+    proposal_id: int
+    outcome: str                      # approved | blocked | skipped
+    detail: str
+    journal_entry_id: int | None = None
+    bank_match_id: int | None = None
+    errors: tuple = ()
+
+
+@dataclass(frozen=True)
+class BatchResult:
+    batch_id: str
+    reviewer: str
+    items: tuple[BatchItem, ...]
+
+    def by_outcome(self, outcome: str) -> list[BatchItem]:
+        return [i for i in self.items if i.outcome == outcome]
+
+
+def approve_batch(conn: sqlite3.Connection, proposal_ids, reviewer: str, note: str = "") -> BatchResult:
+    """Approve several proposals with one named reviewer.
+
+    Behaviour (chosen as the safer and clearer option):
+    * every proposal goes through ``approve()`` individually: fresh validation against the
+      current chart and period lock, its own transaction, its own audit rows, and the
+      database triggers. A batch can never approve anything a single approval would refuse;
+    * proposals that fail stay pending and are reported with their reasons; valid ones are
+      approved. Blocking the whole batch would add no safety and would hide which items
+      need attention;
+    * the batch is bracketed by ``proposal.batch_started`` and ``proposal.batch_completed``
+      audit events. A crash part-way leaves a start without a completion, and every item
+      processed before it already has its own approval or block record;
+    * a database refusal of one item (e.g. a trigger) is recorded as blocked and the batch
+      continues; nothing is posted for that item.
+    """
+    reviewer = _require_reviewer(reviewer)
+    try:
+        ids = list(dict.fromkeys(int(i) for i in proposal_ids))
+    except (TypeError, ValueError):
+        raise ReviewError("Proposal numbers must be whole numbers.") from None
+    if not ids:
+        raise ReviewError("Select at least one pending proposal.")
+    if len(ids) > MAX_BATCH:
+        raise ReviewError(f"Approve at most {MAX_BATCH} proposals at a time.")
+    batch_id = secrets.token_hex(6)
+    with transaction(conn):
+        audit.record(conn, reviewer, "proposal.batch_started", f"batch:{batch_id}",
+                     {"proposal_ids": ids, "note": note})
+
+    items: list[BatchItem] = []
+    for pid in ids:
+        try:
+            row = get_proposal(conn, pid)
+        except ReviewError:
+            items.append(BatchItem(pid, "skipped", "not found in this workspace"))
+            continue
+        if row["status"] != "pending":
+            items.append(BatchItem(pid, "skipped", f"already {row['status']}"))
+            continue
+        try:
+            d = approve(conn, pid, reviewer, note)
+        except ReviewError as exc:
+            items.append(BatchItem(pid, "skipped", str(exc)))
+            continue
+        except sqlite3.DatabaseError as exc:  # a trigger refused it; approve() rolled back
+            items.append(BatchItem(pid, "blocked", f"the database refused it: {exc}"))
+            continue
+        if d.status == "approved":
+            what = (f"bank match #{d.bank_match_id} recorded" if d.bank_match_id
+                    else f"posted as journal entry #{d.journal_entry_id}")
+            items.append(BatchItem(pid, "approved", what, d.journal_entry_id, d.bank_match_id))
+        else:
+            errors = tuple(d.validation.errors) if d.validation else ()
+            items.append(BatchItem(pid, "blocked", "failed validation", errors=errors))
+
+    with transaction(conn):
+        audit.record(conn, reviewer, "proposal.batch_completed", f"batch:{batch_id}", {
+            "approved": [i.proposal_id for i in items if i.outcome == "approved"],
+            "blocked": {str(i.proposal_id): [e.get("code") for e in i.errors] or [i.detail] for i in items
+                        if i.outcome == "blocked"},
+            "skipped": {str(i.proposal_id): i.detail for i in items if i.outcome == "skipped"},
+        })
+    return BatchResult(batch_id, reviewer, tuple(items))

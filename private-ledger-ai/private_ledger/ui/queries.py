@@ -7,13 +7,15 @@ from dataclasses import dataclass, field
 
 from private_ledger.controls import audit, ledger, review_queue
 from private_ledger.controls.period import get_period_lock
+from private_ledger.controls.reconciliation import match_context, validate_bank_match
+from private_ledger.controls.validation import validate_journal_entry
 from private_ledger.ingest.pipeline import list_documents
 from private_ledger.ui.components import actor_label, describe_event, fmt_ts, money
 from private_ledger.workspaces import Workspace
 
 STATUS_FILTERS = {"Pending": "pending", "Approved": "approved", "Rejected": "rejected", "All": None}
 KIND_FILTERS = {"All types": None, "Journal entries": "journal_entry", "Bank matches": "bank_match"}
-QUEUE_HEADERS = ["#", "Proposed", "From", "Type", "Status", "Checks", "Date", "Description", "Amount"]
+QUEUE_HEADERS = ["#", "Proposed", "From", "Type", "Status", "Validation now", "Date", "Description", "Amount"]
 DOC_HEADERS = ["#", "File", "Type", "Pages / rows", "Passages", "Status", "Uploaded", "By", "Notes"]
 AUDIT_HEADERS = ["#", "Time", "Who", "What happened", "Event", "Details"]
 TB_HEADERS = ["Account", "Name", "Type", "Debits", "Credits", "Balance"]
@@ -85,6 +87,16 @@ def queue_rows(ws: Workspace, status_label: str = "Pending", kind_label: str = "
     conn = ws.connect()
     try:
         rows = review_queue.list_proposals(conn, status)
+        chart, lock = ledger.load_chart(conn), get_period_lock(conn)
+        live = {}
+        for r in rows:  # pending items are re-checked now (read-only), so a later lock or chart change shows
+            if r["status"] != "pending" or (kind and r["kind"] != kind):
+                continue
+            payload = json.loads(r["payload"])
+            if r["kind"] == "bank_match":
+                live[r["id"]] = validate_bank_match(payload, match_context(conn, payload)).ok
+            else:
+                live[r["id"]] = validate_journal_entry(payload, chart, lock).ok
     finally:
         conn.close()
     out = []
@@ -93,7 +105,10 @@ def queue_rows(ws: Workspace, status_label: str = "Pending", kind_label: str = "
             continue
         payload = json.loads(r["payload"])
         validation = json.loads(r["validation"] or "{}")
-        checks = "Passes" if validation.get("ok") else "Problems"
+        if r["status"] == "pending":
+            checks = "Passes" if live.get(r["id"]) else "Fails"
+        else:
+            checks = "Passed" if r["status"] == "approved" else "—"
         if r["kind"] == "bank_match":
             bank = payload.get("bank_line") or {}
             out.append([r["id"], fmt_ts(r["created_at"]), actor_label(r["source"]), "Bank match", r["status"], checks,
@@ -157,3 +172,18 @@ def ledger_line(ws: Workspace, line_id) -> dict | None:
         return dict(row) if row else None
     finally:
         conn.close()
+
+
+def live_validation(ws: Workspace, row) -> dict:
+    """Validation of a proposal as of now (current chart, period lock and matches). Read-only; the
+    review queue runs the same checks again at approval, so this is for display only."""
+    payload = json.loads(row["payload"])
+    conn = ws.connect()
+    try:
+        if row["kind"] == "bank_match":
+            res = validate_bank_match(payload, match_context(conn, payload))
+        else:
+            res = validate_journal_entry(payload, ledger.load_chart(conn), get_period_lock(conn))
+    finally:
+        conn.close()
+    return {"ok": res.ok, "errors": res.errors}

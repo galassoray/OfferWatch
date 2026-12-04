@@ -195,6 +195,13 @@ def describe_event(action: str, target: str, details_json: str) -> str:
                 f"{len(d.get('rejected') or [])} rejected")
     if action == "period_lock.changed":
         return f"Period lock set to {d['to']}" if d.get("to") else "Period lock cleared"
+    if action == "proposal.batch_started":
+        return f"Started a batch approval of {plural(len(d.get('proposal_ids') or []), 'proposal')}"
+    if action == "proposal.batch_completed":
+        return (f"Batch approval finished: {len(d.get('approved') or [])} approved, "
+                f"{len(d.get('blocked') or {})} blocked, {len(d.get('skipped') or {})} skipped")
+    if action == "ledger.exported":
+        return f"Exported the posted journal ({plural(d.get('entries', 0), 'entry', 'entries')})"
     if action == "agent.run":
         agent = (target or "").partition(":")[2]
         return f"AI agent {agent} ran ({d.get('outcome', '?')})"

@@ -443,9 +443,10 @@ def build_app(services: Services) -> gr.Blocks:
 
     # ================================================================ review queue
     def queue_view(cid, status_label, kind_label):
-        """Returns: workload html, table, empty html, tab label."""
+        """Returns: workload html, table, empty html, tab label, bulk-selection choices, bulk panel."""
         if not cid:
-            return "", gr.Dataframe(value=[], visible=False), "", gr.Tab(label="Review Queue")
+            return ("", gr.Dataframe(value=[], visible=False), "", gr.Tab(label="Review Queue"),
+                    gr.CheckboxGroup(choices=[], value=[]), gr.Accordion(visible=False))
         ws = ws_of(cid)
         c = q.queue_counts(ws)
         rows = q.queue_rows(ws, status_label, kind_label)
@@ -458,8 +459,12 @@ def build_app(services: Services) -> gr.Blocks:
         else:
             empty = ui.empty_state("No proposals match this filter", "Try another status or type.")
         label = f"Review Queue ({c['pending']})" if c["pending"] else "Review Queue"
+        pending = q.queue_rows(ws, "Pending", kind_label)
+        choices = [(f"#{r[0]} · {r[3]} · {r[6]} · {r[7]} · {r[8]} · {'passes validation now' if r[5] == 'Passes' else 'FAILS validation now'}",
+                    r[0]) for r in pending]
         return (ui.workload_html(c["pending"], c["journal"], c["matches"], c["approved"], c["rejected"]),
-                gr.Dataframe(value=rows, visible=bool(rows)), empty, gr.Tab(label=label))
+                gr.Dataframe(value=rows, visible=bool(rows)), empty, gr.Tab(label=label),
+                gr.CheckboxGroup(choices=choices, value=[]), gr.Accordion(visible=bool(pending)))
 
     def open_from_table(evt: gr.SelectData):
         row = evt.row_value or []
@@ -469,16 +474,16 @@ def build_app(services: Services) -> gr.Blocks:
             return gr.skip()
 
     def load_proposal(cid, pid):
-        """Returns: summary, json, decision panel visibility, decision banner."""
+        """Returns: summary, json, decision panel visibility."""
         if not cid or not pid:
             return (ui.empty_state("Select a proposal", "Click a row in the list above to open it."), None,
-                    gr.Column(visible=False), "")
+                    gr.Column(visible=False))
         ws = ws_of(cid)
         conn = ws.connect()
         try:
             row = dict(review_queue.get_proposal(conn, int(pid)))
         except review_queue.ReviewError as exc:
-            return ui.banner("warning", "Proposal not found", str(exc)), None, gr.Column(visible=False), ""
+            return ui.banner("warning", "Proposal not found", str(exc)), None, gr.Column(visible=False)
         finally:
             conn.close()
         line = q.ledger_line(ws, json.loads(row["payload"]).get("journal_line_id")) if row["kind"] == "bank_match" else None
@@ -486,8 +491,9 @@ def build_app(services: Services) -> gr.Blocks:
                                       "decision_note")}
         detail.update(payload=json.loads(row["payload"]), citations=json.loads(row["citations"]),
                       validation=json.loads(row["validation"] or "{}"))
-        return (proposal_summary_md(row, entries_common.read_chart(ws), line), detail,
-                gr.Column(visible=row["status"] == "pending"), "")
+        live = q.live_validation(ws, row) if row["status"] == "pending" else None
+        return (proposal_summary_md(row, entries_common.read_chart(ws), line, live), detail,
+                gr.Column(visible=row["status"] == "pending"))
 
     def decide(cid, pid, reviewer, note, approve: bool):
         if not cid or not pid:
@@ -499,18 +505,51 @@ def build_app(services: Services) -> gr.Blocks:
             return ui.banner("warning", "Decision not recorded", str(exc))
         finally:
             conn.close()
+        who = reviewer.strip()
         if d.status == "approved" and d.bank_match_id:
-            return ui.banner("success", f"Approved: bank match #{d.bank_match_id} recorded",
+            return ui.banner("success", f"Proposal #{d.proposal_id} approved: bank match #{d.bank_match_id} recorded",
                              "The statement line and ledger line are now linked. No journal entry was created or "
-                             f"changed. Approved by {reviewer.strip()}.")
+                             f"changed. Approved by {who}.")
         if d.status == "approved":
-            return ui.banner("success", f"Approved and posted as journal entry #{d.journal_entry_id}",
-                             f"Approved by {reviewer.strip()}; the validator re-checked it before posting.")
+            return ui.banner("success", f"Proposal #{d.proposal_id} approved and posted as journal entry "
+                             f"#{d.journal_entry_id}", f"Approved by {who}; the validator re-checked it before posting.")
         if d.status == "rejected":
             return ui.banner("info", f"Proposal #{d.proposal_id} rejected",
-                             f"Recorded with your name ({reviewer.strip()}). It will not reach the ledger.")
-        return ui.banner("danger", "Approval blocked by the validator. Nothing was posted.",
+                             f"Recorded with your name ({who}). It will not reach the ledger.")
+        return ui.banner("danger", f"Proposal #{d.proposal_id}: approval blocked by the validator. Nothing was posted.",
                          items=entries_common.describe_errors(d.validation.errors))
+
+    def next_pending(cid, current, decision_html, auto: bool):
+        """After a decision, open the next pending proposal (if the user asked for that)."""
+        if not cid or not auto or "pla-banner success" not in (decision_html or "") and \
+                "pla-banner info" not in (decision_html or ""):
+            return gr.skip()
+        ids = [r[0] for r in q.queue_rows(ws_of(cid), "Pending", "All types")]
+        later = [i for i in ids if i > int(current or 0)]
+        return (later or ids or [None])[0] if (later or ids) else gr.skip()
+
+    def approve_selected(cid, selected, reviewer, note):
+        if not cid:
+            return ui.banner("warning", "Select a client first")
+        if not selected:
+            return ui.banner("warning", "Nothing selected", "Tick the proposals to approve, or use Select all shown.")
+        conn = ws_of(cid).connect()
+        try:
+            result = review_queue.approve_batch(conn, selected, reviewer, note or "")
+        except review_queue.ReviewError as exc:
+            return ui.banner("warning", "Batch not approved", str(exc))
+        finally:
+            conn.close()
+        ok, blocked, skipped = (result.by_outcome(o) for o in ("approved", "blocked", "skipped"))
+        lines = [f"#{i.proposal_id}: {i.detail}" for i in ok]
+        lines += [f"#{i.proposal_id}: NOT approved, stays pending. "
+                  + "; ".join(entries_common.describe_errors(list(i.errors)) or [i.detail]) for i in blocked]
+        lines += [f"#{i.proposal_id}: skipped ({i.detail})" for i in skipped]
+        kind = "success" if not blocked and not skipped else ("warning" if ok else "danger")
+        return ui.banner(kind, f"Batch approval by {result.reviewer}: {len(ok)} approved · {len(blocked)} blocked · "
+                         f"{len(skipped)} skipped",
+                         "Each proposal was re-validated on its own; blocked ones stay pending."
+                         + audit_note(cid, "proposal.batch_completed"), items=lines)
 
     # ================================================================ reconciliation
     def recon_choices(cid):
@@ -838,6 +877,11 @@ def build_app(services: Services) -> gr.Blocks:
                                           "is recorded with the reviewer's name; approvals are re-validated."))
                     rq_lock = H()
                     workload = H()
+                    with gr.Row(elem_classes="pla-actionrow"):
+                        reviewer = gr.Textbox(label="Reviewer: your name or initials (required for every decision)",
+                                              scale=2)
+                        auto_next = gr.Checkbox(value=True, label="After each decision, open the next pending proposal",
+                                                scale=2)
                     with gr.Row():
                         status_filter = gr.Radio(["Pending", "Approved", "Rejected", "All"], value="Pending",
                                                  label="Show", scale=2)
@@ -845,6 +889,19 @@ def build_app(services: Services) -> gr.Blocks:
                     queue_empty = H()
                     queue_table = gr.Dataframe(headers=q.QUEUE_HEADERS, value=[], interactive=False, wrap=True,
                                                label="Click a row to open it", visible=False)
+                    with gr.Accordion("Approve several proposals at once", open=False, visible=False) as bulk_acc:
+                        H('<div class="pla-help">Tick the proposals to approve. Each one is re-validated on its own '
+                          "(chart of accounts, balance, period lock) and approved under your name; any that fail stay "
+                          "pending and are listed with the reason. Open a proposal first if you have not read it."
+                          "</div>")
+                        bulk_select = gr.CheckboxGroup(choices=[], value=[], label="Pending proposals")
+                        with gr.Row():
+                            bulk_all_btn = gr.Button("Select all shown", size="sm", scale=0, min_width=160)
+                            bulk_none_btn = gr.Button("Clear selection", size="sm", scale=0, min_width=160)
+                        with gr.Row(elem_classes="pla-actionrow"):
+                            bulk_note = gr.Textbox(label="Note for every approval (optional)", scale=3)
+                            bulk_approve_btn = gr.Button("Approve selected", variant="primary", scale=1)
+                    bulk_msg = H()   # outside the panel: stays visible when the panel closes after approving
                     with gr.Row():
                         pid = gr.Number(value=None, precision=0, minimum=1, label="Open proposal #",
                                         elem_classes="pla-compact", scale=0, min_width=180)
@@ -852,9 +909,7 @@ def build_app(services: Services) -> gr.Blocks:
                           "number.</div>")
                     summary = gr.Markdown(elem_classes="pla-summary")
                     with gr.Column(visible=False, elem_classes="pla-decision") as decision_col:
-                        with gr.Row():
-                            reviewer = gr.Textbox(label="Reviewer (your name or initials, required)", scale=1)
-                            note = gr.Textbox(label="Note (optional)", scale=2)
+                        note = gr.Textbox(label="Note (optional). Press Enter to approve")
                         with gr.Row():
                             approve_btn = gr.Button("Approve", variant="primary", scale=3)
                             reject_btn = gr.Button("Reject", variant="stop", scale=1)
@@ -950,7 +1005,7 @@ def build_app(services: Services) -> gr.Blocks:
         home_outputs = [home_title, home_kpis, next_html, next_btn, next_target, activity, welcome_col, dash_col]
         gate_outputs = [docs_gate, ask_gate, je_gate, rq_gate, rc_gate, au_gate,
                         docs_body, ask_body, je_body, rq_body, rc_body, au_body]
-        queue_outputs = [workload, queue_table, queue_empty, review_tab]
+        queue_outputs = [workload, queue_table, queue_empty, review_tab, bulk_select, bulk_acc]
         recon_clear = [recon_msg, m_title, m_table, e_title, e_table, o_title, o_table, m_none, p_table, recon_dl,
                        exc_state, acct_state, exc_panel, p_acc]
 
@@ -970,8 +1025,8 @@ def build_app(services: Services) -> gr.Blocks:
                       [client], [je_lock, rq_lock, lock_status])
         client.change(lambda c, st, k: queue_view(c, st, k), [client, status_filter, kind_filter], queue_outputs)
         client.change(lambda: (None, ui.empty_state("Select a proposal", "Click a row in the list above to open it."),
-                               None, gr.Column(visible=False), ""), None,
-                      [pid, summary, detail_json, decision_col, decision_msg])
+                               None, gr.Column(visible=False), "", ""), None,
+                      [pid, summary, detail_json, decision_col, decision_msg, bulk_msg])
         client.change(recon_choices, [client], [recon_doc, recon_acct, rc_hint])
         client.change(reset_recon, None, recon_clear)
         client.change(lambda c: (q.audit_rows(ws_of(c)) if c else [], "", q.trial_balance_rows(ws_of(c)) if c else []),
@@ -1023,14 +1078,23 @@ def build_app(services: Services) -> gr.Blocks:
         review_tab.select(lambda c: lock_banner(c, "Journal entries"), [client], [rq_lock])
         status_filter.change(refresh_queue, [client, status_filter, kind_filter], queue_outputs)
         kind_filter.change(refresh_queue, [client, status_filter, kind_filter], queue_outputs)
-        queue_table.select(open_from_table, None, [pid])
-        pid.change(load_proposal, [client, pid], [summary, detail_json, decision_col, decision_msg])
-        for btn, approve in ((approve_btn, True), (reject_btn, False)):
-            btn.click(lambda c, p, r, n, a=approve: decide(c, p, r, n, a), [client, pid, reviewer, note],
-                      [decision_msg]).then(
-                lambda c, p: load_proposal(c, p)[:3], [client, pid], [summary, detail_json, decision_col]).then(
+        queue_table.select(open_from_table, None, [pid]).then(lambda: "", None, [decision_msg])
+        pid.input(lambda: "", None, [decision_msg])
+        pid.change(load_proposal, [client, pid], [summary, detail_json, decision_col])
+        for trigger, approve in ((approve_btn.click, True), (note.submit, True), (reject_btn.click, False)):
+            trigger(lambda c, p, r, n, a=approve: decide(c, p, r, n, a), [client, pid, reviewer, note],
+                    [decision_msg]).then(
+                load_proposal, [client, pid], [summary, detail_json, decision_col]).then(
                 refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(
-                lambda c: (q.trial_balance_rows(ws_of(c)) if c else [], ""), [client], [tb_table, note])
+                lambda c: (q.trial_balance_rows(ws_of(c)) if c else [], ""), [client], [tb_table, note]).then(
+                next_pending, [client, pid, decision_msg, auto_next], [pid])
+        bulk_all_btn.click(lambda c, k: [r[0] for r in q.queue_rows(ws_of(c), "Pending", k)] if c else [],
+                           [client, kind_filter], [bulk_select])
+        bulk_none_btn.click(lambda: [], None, [bulk_select])
+        bulk_approve_btn.click(approve_selected, [client, bulk_select, reviewer, bulk_note], [bulk_msg]).then(
+            refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(
+            load_proposal, [client, pid], [summary, detail_json, decision_col]).then(
+            lambda c: (q.trial_balance_rows(ws_of(c)) if c else [], ""), [client], [tb_table, bulk_note])
 
         # reconciliation
         recon_tab.select(recon_choices, [client], [recon_doc, recon_acct, rc_hint])

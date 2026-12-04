@@ -37,9 +37,11 @@ def who(source: str) -> str:
     return f"**{_cell(name)}** (entered by a person)"
 
 
-def _validation(validation: dict) -> str:
+def _validation(validation: dict, live: bool = False) -> str:
     if validation.get("ok"):
-        return "✅ **Passes every check.** The validator runs again when you approve."
+        return ("✅ **Passes every check as of now** (chart of accounts, balance, period lock). "
+                "The validator runs again when you approve." if live else
+                "✅ **Passed every check** when it was recorded.")
     errors = describe_errors(validation.get("errors") or [])
     return "❌ **Cannot be approved as it stands:**\n" + "\n".join(f"- {_cell(e)}" for e in errors)
 
@@ -104,13 +106,15 @@ def _citations(citations: list) -> list[str]:
     return out
 
 
-def proposal_summary_md(row: dict, chart: dict, ledger_line: dict | None = None) -> str:
+def proposal_summary_md(row: dict, chart: dict, ledger_line: dict | None = None,
+                        live_validation: dict | None = None) -> str:
+    """``live_validation`` (for pending proposals) is shown instead of the result stored at queue time."""
     payload = json.loads(row["payload"])
-    validation = json.loads(row.get("validation") or "{}")
+    validation = live_validation if live_validation is not None else json.loads(row.get("validation") or "{}")
     kind = "Bank match" if row["kind"] == "bank_match" else "Journal entry"
     parts = [f"### Proposal {row['id']} · {kind} · {row['status']}",
              f"Proposed by {who(row['source'])} on {str(row['created_at'])[:16].replace('T', ' ')} UTC", "",
-             _validation(validation), ""]
+             _validation(validation, live=live_validation is not None), ""]
     if row["kind"] == "bank_match":
         parts += ["#### The match", *_match_table(payload, ledger_line, chart)]
     else:
