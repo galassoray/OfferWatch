@@ -51,91 +51,82 @@ You need, once:
 Internet is needed **only during setup** (Python packages and models). After that, the
 app runs fully offline.
 
-1. **Unzip** `private-ledger-ai.zip` somewhere you keep programs, for example
-   `C:\PrivateLedgerAI`. Client data is *not* stored here: it goes to
-   `%LOCALAPPDATA%\PrivateLedgerAI`.
-2. **Get the models.** Open *Command Prompt* and run these two commands once (about 5 GB):
+1. **Extract** `private-ledger-ai.zip`: right-click it → **Extract All…** → choose a folder you
+   own, for example `Documents\PrivateLedgerAI`. (Running `setup.bat` from *inside* the ZIP
+   preview does not work; setup tells you if you try.) Client data is *not* stored here: it
+   goes to `%LOCALAPPDATA%\PrivateLedgerAI`.
+2. **Install Python 3.12 (64-bit)** from python.org with **"Add python.exe to PATH"** ticked,
+   and **Ollama for Windows** from ollama.com/download.
+3. **Double-click `setup.bat`.** In four numbered steps it:
+   1. checks the folder is writable and finds a supported 64-bit Python (it explains exactly what
+      to do if Python is missing, 32-bit, too new, or only the Microsoft Store placeholder);
+   2. creates a private `.venv` and installs the components (a log is kept in `setup.log`; if it
+      fails it explains internet, proxy and antivirus causes);
+   3. finds Ollama (even if it was just installed and is not on PATH yet) and **offers to download
+      the two models** (about 5 GB, once);
+   4. runs the **installation check** (below) and tells you if anything still needs fixing.
 
-   ```bat
-   ollama pull llama3.1:8b
-   ```
-   ```bat
-   ollama pull nomic-embed-text
-   ```
-3. **Install the app.** Double-click **`setup.bat`** in the unzipped folder. It:
-   - finds 64-bit Python (3.12 is preferred);
-   - creates a private `.venv` and installs the components;
-   - checks that they import;
-   - tells you whether Ollama and the two models are present.
-
-   It is safe to run again at any time.
-4. **Start the app.** Double-click **`run.bat`**. Your browser opens at
-   http://127.0.0.1:7860. Keep the black window open while you work; close it to stop the
-   app.
+   It is safe to run again at any time; it never touches client data.
+4. **Double-click `run.bat`.** It runs a quick start-up check first (components, settings, data
+   folder, port). If the app is **already running**, it simply opens it in your browser. Otherwise
+   your browser opens at http://127.0.0.1:7860. Keep the black window open while you work;
+   close it to stop the app.
+5. **Double-click `verify.bat`** whenever something seems wrong. It checks, read-only: Python,
+   components, configuration, the data folder (writable; warns if inside OneDrive/Dropbox), free
+   space, the port, Ollama and both models, and **every client database** (integrity, schema
+   version, audit trail, independent checkpoints, folder present). Every problem comes with a
+   **Fix:** line. The same check is on the **System** tab (**Run the installation check**).
 
 ### First-run checklist
 
-Do these once, in order. Each step names the exact button you will see. (For a guided tour
-with sample data instead, click **Open a practice client (sample data)** on Home and follow
-the steps it shows.)
+Do these once, in order. Each step names the exact button you will see.
 
 - [ ] **Start-up window:** `run.bat` prints *Local AI: ready*. If it prints a warning instead,
-  follow it (start Ollama, or run the `ollama pull` command it shows).
-- [ ] **Header:** the dark bar at the top shows *No client selected*, plus green
-  **Local AI ready** and **Offline** pills.
-- [ ] **Home → Create your first client workspace:** type a name (e.g. *Test Client*) and
-  click **Create client workspace**. The header now shows the client's name and **No period
-  lock**, and Home shows the overview cards.
+  it says whether Ollama is not installed, not running, or missing a model, and what to do.
+- [ ] **Header:** the dark bar at the top shows *No client selected* and the **Local AI ready**
+  and **Offline** pills.
+- [ ] **System → Run the installation check:** expect *Everything is ready* (or warnings with a
+  fix each).
+- [ ] **Try the practice client first (recommended):** on Home click **Open a practice client
+  (sample data)**. Its Home page lists the steps: approve the 7 sample entries in the Review
+  Queue, then on Bank Reconciliation choose `practice_bank_statement.csv` and **1000 -
+  Operating cash** and click **Process end to end**. Expect *5 match proposal(s) and 1 journal
+  proposal(s) queued*, and a reconciliation that agrees (*Unexplained difference 0.00*).
+- [ ] **Create your real client:** **+ New client** (or, on a fresh install, the box on Home),
+  type the name and click **Create client workspace**. The header now shows the client's name
+  and **No period lock**.
 - [ ] **Documents:** drop a bank statement (PDF or CSV) on the upload area and click **Upload
-  and index**. The green message says it is ready to search, and the list shows status
-  **Ready**.
-- [ ] **Ask:** type *What was the ending balance?* and click **Ask**. The answer cites `[S1]`,
-  and the cited source opens below it.
+  and index**. The list shows status **Ready**. Click the row, then **Summarize and classify**
+  to check the app read it correctly.
 - [ ] **Journal Entries → Enter an entry:** in **Quick entry**, type
   `Dr 6100 25.00, Cr 1000 25.00, memo: Test fee, date: 4/28/2026` and click **Fill
-  voucher**. Enter your initials in **Proposed by**. The badge turns green (*Balanced*) and
-  the message says *Ready to submit*. Click **Add to review queue**. The confirmation names
-  the proposal number and the form clears.
-- [ ] **Home:** the card *Waiting for review* shows 1. Click **Open Review Queue**. The queue
-  opens with that proposal already open.
-- [ ] **Review Queue:** type your initials in **Reviewer** at the top (it is used for every
-  decision on this screen). The summary says *Passes every check as of now*. Click
-  **Approve**. Expect *Proposal #1 approved and posted as journal entry #1*.
-- [ ] **Journal Entries → Bulk upload:** drop `samples\bulk_upload_test.csv` (or the
-  `.xlsx`) on the upload area and click **Check and add to review queue**. Expect *2 entries
-  queued for review · 4 rejected*, and a table of problems with row numbers.
-- [ ] **Review Queue → Approve several proposals at once:** click **Select all shown**, then
-  **Approve selected**. Expect *Batch approval by …: 2 approved*, with each result listed.
-- [ ] **Journal Entries → Posted journal:** the three posted entries are listed with who
-  approved them. Click one to see its lines. Click **Export the full posted journal (CSV)**,
-  then **Download posted journal (CSV)**.
-- [ ] **Bank Reconciliation:** choose the statement and **1000 - Operating cash**, then
-  click **Run matching**. The summary card shows the statement balance, the book balance,
-  both adjusted balances and the unexplained difference, followed by three tables.
-  **Download workpaper (CSV)** and **Download workpaper (PDF)** give the workpaper. Click an
-  exception, then **Prepare a journal entry from this line**.
-- [ ] **Journal Entries → Posted journal:** click an entry, enter your initials and a reason
-  under **Reverse this entry**, and click **Propose reversal**. The reversal waits in the
-  Review Queue; the original entry never changes.
-- [ ] **Audit & Controls → Trial balance:** pick a period, check that debits equal credits,
-  and click **Export CSV**.
-- [ ] **Audit & Controls:** opening the tab verifies the audit trail at once. Expect the green
-  *Audit trail verified* message (re-run it with **Verify audit trail integrity**). It also
-  reports how many independent checkpoints it matched.
-
-The test client can stay; create a fresh workspace (**+ New client**) for real work.
+  voucher**. Enter your initials in **Proposed by**, then click **Add to review queue**.
+- [ ] **Review Queue:** type your initials in **Reviewer** at the top, open the proposal, and
+  click **Approve**. Expect *Proposal #… approved and posted as journal entry #…*.
+- [ ] **Bank Reconciliation:** choose the statement and the cash account and click **Run
+  matching** (or **Process end to end**). **Download workpaper (PDF)** gives the signed-off
+  workpaper.
+- [ ] **Audit & Controls:** expect the green *Audit trail verified* message.
+- [ ] **Back up:** **Audit & Controls → Backup → Export client backup** (see *Backup and
+  recovery*). Do this regularly and keep the file off this computer.
 
 ### Troubleshooting (Windows)
 
+First run **`verify.bat`**: it names the problem and the fix. Common cases:
+
 | Symptom | Fix |
 |---|---|
-| `setup.bat` says Python was not found | Install 64-bit Python 3.12 from python.org with "Add python.exe to PATH" ticked, then re-run `setup.bat`. |
-| `setup.bat` fails while installing | Usually no internet or a company proxy during setup. Fix that and re-run (safe to repeat). |
-| Header pill says **Local AI not running** | Start *Ollama* from the Start menu (tray icon), then click **Check again** on the System tab. Documents, journal entries and reviews keep working meanwhile. |
-| Header pill says **AI models missing** | Run the `ollama pull` command(s) that `run.bat` or the System tab shows. |
-| `run.bat` says the port is in use | The app is already open in another window: use that browser tab. Or run `set PLA_PORT=7861` then `run.bat` in the same Command Prompt. |
-| Browser did not open | Open http://127.0.0.1:7860 yourself. |
-| A bulk upload says "This file was already uploaded" | That exact file (same fingerprint) was processed before, so nothing was queued twice. To resubmit corrected rows, save them as a new file. |
+| `setup.bat` says it is running inside the ZIP file | Right-click the ZIP → **Extract All…**, then run `setup.bat` in the extracted folder. |
+| `setup.bat` says the folder cannot be written | Move the folder to Documents or the Desktop (not `C:\Program Files`). |
+| `setup.bat` says Python was not found, is 32-bit, is too new, or is the Microsoft Store placeholder | Install 64-bit Python 3.12 from python.org with "Add python.exe to PATH" ticked, then re-run `setup.bat`. Other Python versions can stay installed. |
+| `setup.bat` fails while installing | Read `setup.log`. Usually no internet, a company proxy (`set HTTPS_PROXY=http://proxy:port` in the same Command Prompt, then `setup.bat`), or antivirus blocking `.venv`. Re-running is safe. |
+| `setup.bat` or `verify.bat` says the `.venv` folder is damaged | Delete `.venv` (no client data is in it) and run `setup.bat`. |
+| **Local AI not installed / not running** | Install Ollama, or start *Ollama* from the Start menu; then **Check again** on the System tab. Documents, journal entries and reviews keep working meanwhile. |
+| **AI models missing** | Run the `ollama pull …` command(s) shown, or re-run `setup.bat` and answer **Y** to the download. |
+| `run.bat` says another program is using the port | Close that program, or run `set PLA_PORT=7861` then `run.bat` in the same Command Prompt. If the app itself is already running, `run.bat` just opens it. |
+| The app stopped with *Details were saved to …* | Keep that file, run `verify.bat`, then `run.bat`. Your data is safe: every change is saved in a transaction. |
+| `verify.bat` shows a client as FAIL | Stop using that client and follow *Backup and recovery*. |
+| A bulk upload says "This file was already uploaded" | That exact file was processed before, so nothing was queued twice. Save corrected rows as a new file. |
 | "Books are locked through …" | A period lock is set (shown in the header). Use a later date, or change it on Audit & Controls → Period lock (moving it earlier needs a reason). |
 | Windows Defender SmartScreen warns about the `.bat` files | They are plain text: right-click → Edit to read them, then **More info → Run anyway**. |
 

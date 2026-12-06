@@ -1209,6 +1209,22 @@ def build_app(services: Services) -> gr.Blocks:
                if new else ui.banner("success", "Period lock cleared", "Recorded in the audit trail with your reason."))
         return msg, lock_panel(cid), header(cid), ""
 
+    def install_check(progress=gr.Progress()):
+        from private_ledger import doctor
+        progress(0.3, desc="Checking the installation (read-only)…")
+        checks = doctor.run_checks(include_port=False)
+        kind = {"OK": "success", "WARN": "warning", "FAIL": "danger"}
+        fails = sum(c.status == "FAIL" for c in checks)
+        warns = sum(c.status == "WARN" for c in checks)
+        head = (ui.banner("danger", f"{ui.plural(fails, 'problem')} to fix", "Each one says how to fix it.") if fails
+                else ui.banner("warning", f"Ready, with {ui.plural(warns, 'warning')}", "The app works; the warned "
+                               "parts may be limited.") if warns else
+                ui.banner("success", "Everything is ready", f"{len(checks)} checks passed."))
+        rows = "".join(ui.banner(kind[c.status], f"{c.name}: {c.status}", c.detail + (f" Fix: {c.fix}" if c.fix else ""))
+                       for c in checks if c.status != "OK")
+        ok = ", ".join(c.name for c in checks if c.status == "OK")
+        return head + rows + f'<div class="pla-help">Passed: {ui.esc(ok)}.</div>'
+
     def system_html():
         st = services.system_status()
         guard_on, blocked = services.guard_status()
@@ -1692,6 +1708,12 @@ def build_app(services: Services) -> gr.Blocks:
                 H(ui.page_title("System", "Local AI, privacy and storage status for this computer."))
                 sys_box = H()
                 sys_btn = gr.Button("Check again", variant="primary")
+                H(ui.section("Verify installation") + '<div class="pla-help">A full read-only check of this '
+                  "installation: Python, components, the data folder, free space, the local AI and its models, and "
+                  "every client database (integrity, audit trail, checkpoints). The same check runs from "
+                  "<code>verify.bat</code>. It never changes your data.</div>")
+                verify_install_btn = gr.Button("Run the installation check", scale=0, min_width=280)
+                verify_install_box = H()
 
         # ================================================================ events
         theme_btn.click(None, js=TOGGLE_JS)
@@ -1901,6 +1923,7 @@ def build_app(services: Services) -> gr.Blocks:
         # system
         system_tab.select(lambda c: (system_html(), header(c)), [client], [sys_box, header_box])
         sys_btn.click(lambda c: (system_html(), header(c)), [client], [sys_box, header_box])
+        verify_install_btn.click(install_check, None, [verify_install_box])
         # Each page load reads the client list afresh (clients created since start-up must appear).
         demo.load(lambda: (system_html(), gr.Dropdown(choices=client_choices(), value=None), *home(None)), None,
                   [sys_box, client, *home_outputs])

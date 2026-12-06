@@ -19,7 +19,13 @@ def main() -> int:
 
     # Gradio stages uploads in a temp folder. Keep those copies of client files
     # inside the app's own data folder (not the shared system temp).
-    settings.upload_tmp_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        settings.upload_tmp_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        print(f"Cannot write to the data folder {settings.data_dir}: {exc}\n"
+              "Choose a folder you can write to (Command Prompt: set PLA_DATA_DIR=C:\\Users\\<you>\\PrivateLedgerData,"
+              " then run.bat from that window), or ask IT to allow writing there.", file=sys.stderr)
+        return 4
     os.environ["GRADIO_TEMP_DIR"] = str(settings.upload_tmp_dir)
 
     if settings.network_guard:
@@ -41,8 +47,14 @@ def main() -> int:
             if not ok:
                 print(f"                ollama pull {model}")
     else:
-        print("  Local AI    : NOT RUNNING. Start 'Ollama' from the Start menu. The app still opens;")
-        print("                search, Ask and the AI drafter work once Ollama is running.")
+        from private_ledger.doctor import ollama_executable
+        if ollama_executable():
+            print("  Local AI    : Ollama is installed but NOT RUNNING. Start 'Ollama' from the Start menu.")
+        else:
+            print("  Local AI    : Ollama is NOT INSTALLED. Install it from https://ollama.com/download, then run")
+            print(f"                ollama pull {settings.chat_model}  and  ollama pull {settings.embed_model}")
+        print("                The app still opens: documents, entries and reviews work without it;")
+        print("                search, Ask and the AI agents work once Ollama is running.")
     print(f"  Address     : http://{settings.host}:{settings.port} (this computer only). Ctrl+C to stop.")
     demo = build_app(services)
     try:
@@ -57,5 +69,32 @@ def main() -> int:
     return 0
 
 
+def _run() -> int:
+    """main() with a last-resort handler: any unexpected crash is explained and saved to a log file."""
+    try:
+        return main()
+    except KeyboardInterrupt:
+        return 0
+    except Exception:
+        import traceback
+        from datetime import datetime, timezone
+
+        text = traceback.format_exc()
+        log = None
+        try:
+            from private_ledger.config import load_settings
+            logs = load_settings().data_dir / "logs"
+            logs.mkdir(parents=True, exist_ok=True)
+            log = logs / f"error-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.txt"
+            log.write_text(text, encoding="utf-8")
+        except Exception:
+            pass
+        print("\nPrivate Ledger AI stopped because of an unexpected error. Your data is safe: every change is "
+              "saved in a database transaction, so nothing is half-written.", file=sys.stderr)
+        print(f"Details were saved to {log}" if log else text, file=sys.stderr)
+        print("Try run.bat again. If it happens again, run verify.bat and keep the details file.", file=sys.stderr)
+        return 1
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(_run())
