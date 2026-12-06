@@ -10,8 +10,9 @@ This first vertical slice lets you:
 2. upload **PDF, CSV, TXT/MD and OFX/QFX** files into the selected client;
 3. index them locally (Ollama embeddings and a per-client Chroma store);
 4. ask questions over that client's documents, with **citations** to file and page or row;
-5. ask the **journal-drafter agent** to propose a journal entry from the client's documents,
-   with a rationale and citations;
+5. ask the **journal-drafter agent** to propose balanced, multi-line entries from a description,
+   a whole document or a bank-statement line, each with a rationale, citations and an evidence
+   check done in code (weak evidence and duplicates are declined, never queued);
 6. run the **reconciliation-matcher agent** to match a bank statement against the posted
    lines of a cash account, including **split matches** (one deposit = two checks, or two
    card swipes = one entry), with exceptions and outstanding items listed and a
@@ -22,9 +23,12 @@ This first vertical slice lets you:
 8. use a **human review queue**, the only path to the ledger and to recorded bank matches.
    Every proposal is shown as a plain voucher or match summary. The queue is backed by
    deterministic validators, an immutable ledger and a **period lock**;
-9. **reverse** any posted entry in one action, **import a chart of accounts** from CSV or
-   Excel, and view a **trial balance** as of any date or for any period (CSV export);
-10. view a **hash-chained audit trail** and verify it, including against **independent
+9. run the **month-end checklist**, an **anomaly review** of the books and a **document
+   summarizer/classifier**; process a bank statement **end to end** in one run. Every agent only
+   proposes; see *Agents at a glance*;
+10. **reverse** any posted entry in one action, **import a chart of accounts** from CSV or
+    Excel, and view a **trial balance** as of any date or for any period (CSV export);
+11. view a **hash-chained audit trail** and verify it, including against **independent
     checkpoints** that detect a rewrite of the whole history.
 
 New to it? **Home → Open a practice client (sample data)** creates a separate sample client
@@ -278,35 +282,63 @@ Three independent layers protect the ledger:
 LLM, RAG or agent code, and no AI-side module references the ledger tables or the
 approve/reject functions.
 
-### The journal-drafter agent
+### Agents at a glance
 
-On **Journal Entries → Draft with AI**, describe what to record (e.g. *"Record the March bank
-service fee from the statement"*) and click **Draft proposal**. The confirmation names the
-proposal number and the audit event of the run. The agent:
+Every agent can only **propose**: it enqueues through `agents/proposals.py` (or writes an audit
+note), and a named reviewer decides in the Review Queue. No agent can approve, post, record or
+undo a match, lock a period, import a chart or change a posted record. Tests enforce this
+statically (no agent module names a writer or contains write SQL) and at run time (the writers
+are replaced with functions that fail the test if called).
 
-1. retrieves the most relevant chunks of the **selected client's** documents with the same
-   retriever as the Ask tab. If nothing is found, the model is not called;
-2. sends the model the rules, the client's active chart of accounts, the sources tagged
-   `[S1]`, `[S2]`… and your task. The reply is constrained to a JSON schema using Ollama
-   structured outputs, at temperature 0 (Ollama 0.5+; older versions fall back to plain
-   JSON mode);
-3. keeps only `date`, `memo` and `lines` from the reply as the proposal payload. This is the
-   validator's exact format, so extra fields such as `"status": "approved"` are dropped.
-   Numbers the model writes as JSON numbers are kept as their exact text (`25.10` becomes
-   `"25.10"`), so no float is ever created and the validator's rules apply unchanged;
-4. requires a rationale and at least one citation. Citations must be tags that were actually
-   provided, and each is stored with the chunk id, document, page or rows, and an excerpt.
-   Otherwise it declines;
-5. self-checks with the same pure validator (read-only). On failure it retries once with the
-   error codes, then declines instead of queuing an entry that can never be approved;
-6. submits through `agents/proposals.py` as `agent:journal-drafter`. The proposal is
-   `pending` and is approved exactly like any other: by a named reviewer, after the
-   validator runs again, with the database triggers as the final check.
+| Agent | Where | Reads | Proposes | Model? |
+|---|---|---|---|---|
+| Journal drafter | Journal Entries → Draft with AI; Documents → Draft entries from this document; Reconcile → exception | documents, chart, books (read-only) | journal entries | yes |
+| Reconciliation matcher | Bank Reconciliation → Run matching | one statement, cash lines | one-to-one and split matches | PDF extraction only |
+| Exception drafter | Reconcile → Suggest entries for all exceptions | diagnosed exceptions | one journal entry per line missing from the books | via the drafter |
+| Statement processor | Reconcile → Process end to end | one statement | matches, then entries for missing lines | via the above |
+| Anomaly reviewer | Close & Review → Anomaly review | posted entries, lock history, documents | review notes; reversal of an exact duplicate | no |
+| Document summarizer | Documents → Summarize and classify | one document | nothing (verified audit note) | yes |
+| Month-end checklist | Close & Review → Month-end checklist | queue, reconciliations, balances, documents, lock | optional review notes | no |
 
-Every run, whether it proposed, declined or failed, adds an `agent.run` audit event recording
-who triggered it, the instruction, the sources shown, the citations used and the model.
-Document text is treated as untrusted: a malicious document can at worst produce a wrong
-*proposal*, which a human must still approve.
+**Audit & Controls → Agent activity** lists every run: who asked, what, what it read, outcome,
+proposals, evidence strength or the reason it declined.
+
+### The journal-drafter agent (v2)
+
+On **Journal Entries → Draft with AI**, describe what to record, or choose a document under
+**Read from** (or click **Draft entries from this document** on Documents, or **Ask the AI drafter
+instead** on a reconciliation exception). The agent:
+
+1. reads the **selected client's** documents: a search (same retriever as Ask), one whole
+   document, or one bank-statement line (the cited statement section is always `S1`). If
+   nothing is found, the model is not called;
+2. sends the model the rules, the active chart, the related **books** (entries with the same
+   amounts and similar past memos, posted or waiting; read-only) and the sources. The reply is
+   constrained to a JSON schema at temperature 0. It may contain up to 5 entries, each with as
+   many lines as the transaction needs (invoice with sales tax, payroll with withholdings…);
+3. keeps only `date`, `memo` and `lines` of each entry as the payload (extra fields such as
+   `"status": "approved"` are dropped; numbers are kept as exact text);
+4. **checks every draft in code before anything is queued**:
+   - the pure validator (chart, balance, period lock), the same one approval runs again;
+   - a rationale and real citations (tags that were actually provided);
+   - **evidence** (`controls/evidence.py`): every amount must appear in the cited text; one total
+     line may be the sum of the others. *Strong* = every amount and the date are in the text;
+     *Moderate* = a derived total or a date not written in the text; *Weak* = an amount is
+     nowhere in the cited text: **declined, never queued**;
+   - **duplicates** (`controls/history.py`): an entry already posted or already waiting is not
+     queued; a near match (same amount within 7 days) is flagged to the reviewer;
+   - for a statement line: the entry must record that line on the cash account with the same
+     amount and direction, within the matching window, and cite the statement;
+5. retries **once**, sending back only the failing entries and their problems; what still fails is
+   reported and not queued;
+6. submits each passing entry as `agent:journal-drafter`, with its evidence check attached (the
+   Review Queue shows it under *Evidence check*).
+
+The screen shows one card per proposal with its evidence strength, and a plain-language reason
+when it declines (weak evidence, already recorded, failed the accounting checks, no relevant
+document). Every run adds an `agent.run` audit event with the mode, instruction, sources,
+citations, per-draft outcome and proposal ids. Document text is untrusted: a malicious document
+can at worst produce a wrong *proposal*, which a human must still approve.
 
 ### The reconciliation-matcher agent
 
@@ -342,8 +374,18 @@ On the **Bank reconciliation** tab, pick a statement document and a cash account
      `agents/proposals.py` as a **`bank_match`** proposal (`agent:reconciliation-matcher`),
      with a rationale and two citations: the statement chunk and row or page, and the journal
      entry and line;
-   - unmatched statement lines are listed as **exceptions**. Selecting one copies it into the
-     journal-drafter, so a missing entry also goes through review;
+   - unmatched statement lines are listed as **exceptions**, each **diagnosed from the books** in
+     code: booked on the wrong side, timing difference, booked through another account,
+     possible duplicate charge, possible transposed digits, ambiguous, unverifiable, or missing
+     from the books (with a hint such as "a bank fee"). Only *missing* lines need a new entry:
+     **Suggest entries for all exceptions** drafts one journal proposal for each of them (through
+     the drafter's statement-line mode) and skips the others with the reason, so nothing is
+     counted twice. Selecting an exception hands it to the drafter or the voucher;
+   - **Process end to end** does all of this in one run: checks that the document reads like a
+     statement, matches (one-to-one and splits), diagnoses exceptions, drafts entries for missing
+     lines **only if the extraction is proven complete** (CSV read in code, or PDF opening + lines
+     = closing), and reports each step. Entries it drafts are matched by the next run, after they
+     are approved;
    - posted cash lines in the statement period that are not on the statement are listed as
      **outstanding items**.
 
@@ -565,6 +607,9 @@ period and cash account, then
 | **Adjusted book balance** | |
 | **Unexplained difference** | adjusted bank − adjusted book (0.00 = reconciled) |
 
+Split-match rationales start with the arithmetic (e.g. *1,200.00 + 800.00 = 2,000.00, which
+equals statement line …*).
+
 The status line says *Reconciled*, *Unexplained difference … investigate before sign-off*
 (e.g. an opening balance that was never booked), or that the statement balance is not
 available.
@@ -596,6 +641,25 @@ Both files are saved in the client's folder (`clients/<id>/reports/`) and each i
 `reconciliation.report_saved` with its format and SHA-256. The summary also counts split
 matches and notes earlier matches on the statement that were undone.
 
+### Close & Review (month end)
+
+- **Month-end checklist** (pick the month, **Build checklist**): the review queue, pending items
+  that would fail now, each cash account's reconciliation and its open exceptions, review notes,
+  pending reversals, uncategorized/suspense balances, negative cash, unreadable documents, the
+  anomaly review, the audit trail and the period lock, each *done*, *open* or *needs attention*
+  with where to fix it. **Export CSV** (audited) for the working papers; **Raise review notes**
+  for the items needing attention.
+- **Anomaly review**: fixed rules over posted entries and documents (duplicate entries, postings
+  into a period that had been closed, negative cash at a month end, suspense postings, large
+  manual entries without a document, round amounts, revenue debited or expenses credited,
+  future dates, unreadable or unused documents). Each finding is a **review note** in the
+  Review Queue; an exact duplicate also gets a proposed reversal. A finding is not raised again
+  while it is waiting or acknowledged.
+
+**Review notes** (proposal kind `review_note`, schema v6) are findings for a reviewer: **Approve =
+acknowledge**, **Reject = dismiss**, both by name. A note never changes the books; any correction
+is a separate proposal.
+
 ### Period lock (close the books)
 
 **Audit & Controls → Period lock**. The current lock is also shown in the header (every
@@ -613,7 +677,7 @@ Posted entries were already immutable and stay so. Moving the lock later needs o
 Moving it earlier or clearing it reopens closed periods, so it also needs a reason. Every
 change is recorded as `period_lock.changed`. Bank matches are not affected.
 
-### Schema migrations (v1 → v5)
+### Schema migrations (v1 → v6)
 
 - **v2** added the `bank_match` proposal kind, which widened one database constraint.
   SQLite cannot alter a constraint, so the `proposals` table is rebuilt with SQLite's
@@ -625,6 +689,8 @@ change is recorded as `period_lock.changed`. Bank matches are not affected.
 - **v5** adds the `bank_match_group` and `bank_unmatch` kinds (the same rebuild as v2, with
   every row copied and the count checked), the split-match and void tables, and their
   triggers. No earlier trigger changes.
+- **v6** adds the `review_note` kind (the same rebuild, row count checked). Nothing else changes:
+  posting and matching triggers already require their own kinds.
 
 When a client created by an earlier version is first opened:
 1. the database is copied to `client.sqlite3.v<N>-backup-<timestamp>`;
@@ -632,7 +698,7 @@ When a client created by an earlier version is first opened:
 3. the upgrade is recorded as a `schema.migrated` audit event.
 
 Existing proposals, posted entries and the audit chain are preserved, and no earlier rule is
-relaxed. The tests check this against frozen copies of the v1, v2, v3 and v4 schemas.
+relaxed. The tests check this against frozen copies of the v1 to v5 schemas.
 
 ### Audit trail
 
@@ -699,10 +765,11 @@ summary arithmetic, and that the real web server starts with telemetry off. Over
 - **OCR**: scanned PDFs without a text layer are flagged, not read. Local OCR (Tesseract) is next.
 - **Documents**: Excel is supported for bulk journal-entry upload, but not as a searchable
   document; structured OFX parsing is not built yet.
-- **Agents**: one agent (journal-drafter) drafts one entry per request. Batch drafting
-  (e.g. every line of a statement), duplicate detection against already-posted entries and
-  learning from past approvals are not built yet. Small local models will sometimes decline
-  or pick the wrong account, which is why every draft goes through review.
+- **Agents**: small local models will sometimes decline or pick the wrong account; the evidence
+  and duplicate checks catch figures that are not in the documents and entries already booked,
+  but not a wrong account choice, which is why every draft goes through review. Agents do not
+  learn from past approvals (they see related past entries as context only). The anomaly rules
+  and the month-end checklist are fixed rules, not judgement. See `AGENT_LIMITS_REPORT.md`.
 - **Reconciliation**:
   - split matching joins at most 3 lines to one and never many to many; larger batches
     (e.g. a deposit of ten checks) become exceptions;
@@ -734,4 +801,5 @@ summary arithmetic, and that the real web server starts with telemetry off. Over
 - **Requests run one at a time** (`queue(default_concurrency_limit=1)`), so a large upload
   holds up chat until it finishes.
 
-See `LIMITS_REPORT.md` for what the latest pass added, how each safety property is proven, and what remains out of scope.
+See `AGENT_LIMITS_REPORT.md` for what the agents can do and how their boundary is proven, and
+`LIMITS_REPORT.md` for what the latest pass added, how each safety property is proven, and what remains out of scope.
