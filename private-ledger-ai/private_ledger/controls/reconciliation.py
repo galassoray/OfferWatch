@@ -694,3 +694,100 @@ def propose_unmatch(conn: sqlite3.Connection, kind: str, match_id: int, proposer
         rationale=f"Undo recorded {label}. Reason: {reason}. The match stays in the history; its lines "
                   "become open for matching again.",
         citations=[{"type": "match", "match_kind": kind, "match_id": int(match_id)}])
+
+
+# ----------------------------------------------------- exception diagnosis (read-only)
+NOT_IN_BOOKS, BACKWARDS, TIMING, OTHER_ACCOUNT, DUPLICATE_CHARGE, TRANSPOSED = (
+    "not_in_books", "booked_backwards", "timing", "other_account", "possible_duplicate", "transposed_digits")
+EXPLAIN_WINDOW_DAYS = 45
+_HINTS = [  # (words, money-out hint, money-in hint)
+    (("overdraft", "nsf", "service fee", "monthly fee", "maintenance fee", "service charge", "wire fee", "fee"),
+     "a bank fee (usually Bank and merchant fees)", "a fee refund (usually Bank and merchant fees)"),
+    (("interest",), "interest expense", "interest earned (revenue or other income)"),
+    (("payroll", "gusto", "adp", "paychex", "salary", "wages"), "payroll (wages and withholdings)",
+     "a payroll refund"),
+    (("transfer", "xfer", "tfr"), "a transfer to another account (not an expense)",
+     "a transfer from another account (not revenue)"),
+    (("irs", "eftps", "tax"), "a tax payment", "a tax refund"),
+    (("refund", "return", "reversal", "chargeback"), "a refund paid out", "a refund received"),
+    (("deposit", "remote", "mobile"), "a withdrawal", "a customer deposit (revenue or a receivable)"),
+    (("card", "pos", "purchase", "debit"), "a card purchase (an expense or asset)", "a card refund"),
+    (("check", "chk"), "a check paid", "a check deposited"),
+]
+
+
+def exception_hint(description: str, cents: int) -> str:
+    text = f" {(description or '').lower()} "
+    for words, out_hint, in_hint in _HINTS:
+        if any(w in text for w in words):
+            return out_hint if cents < 0 else in_hint
+    return "money out of the account" if cents < 0 else "money into the account"
+
+
+def _days(a: str, b: str) -> int:
+    return abs((date.fromisoformat(a) - date.fromisoformat(b)).days)
+
+
+def explain_exception(conn: sqlite3.Connection, account: str, line_date: str, cents: int, description: str = "",
+                      window_days: int = MATCH_WINDOW_DAYS, claimed_lines: set[int] | None = None) -> dict:
+    """Why a statement line found no match, from the books (read-only, deterministic).
+
+    Returns {"category", "explanation", "hint", "related_entry_id"}. Only ``not_in_books`` means
+    the books are missing a transaction; every other category points at an existing entry, so a
+    new entry would double-count it. ``claimed_lines``: ledger lines already matched or proposed
+    (default: recorded matches and pending match proposals).
+    """
+    amount = abs(cents)
+    rows = conn.execute(
+        "SELECT l.id, l.entry_id, l.account_code, l.debit_cents, l.credit_cents, e.entry_date, e.memo "
+        "FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id "
+        "WHERE e.status = 'posted' AND (l.debit_cents = ? OR l.credit_cents = ?)", (amount, amount)).fetchall()
+    near = [r for r in rows if _days(r["entry_date"], line_date) <= EXPLAIN_WINDOW_DAYS]
+    cash = [r for r in near if r["account_code"] == account]
+    same_side = [r for r in cash if (r["debit_cents"] - r["credit_cents"]) == cents]
+    active_lines = claimed_lines if claimed_lines is not None else claimed_keys(conn)[0]
+    hint = exception_hint(description, cents)
+
+    def out(category, explanation, entry=None):
+        return {"category": category, "explanation": explanation, "hint": hint,
+                "related_entry_id": entry["entry_id"] if entry is not None else None}
+
+    for r in same_side:
+        if r["id"] in active_lines and _days(r["entry_date"], line_date) <= window_days:
+            return out(DUPLICATE_CHARGE, f"Journal entry #{r['entry_id']} ({r['entry_date']}, '{r['memo']}') has this "
+                       "amount but is already matched (or proposed) to another statement line. This may be a duplicate charge by "
+                       "the bank: check the statement before booking anything.", r)
+    for r in same_side:
+        gap = _days(r["entry_date"], line_date)
+        if gap > window_days:
+            return out(TIMING, f"Journal entry #{r['entry_id']} records this amount on {r['entry_date']}, {gap} days "
+                       f"from the statement date (matching allows {window_days}). Likely a timing difference or a "
+                       "wrong entry date: no new entry is needed.", r)
+    for r in cash:
+        if (r["debit_cents"] - r["credit_cents"]) == -cents:
+            return out(BACKWARDS, f"Journal entry #{r['entry_id']} ({r['entry_date']}, '{r['memo']}') has this amount "
+                       f"on account {account} but on the opposite side ({'credit' if cents > 0 else 'debit'} instead "
+                       f"of {'debit' if cents > 0 else 'credit'}). It may have been booked backwards: consider "
+                       "reversing it and booking it again.", r)
+    side_col = "credit_cents" if cents < 0 else "debit_cents"
+    elsewhere = [r for r in near if r["account_code"] != account and r[side_col] == amount
+                 and _days(r["entry_date"], line_date) <= window_days]
+    types = {r["code"]: r["type"] for r in conn.execute("SELECT code, type FROM accounts")}
+    for r in elsewhere:
+        if types.get(r["account_code"]) in ("asset", "liability"):
+            return out(OTHER_ACCOUNT, f"Journal entry #{r['entry_id']} ({r['entry_date']}, '{r['memo']}') records this "
+                       f"amount through account {r['account_code']} instead of {account}. If it was paid from this "
+                       "bank account, correct that entry rather than booking it twice.", r)
+    digits = sorted(str(amount))
+    for r in conn.execute(
+            "SELECT l.entry_id, l.debit_cents, l.credit_cents, e.entry_date, e.memo FROM journal_lines l "
+            "JOIN journal_entries e ON e.id = l.entry_id WHERE e.status = 'posted' AND l.account_code = ?", (account,)):
+        other = r["debit_cents"] - r["credit_cents"]
+        if (other > 0) == (cents > 0) and abs(other) != amount and sorted(str(abs(other))) == digits \
+                and _days(r["entry_date"], line_date) <= window_days:
+            return out(TRANSPOSED, f"Journal entry #{r['entry_id']} ({r['entry_date']}, '{r['memo']}') has "
+                       f"{abs(other) / 100:,.2f}, the same digits as {amount / 100:,.2f} in another order (difference "
+                       f"{abs(abs(other) - amount) / 100:,.2f}, divisible by 9). Possibly transposed digits: check "
+                       "and correct that entry.", r)
+    return out(NOT_IN_BOOKS, f"Not in the books: no posted entry near this date has this amount. It looks like "
+               f"{hint}. If the statement is right, an entry is missing.")

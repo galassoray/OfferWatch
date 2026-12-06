@@ -34,7 +34,11 @@ from private_ledger.ui.theme import CSS, HEAD_JS, TOGGLE_JS, build_theme
 from private_ledger.workspaces import WorkspaceError
 
 MATCH_HEADERS = ["Proposal #", "Statement date", "Description", "Amount", "Matched to journal entry"]
-EXC_HEADERS = ["Statement date", "Description", "Amount", "Why it did not match", "Source"]
+EXC_HEADERS = ["Statement date", "Description", "Amount", "Diagnosis", "What the books show", "Source"]
+EXC_CATEGORY = {"not_in_books": "Missing from the books", "booked_backwards": "Booked on the wrong side",
+                "timing": "Timing / entry date", "other_account": "Booked through another account",
+                "possible_duplicate": "Possible duplicate charge", "transposed_digits": "Possible transposed digits",
+                "ambiguous": "Several entries fit", "unverifiable": "Not verifiable"}
 OUT_HEADERS = ["Journal entry #", "Date", "Memo", "Amount"]
 PREV_HEADERS = ["Statement date", "Description", "Amount", "Status", "Proposal #"]
 BULK_HEADERS = ["Row(s)", "Entry date", "Entry memo", "Problem"]
@@ -886,7 +890,8 @@ def build_app(services: Services) -> gr.Blocks:
         props = [[p["proposal_id"], p["date"], p["description"], p["amount"],
                   (", ".join(f"#{e}" for e in p["journal_entry_ids"]) + f" (split: {p['split']})")
                   if p.get("split") else f"#{p['journal_entry_id']}"] for p in r.proposals]
-        exc = [[e["date"], e["description"], e["amount"], e["reason"], f"{e.get('document', '')} {e.get('locator', '')}"]
+        exc = [[e["date"], e["description"], e["amount"], EXC_CATEGORY.get(e.get("category"), e["reason"]),
+                e.get("explanation") or e["reason"], f"{e.get('document', '')} {e.get('locator', '')}"]
                for e in r.exceptions]
         outs = [[f"#{o['journal_entry_id']}", o["date"], o["memo"], o["amount"]] for o in r.outstanding]
         prev = [[a["date"], a["description"], a["amount"], a["status"], a.get("proposal_id") or ""] for a in r.already]
@@ -914,9 +919,45 @@ def build_app(services: Services) -> gr.Blocks:
     def exception_card(e):
         if not e:
             return ""
-        return ui.banner("info", f"Selected: {e['date']} · {e['description']} · {e['amount']}",
-                         f"Why it did not match: {e['reason']}. If the books are missing this transaction, prepare a "
-                         "journal entry for it. It will go to the Review Queue like any other proposal.")
+        missing = e.get("category", "not_in_books") == "not_in_books"
+        advice = ("If the statement is right, prepare a journal entry for it; it goes to the Review Queue like any "
+                  "other proposal." if missing else
+                  "A new entry would double-count this: correct the existing entry instead (Posted journal → Reverse "
+                  "this entry, then book it correctly).")
+        return ui.banner("info" if missing else "warning",
+                         f"{EXC_CATEGORY.get(e.get('category'), 'Exception')}: {e['date']} · {e['description']} · "
+                         f"{e['amount']}", f"{e.get('explanation') or e['reason']} {advice}")
+
+    def suggest_all(cid, exceptions, account, progress=gr.Progress()):
+        if not cid or not exceptions:
+            return ui.banner("info", "No exceptions to work on", "Run matching first.")
+        missing = [e for e in exceptions if e.get("category") == "not_in_books"]
+        if not missing:
+            return ui.banner("info", "Nothing is missing from the books",
+                             "Every exception points at an existing entry (see Diagnosis); correct those entries "
+                             "instead of booking new ones, so nothing is counted twice.")
+        progress(0.1, desc=f"Drafting entries for {len(missing)} statement line(s) with the local model…")
+        out = services.suggest_exception_entries(cid, exceptions, account)
+        items = []
+        for o in out.outcomes:
+            e = o.exception
+            label = f"{e.get('date')} {e.get('description', '')} {e.get('amount')}"
+            if o.status == "proposed":
+                ev = agent_view.STRENGTH_TEXT.get(o.evidence, ("", o.evidence or "", ""))[1]
+                items.append(f"{label}: proposal #{', #'.join(map(str, o.proposal_ids))} queued ({ev})")
+            elif o.status == "skipped":
+                items.append(f"{label}: {o.message}")
+            elif o.status == "declined":
+                why, _ = agent_view.explain_decline(o.message, getattr(o.result, "errors", []))
+                items.append(f"{label}: not drafted. {why}")
+            else:
+                items.append(f"{label}: the drafter failed ({o.message})")
+        n = len(out.proposal_ids)
+        return ui.banner("success" if n else "info",
+                         f"{ui.plural(n, 'journal proposal')} queued for review" if n else "No entries were queued",
+                         "Each one records a statement line that is missing from the books, cites the statement, and "
+                         "passed the validator, the evidence check and the duplicate guard. Nothing is posted or "
+                         f"matched until a reviewer approves it.{audit_note(cid, 'agent.run')}", items=items)
 
     def exception_to_form(cid, e, account):
         """Prefill the voucher from a statement exception; the user picks the other account."""
@@ -1375,6 +1416,10 @@ def build_app(services: Services) -> gr.Blocks:
                     e_title = H()
                     e_table = gr.Dataframe(headers=EXC_HEADERS, value=[], interactive=False, wrap=True, visible=False,
                                            label="Click an exception to prepare a journal entry for it")
+                    with gr.Row(visible=False, elem_classes="pla-actionrow") as suggest_row:
+                        suggest_btn = gr.Button("Suggest entries for all exceptions missing from the books",
+                                                variant="secondary", scale=0, min_width=440)
+                    suggest_msg = H()
                     with gr.Column(visible=False) as exc_panel:
                         exc_card = H()
                         with gr.Row():
@@ -1636,6 +1681,9 @@ def build_app(services: Services) -> gr.Blocks:
         recon_btn.click(run_recon, [client, recon_doc, recon_acct], recon_clear).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)
         e_table.select(pick_exception, [exc_state], [picked_exc, exc_panel])
+        exc_state.change(lambda ex: (gr.Row(visible=bool(ex)), ""), [exc_state], [suggest_row, suggest_msg])
+        suggest_btn.click(suggest_all, [client, exc_state, acct_state], [suggest_msg]).then(
+            refresh_queue, [client, status_filter, kind_filter], queue_outputs)
         picked_exc.change(exception_card, [picked_exc], [exc_card])
         exc_form_btn.click(exception_to_form, [client, picked_exc, acct_state],
                            [tabs, je_tabs, quick_msg, form_date, form_memo, line_count, *line_rows, *line_inputs])

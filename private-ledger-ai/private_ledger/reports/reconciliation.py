@@ -142,7 +142,8 @@ def render_csv(result: ReconResult, client_name: str, statuses: dict[int, str], 
     block(SECTIONS["match"], [match_row(p) for p in result.proposals], [p["amount"] for p in result.proposals])
     block(SECTIONS["exception"], [
         [SECTIONS["exception"], e.get("date", ""), _safe(e.get("description", "")), e.get("amount", ""),
-         _safe(e.get("reason", "")), _safe(f"{e.get('document', '')} {e.get('locator', '')}".strip())]
+         _safe(e.get("explanation") or e.get("reason", "")),
+         _safe(f"{e.get('document', '')} {e.get('locator', '')}".strip())]
         for e in result.exceptions], [e.get("amount", "") for e in result.exceptions])
     block(SECTIONS["outstanding"], [
         [SECTIONS["outstanding"], o["date"], _safe(o["memo"]), o["amount"], "in the ledger, not on this statement",

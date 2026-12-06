@@ -9,7 +9,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from private_ledger.agents import journal_drafter, reconciliation_matcher
+from private_ledger.agents import exception_drafter, journal_drafter, reconciliation_matcher
 from private_ledger.config import Settings
 from private_ledger.ingest import pipeline
 from private_ledger.llm.ollama import OllamaClient, OllamaError
@@ -91,6 +91,19 @@ class Services:
             chat_model=self.settings.chat_model, k=self.settings.top_k, actor=self.actor,
             document_id=document_id, statement_line=statement_line,
         )
+
+    def suggest_exception_entries(self, client_id: str, exceptions: list[dict], account: str):
+        """Draft one journal proposal per statement exception that is missing from the books (each
+        through the journal drafter's statement-line mode). Never records a match or posts."""
+        ws = self.workspace(client_id)
+
+        def draft(line: dict, instruction: str):
+            return journal_drafter.run_journal_drafter(
+                ws, instruction, store=self.store(ws), embedder=self.embedder, complete=self._complete_fn,
+                chat_model=self.settings.chat_model, k=self.settings.top_k, actor=self.actor, statement_line=line)
+
+        return exception_drafter.suggest_entries_for_exceptions(ws, exceptions, account, draft=draft, actor=self.actor,
+                                                                chat_model=self.settings.chat_model)
 
     def reconcile(self, client_id: str, document_id: int, account: str) -> reconciliation_matcher.ReconResult:
         """Run the reconciliation-matcher agent. It can only queue bank_match proposals."""

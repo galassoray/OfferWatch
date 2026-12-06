@@ -36,6 +36,7 @@ from private_ledger.controls.reconciliation import (
     account_balance_cents,
     amount_appears_in,
     claimed_keys,
+    explain_exception,
     group_context,
     match_context,
     parse_signed_cents,
@@ -499,7 +500,21 @@ def _run(ws: Workspace, document_id: int, account: str, complete: CompleteFn) ->
     in_group = {ln.line_ref for g, _ in groups for ln in g}
     unmatched = [(ln, notes.get(ln.line_ref, r)) for ln, r in unmatched if ln.line_ref not in in_group]
 
-    proposals, exceptions = [], [_exception_row(ln, r) for ln, r in unmatched] + problems
+    conn = ws.connect()
+    try:  # read-only diagnosis of every unmatched line: why it did not match, and what it looks like
+        taken = claimed_keys(conn)[0] | paired | {c.line_id for _, cls in groups for c in cls}
+        diagnosis = {ln.line_ref: (explain_exception(conn, account, ln.date, ln.cents, ln.description,
+                                                     claimed_lines=taken)
+                                   if r.startswith("no posted cash entry") else
+                                   {"category": "ambiguous", "explanation": r[0].upper() + r[1:] + ".",
+                                    "hint": "", "related_entry_id": None})
+                     for ln, r in unmatched}
+    finally:
+        conn.close()
+    proposals, exceptions = [], [{**_exception_row(ln, r), **diagnosis[ln.line_ref]} for ln, r in unmatched]
+    exceptions += [{**p, "category": "unverifiable", "explanation": "The AI read this line, but its amount is not "
+                    "written in the cited statement text, so it is excluded. Check the statement.", "hint": "",
+                    "related_entry_id": None} for p in problems]
     used_lines = set()
 
     def doc_cite(ln):
@@ -565,17 +580,21 @@ def _run(ws: Workspace, document_id: int, account: str, complete: CompleteFn) ->
     for stmt, cls in groups:
         if len(stmt) == 1:
             ln = stmt[0]
-            parts = " + ".join(f"entry {c.entry_id} ({c.entry_date}, '{c.memo}') {_money(c.signed_cents)}" for c in cls)
-            rationale = (f"Statement line {ln.date} '{ln.description}' {_money(ln.cents)} equals the total of "
-                         f"{len(cls)} posted lines on {account}: {parts}. This is the only combination of open "
-                         f"ledger lines within {MATCH_WINDOW_DAYS} days that adds up exactly.")
+            sums = " + ".join(_money(c.signed_cents) for c in cls)
+            parts = "; ".join(f"entry {c.entry_id} ({c.entry_date}, '{c.memo}') {_money(c.signed_cents)}" for c in cls)
+            rationale = (f"Arithmetic: {sums} = {_money(sum(c.signed_cents for c in cls))}, which equals statement "
+                         f"line {ln.date} '{ln.description}' {_money(ln.cents)}. Ledger lines on {account}: {parts}. "
+                         f"This is the only combination of 2-{MAX_SPLIT} open ledger lines within "
+                         f"{MATCH_WINDOW_DAYS} days that adds up exactly, so it is proposed, not guessed.")
             label = f"1 statement line = {len(cls)} ledger lines"
         else:
             cl = cls[0]
-            parts = " + ".join(f"{x.date} '{x.description}' {_money(x.cents)}" for x in stmt)
-            rationale = (f"Journal entry {cl.entry_id} ({cl.entry_date}, '{cl.memo}') {_money(cl.signed_cents)} on "
-                         f"{account} equals the total of {len(stmt)} statement lines: {parts}. This is the only "
-                         f"combination of open statement lines within {MATCH_WINDOW_DAYS} days that adds up exactly.")
+            sums = " + ".join(_money(x.cents) for x in stmt)
+            parts = "; ".join(f"{x.date} '{x.description}' {_money(x.cents)}" for x in stmt)
+            rationale = (f"Arithmetic: {sums} = {_money(sum(x.cents for x in stmt))}, which equals journal entry "
+                         f"{cl.entry_id} ({cl.entry_date}, '{cl.memo}') {_money(cl.signed_cents)} on {account}. "
+                         f"Statement lines: {parts}. This is the only combination of 2-{MAX_SPLIT} open statement "
+                         f"lines within {MATCH_WINDOW_DAYS} days that adds up exactly, so it is proposed, not guessed.")
             label = f"{len(stmt)} statement lines = 1 ledger line"
         submit_group(stmt, cls, rationale, label)
 

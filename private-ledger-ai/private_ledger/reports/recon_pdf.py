@@ -17,6 +17,10 @@ from fpdf.enums import XPos, YPos
 from private_ledger.agents.reconciliation_matcher import ReconResult
 from private_ledger.reports.reconciliation import reconciliation_summary
 
+CATEGORY_TEXT = {"not_in_books": "not in the books: entry missing", "booked_backwards": "booked on the wrong side",
+                 "timing": "timing difference / entry date", "other_account": "booked through another account",
+                 "possible_duplicate": "possible duplicate charge", "transposed_digits": "possible transposed digits",
+                 "ambiguous": "several entries fit: match by hand", "unverifiable": "not verifiable in the statement"}
 LIMITS = {"match": 18, "exception": 14, "outstanding": 10}
 _REPLACE = {"↔": "<->", "→": "->", "—": "-", "–": "-", "’": "'", "‘": "'", "“": '"', "”": '"', "…": "...",
             "✓": "v", "≥": ">=", "≤": "<=", "•": "-"}
@@ -148,7 +152,8 @@ def render_pdf(result: ReconResult, client_name: str, statuses: dict[int, str], 
            LIMITS["match"], "No new matches were proposed.")
     _table(pdf, "Statement exceptions (on the statement, not in the books)",
            ["Date", "Description", "Amount", "Reason"], [0.12, 0.33, 0.14, 0.41],
-           [[e.get("date", ""), e.get("description", ""), e.get("amount", ""), e.get("reason", "")]
+           [[e.get("date", ""), e.get("description", ""), e.get("amount", ""),
+             CATEGORY_TEXT.get(e.get("category"), e.get("reason", ""))]
             for e in result.exceptions], LIMITS["exception"], "None.")
     _table(pdf, "Outstanding ledger items (in the books, not on the statement)",
            ["Date", "Memo", "Amount", "Journal entry"], [0.12, 0.54, 0.14, 0.20],
