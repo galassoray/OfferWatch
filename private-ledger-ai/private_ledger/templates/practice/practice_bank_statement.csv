@@ -1,0 +1,9 @@
+Date,Description,Amount,Balance
+2026-03-01,Opening balance,,0.00
+2026-03-01,Owner deposit,10000.00,10000.00
+2026-03-02,Rent payment Landlord LLC,-2000.00,8000.00
+2026-03-06,Mobile deposit two checks,2000.00,10000.00
+2026-03-12,Card purchase Office Depot,-180.00,9820.00
+2026-03-13,Card purchase Office Depot,-120.00,9700.00
+2026-03-28,Monthly service fee,-25.00,9675.00
+2026-03-31,Interest earned,1.25,9676.25

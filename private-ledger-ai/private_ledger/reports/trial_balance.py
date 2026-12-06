@@ -13,7 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from private_ledger.reports.exports import SavedExport, csv_text, plain_amount, safe_cell, save_audited, stamp
+from private_ledger.reports.exports import (SavedExport, csv_text, current_checkpoint, plain_amount, safe_cell,
+                                           save_audited, stamp)
 from private_ledger.workspaces import Workspace
 
 COLUMNS = ["Account code", "Account name", "Type", "Debit balance", "Credit balance"]
@@ -69,13 +70,14 @@ def build(rows, date_from: str | None = None, date_to: str | None = None,
     return tb
 
 
-def render_csv(tb: TrialBalance, client_name: str, prepared_by: str, generated_at: str) -> str:
+def render_csv(tb: TrialBalance, client_name: str, prepared_by: str, generated_at: str, checkpoint: str = "") -> str:
     rows = [["Trial balance", safe_cell(client_name)],
             ["Basis", safe_cell(tb.basis)],
             ["Period lock", safe_cell(tb.lock_status)],
             ["Totals", "balanced" if tb.balanced else "NOT balanced: investigate before relying on it"],
             ["Prepared by", safe_cell(prepared_by)],
             ["Generated at (UTC)", generated_at[:19].replace("T", " ")],
+            ["Audit checkpoint", safe_cell(checkpoint)],
             [],
             COLUMNS]
     for ln in tb.lines:
@@ -87,7 +89,7 @@ def render_csv(tb: TrialBalance, client_name: str, prepared_by: str, generated_a
 
 def export_csv(ws: Workspace, tb: TrialBalance, actor: str, download_dir: Path, generated_at: str) -> SavedExport:
     name = f"trial_balance_{(tb.date_to or 'all').replace('-', '')}_{stamp(generated_at)}.csv"
-    return save_audited(ws, name, render_csv(tb, ws.name, actor, generated_at), actor=actor,
+    return save_audited(ws, name, render_csv(tb, ws.name, actor, generated_at, current_checkpoint(ws)), actor=actor,
                         action="trial_balance.exported", download_dir=download_dir, details={
                             "basis": tb.basis, "date_from": tb.date_from, "date_to": tb.date_to,
                             "lock_date": tb.lock_date, "final": tb.final, "accounts": len(tb.lines),

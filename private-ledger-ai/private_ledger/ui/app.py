@@ -15,7 +15,7 @@ from pathlib import Path
 
 import gradio as gr
 
-from private_ledger.controls import audit, chart, corrections, period, reconciliation, review_queue
+from private_ledger.controls import audit, chart, checkpoints, corrections, period, reconciliation, review_queue
 from private_ledger.entries import bulk_csv, chart_file, form
 from private_ledger.entries import common as entries_common
 from private_ledger.entries.form import MAX_FORM_LINES
@@ -24,6 +24,7 @@ from private_ledger.ingest.loaders import SUPPORTED
 from private_ledger.reports import journal as journal_report
 from private_ledger.reports import reconciliation as recon_report
 from private_ledger.reports import trial_balance as tb_report
+from private_ledger import practice
 from private_ledger.services import Services
 from private_ledger.ui import components as ui
 from private_ledger.ui import queries as q
@@ -105,6 +106,14 @@ def build_app(services: Services) -> gr.Blocks:
             return (title, choose, "", gr.Button(visible=False), "home", "",
                     gr.Column(visible=not has_clients), gr.Column(visible=has_clients))
         d = q.dashboard(ws_of(cid))
+        if d.audit_ok:   # also compare with the independent checkpoints (see controls.checkpoints)
+            conn = ws_of(cid).connect()
+            try:
+                cps = checkpoints.check(conn, services.workspaces.checkpoints(cid))
+            finally:
+                conn.close()
+            if not cps.ok:
+                d.audit_ok, d.audit_problem = False, "history rewritten: " + cps.problems[0]
         last = d.last_activity
         cards = [
             ui.kpi("Waiting for review", str(d.pending),
@@ -139,6 +148,16 @@ def build_app(services: Services) -> gr.Blocks:
         if not d.audit_ok:
             next_html = ui.banner("danger", "The audit trail failed verification",
                                   f"{d.audit_problem}. Stop and investigate before approving anything.")
+        if d.practice:
+            next_html = ui.banner("info", "Practice client: sample data, separate from real clients", items=[
+                "1. Review Queue: open the 7 sample journal entries and approve them (try approving several at "
+                "once). Nothing is posted until you do.",
+                "2. Bank Reconciliation: choose practice_bank_statement.csv and account 1000, then Run matching. "
+                "You will see one-to-one matches, two split matches, an outstanding check and an interest exception.",
+                "3. Approve the matches, then try the trial balance, the PDF workpaper, reversing an entry and "
+                "undoing a match. Everything you do is recorded in the audit trail.",
+                "If the statement is not searchable yet, start the local AI, then Documents > Maintenance > "
+                "Retry indexing."]) + next_html
         title = ui.page_title(d.client_name, "Overview of this client workspace")
         return (title, ui.kpi_grid(cards), next_html, gr.Button(value=nxt[2], visible=True), nxt[3],
                 ui.section("Recent activity") + ui.activity_list(d.recent), gr.Column(visible=False),
@@ -153,6 +172,15 @@ def build_app(services: Services) -> gr.Blocks:
         return (gr.Dropdown(choices=client_choices(), value=ws.id), "",
                 ui.banner("success", f"Created {ws.name}", "This client now has its own private database, "
                           "documents folder and search index."), gr.Row(visible=False))
+
+    def practice_client(progress=gr.Progress()):
+        progress(0.3, desc="Creating the practice client and loading sample data…")
+        try:
+            res = practice.create_practice_workspace(services, services.actor)
+        except (WorkspaceError, OSError, ValueError) as exc:
+            return gr.skip(), ui.banner("danger", "Could not create the practice client", str(exc))
+        gr.Info(f"Opened {res.name}: {res.queued} sample entries are waiting for your review", duration=4)
+        return gr.Dropdown(choices=client_choices(), value=res.client_id), ""
 
     def on_switch(cid):
         if cid:
@@ -899,15 +927,35 @@ def build_app(services: Services) -> gr.Blocks:
         conn = ws_of(cid).connect()
         try:
             chk = audit.verify_chain(conn)
+            cps = checkpoints.check(conn, services.workspaces.checkpoints(cid))
         finally:
             conn.close()
-        if chk.ok:
-            return ui.banner("success", f"Audit trail verified: {chk.events} events, every hash checked",
-                             "No event has been edited, removed or reordered since it was written. "
-                             f"Checked {ui.fmt_ts(audit.utc_now(), seconds=True)}.")
-        return ui.banner("danger", f"Audit trail BROKEN at event #{chk.first_bad_seq}",
-                         f"{chk.reason}. The database was changed outside the app. Stop and investigate; restore "
-                         "from a backup if needed.")
+        if not chk.ok:
+            return ui.banner("danger", f"Audit trail BROKEN at event #{chk.first_bad_seq}",
+                             f"{chk.reason}. The database was changed outside the app. Stop and investigate; restore "
+                             "from a backup if needed.")
+        if not cps.ok:
+            return ui.banner("danger", "Audit trail REWRITTEN: it no longer matches its independent checkpoints",
+                             "Every hash links up, but the history differs from what was recorded earlier in the "
+                             "client list database. Someone rewrote this client's database outside the app. Stop and "
+                             "investigate; restore from a backup.", items=cps.problems[:5])
+        anchored = (f" It also matches all {ui.plural(cps.checked, 'independent checkpoint')} recorded in the client "
+                    "list database (at exports and lock changes), so the whole history has not been rewritten."
+                    if cps.checked else " No independent checkpoints yet: one is recorded at every export and period "
+                    "lock change, or with Record checkpoint now.")
+        return ui.banner("success", f"Audit trail verified: {chk.events} events, every hash checked",
+                         "No event has been edited, removed or reordered since it was written." + anchored +
+                         f" Checked {ui.fmt_ts(audit.utc_now(), seconds=True)}.")
+
+    def record_checkpoint(cid):
+        if not cid:
+            return ui.banner("warning", "Select a client first")
+        cp = services.workspaces.anchor(ws_of(cid), services.actor, "recorded from Audit & Controls")
+        return ui.banner("success", f"Checkpoint recorded: {checkpoints.label(cp)}",
+                         "Kept in the client list database, separate from this client's own database. Verification "
+                         "will flag any later rewrite of the history up to this point. Note it in your working "
+                         "papers for extra assurance.")
+
 
     def coa_view(cid):
         if not cid:
@@ -971,6 +1019,7 @@ def build_app(services: Services) -> gr.Blocks:
             return ui.banner("warning", "Lock not changed", str(exc)), gr.skip(), gr.skip(), gr.skip()
         finally:
             conn.close()
+        services.workspaces.anchor(ws_of(cid), who, f"period lock {'cleared' if not new else 'set to ' + new}")
         msg = (ui.banner("success", f"Books locked through {new}", "Recorded in the audit trail with your name.")
                if new else ui.banner("success", "Period lock cleared", "Recorded in the audit trail with your reason."))
         return msg, lock_panel(cid), header(cid), ""
@@ -1001,7 +1050,7 @@ def build_app(services: Services) -> gr.Blocks:
     # ================================================================ layout
     with gr.Blocks(title="Private Ledger AI", analytics_enabled=False, delete_cache=(1800, 3600),
                    fill_width=True) as demo:
-        header_box = H(header(None))
+        header_box = H(header(None), elem_id="pla-header-block")
         with gr.Row(elem_classes="pla-bar", equal_height=True):
             client = gr.Dropdown(choices=client_choices(), value=None, label="Client workspace", scale=5)
             new_client_btn = gr.Button("+ New client", scale=0, min_width=150)
@@ -1023,6 +1072,12 @@ def build_app(services: Services) -> gr.Blocks:
                     with gr.Row(elem_classes="pla-actionrow"):
                         first_name = gr.Textbox(label="Client name", placeholder="e.g. Acme Plumbing LLC", scale=4)
                         first_create = gr.Button("Create client workspace", variant="primary", scale=1)
+                    H('<div class="pla-help" style="margin-top:14px">New to Private Ledger AI? Open a <b>practice '
+                      "client</b> with sample entries and a sample bank statement. The entries wait in the Review "
+                      "Queue for you to approve, then the reconciliation shows matches, split matches and an "
+                      "outstanding check. It is a separate client; real data is never touched.</div>")
+                    practice_btn = gr.Button("Open a practice client (sample data)", variant="secondary", scale=0,
+                                             min_width=320)
                     first_msg = H()
                 with gr.Column(visible=False) as dash_col:
                     home_kpis = H()
@@ -1319,7 +1374,9 @@ def build_app(services: Services) -> gr.Blocks:
                                           "in this workspace, the period lock, and the posted ledger."))
                     with gr.Tabs():
                         with gr.Tab("Audit trail"):
-                            verify_btn = gr.Button("Verify audit trail integrity", variant="primary")
+                            with gr.Row():
+                                verify_btn = gr.Button("Verify audit trail integrity", variant="primary", scale=3)
+                                checkpoint_btn = gr.Button("Record checkpoint now", scale=1, min_width=220)
                             verify_msg = H()
                             audit_table = gr.Dataframe(headers=q.AUDIT_HEADERS, value=[], interactive=False,
                                                        wrap=True, show_label=False)
@@ -1436,6 +1493,7 @@ def build_app(services: Services) -> gr.Blocks:
             pending = q.queue_rows(ws_of(cid), "Pending", "All types")
             return gr.Tabs(selected="review"), "Pending", "All types", (pending[0][0] if pending else gr.skip())
 
+        practice_btn.click(practice_client, None, [client, first_msg])
         next_btn.click(go_next, [client, next_target], [tabs, status_filter, kind_filter, pid])
         home_tab.select(home, [client], home_outputs)
 
@@ -1540,6 +1598,7 @@ def build_app(services: Services) -> gr.Blocks:
 
         # audit & controls
         verify_btn.click(verify, [client], [verify_msg])
+        checkpoint_btn.click(record_checkpoint, [client], [verify_msg])
         audit_tab.select(verify, [client], [verify_msg])
         audit_tab.select(lambda c: (q.audit_rows(ws_of(c)) if c else [], lock_panel(c)),
                          [client], [audit_table, lock_status])

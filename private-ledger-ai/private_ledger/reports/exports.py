@@ -8,6 +8,9 @@
 * **Audited**: every export is saved in the client's ``reports`` folder first (the evidence copy),
   its SHA-256 is computed from the saved bytes and recorded in the audit trail with who exported it
   and what it contains; the user downloads a copy of that same file.
+* **Checkpointed**: after the export event, the client's audit-chain head is copied into the
+  client-list database (``controls.checkpoints``), and reports print the checkpoint they were made
+  at, so a later rewrite of the whole chain is detectable.
 """
 
 from __future__ import annotations
@@ -21,9 +24,9 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from private_ledger.controls import audit
+from private_ledger.controls import audit, checkpoints
 from private_ledger.db import transaction
-from private_ledger.workspaces import Workspace
+from private_ledger.workspaces import Workspace, anchor_checkpoint, registry_path_for
 
 _NUMBER = re.compile(r"-?[\d,]+(\.\d+)?")
 _RISKY = ("=", "+", "-", "@", "\t", "\r")
@@ -60,6 +63,15 @@ def file_stem(text: str, limit: int = 40) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", text or "")[:limit] or "export"
 
 
+def current_checkpoint(ws: Workspace) -> str:
+    """'event #N, hash ...' of the client's audit chain right now (printed on reports)."""
+    conn = ws.connect()
+    try:
+        return checkpoints.label(checkpoints.head(conn))
+    finally:
+        conn.close()
+
+
 @dataclass(frozen=True)
 class SavedExport:
     download: Path        # copy offered to the user
@@ -88,6 +100,7 @@ def save_audited(ws: Workspace, name: str, data: bytes | str, *, actor: str, act
         seq = int(conn.execute("SELECT MAX(seq) FROM audit_log").fetchone()[0])
     finally:
         conn.close()
+    anchor_checkpoint(registry_path_for(ws), ws, actor, f"{action} {saved.name}")
     target = download_dir / uuid.uuid4().hex
     target.mkdir(parents=True, exist_ok=True)
     return SavedExport(Path(shutil.copy2(saved, target / saved.name)), saved, digest, seq)

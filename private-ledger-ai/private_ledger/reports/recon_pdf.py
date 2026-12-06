@@ -53,11 +53,12 @@ class _Paper(FPDF):
 
 
 def render_pdf(result: ReconResult, client_name: str, statuses: dict[int, str], prepared_by: str = "",
-               account_name: str = "") -> bytes:
+               account_name: str = "", checkpoint: str = "") -> bytes:
     sm = reconciliation_summary(result)
     pdf = _Paper(format="Letter", unit="mm")
     pdf.footer_text = (f"Private Ledger AI - prepared locally on this computer - {client_name} - "
-                       f"run {result.run_at[:16].replace('T', ' ')} UTC")
+                       f"run {result.run_at[:16].replace('T', ' ')} UTC"
+                       + (f" - audit checkpoint {checkpoint}" if checkpoint else ""))
     pdf.set_title(latin1(f"Bank reconciliation - {client_name}"))
     pdf.set_author(latin1(prepared_by or "Private Ledger AI"))
     pdf.set_creator("Private Ledger AI")

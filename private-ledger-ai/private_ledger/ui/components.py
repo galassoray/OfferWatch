@@ -225,7 +225,18 @@ def describe_event(action: str, target: str, details_json: str) -> str:
                 f"{len(d.get('updated') or [])} updated, {len(d.get('rejected') or [])} not applied")
     if action == "agent.run":
         agent = (target or "").partition(":")[2]
-        return f"AI agent {agent} ran ({d.get('outcome', '?')})"
+        outcome = d.get("outcome", "?")
+        if d.get("proposal_id"):
+            return f"AI agent {agent} drafted proposal #{d['proposal_id']} for review ({outcome})"
+        if "proposal_ids" in d:
+            return (f"AI agent {agent} ran ({outcome}): {plural(len(d.get('proposal_ids') or []), 'match proposal')} "
+                    f"queued, {plural(len(d.get('exceptions') or []), 'exception')}")
+        return f"AI agent {agent} ran ({outcome}); nothing was queued"
+    if action == "audit.anchored":
+        return (f"Recorded an audit checkpoint for client {num}: event #{d.get('seq', '?')}"
+                + (f" ({d['reason']})" if d.get("reason") else ""))
+    if action == "practice.loaded":
+        return "Created a practice client with sample data (entries wait for review)"
     return action
 
 

@@ -104,7 +104,14 @@ CSS = (
 body, .gradio-container { font-size: 15px; }
 footer { display: none !important; }
 
-/* ---------- header ---------- */
+/* ---------- header (sticky) ----------
+   Gradio gives .gradio-container overflow:hidden, which makes it the scroll container for
+   position:sticky (so the header never stuck). overflow:clip clips the same way without
+   creating a scroll container. The sticky element is the header's own block, whose parent
+   column spans the whole page. A solid page-coloured band hides content scrolling beneath. */
+.gradio-container { overflow: clip !important; }
+#pla-header-block { position: sticky !important; top: 0; z-index: 45;  /* labels use 40, popups 50+ */
+  background: var(--body-background-fill); padding-top: 6px; padding-bottom: 6px; }
 .pla-header { background: var(--pla-header); color: var(--pla-header-ink);
   border-radius: 10px; padding: 12px 18px; display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
 .pla-header, .pla-header * { color: var(--pla-header-ink) !important; }

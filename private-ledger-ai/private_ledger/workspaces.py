@@ -19,6 +19,7 @@ Isolation rules:
 from __future__ import annotations
 
 import getpass
+import json
 import os
 import re
 import secrets
@@ -163,9 +164,49 @@ class WorkspaceManager:
             reg.close()
         return Workspace(client_id, display_name, root)
 
+    # ------------------------------------------------------------ audit checkpoints
+    def anchor(self, ws: "Workspace", actor: str, reason: str) -> dict | None:
+        """Copy the client's audit-chain head into the client-list database (its own hash chain).
+        Returns the checkpoint, or None if the client has no events."""
+        return anchor_checkpoint(self.settings.registry_path, ws, actor, reason)
+
+    def checkpoints(self, client_id: str) -> list[dict]:
+        conn = self._registry()
+        try:
+            rows = conn.execute("SELECT ts, details FROM audit_log WHERE action = 'audit.anchored' AND target = ? "
+                                "ORDER BY seq", (f"client:{client_id}",)).fetchall()
+        finally:
+            conn.close()
+        return [{**json.loads(r["details"]), "ts": r["ts"]} for r in rows]
+
     def registry_audit_ok(self) -> audit.ChainCheck:
         conn = self._registry()
         try:
             return audit.verify_chain(conn)
         finally:
             conn.close()
+
+
+def anchor_checkpoint(registry_path: Path, ws: Workspace, actor: str, reason: str) -> dict | None:
+    """Record the client's current audit head in the registry chain (see controls.checkpoints)."""
+    from private_ledger.controls import checkpoints
+
+    conn = ws.connect()
+    try:
+        cp = checkpoints.head(conn)
+    finally:
+        conn.close()
+    if cp is None:
+        return None
+    reg = db.connect(registry_path)
+    try:
+        with db.transaction(reg):
+            audit.record(reg, actor, "audit.anchored", f"client:{ws.id}", {**cp, "reason": reason[:200]})
+    finally:
+        reg.close()
+    return cp
+
+
+def registry_path_for(ws: Workspace) -> Path:
+    """The client-list database of the data folder this workspace lives in (data/clients/<id>)."""
+    return ws.root.parent.parent / "registry.sqlite3"

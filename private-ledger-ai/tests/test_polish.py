@@ -92,7 +92,8 @@ def test_header_shows_client_lock_and_ai_state():
     ("proposal.queued", "proposal:3", {"kind": "bank_match"}, "Proposal #3 (bank match) added to the review queue"),
     ("period_lock.changed", "books", {"to": "2026-03-31"}, "Period lock set to 2026-03-31"),
     ("period_lock.changed", "books", {"to": None}, "Period lock cleared"),
-    ("agent.run", "agent:journal-drafter", {"outcome": "declined"}, "AI agent journal-drafter ran (declined)"),
+    ("agent.run", "agent:journal-drafter", {"outcome": "declined"},
+     "AI agent journal-drafter ran (declined); nothing was queued"),
     ("some.future_event", "x", {}, "some.future_event"),
 ])
 def test_audit_events_in_plain_words(action, target, details, expected):

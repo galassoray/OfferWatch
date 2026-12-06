@@ -14,7 +14,7 @@ from pathlib import Path
 
 from private_ledger.agents.reconciliation_matcher import ReconResult
 from private_ledger.controls.reconciliation import parse_signed_cents, proposal_statuses
-from private_ledger.reports.exports import SavedExport, file_stem, safe_cell, save_audited, stamp
+from private_ledger.reports.exports import SavedExport, current_checkpoint, file_stem, safe_cell, save_audited, stamp
 from private_ledger.workspaces import Workspace
 
 COLUMNS = ["Section", "Date", "Description", "Amount", "Status / reason", "Reference"]
@@ -80,7 +80,7 @@ def _m(cents):
 
 
 def render_csv(result: ReconResult, client_name: str, statuses: dict[int, str], prepared_by: str = "",
-               account_name: str = "") -> str:
+               account_name: str = "", checkpoint: str = "") -> str:
     """A workpaper-ready table: a details block, one section per result type, and a total row per section."""
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\r\n")
@@ -118,6 +118,7 @@ def render_csv(result: ReconResult, client_name: str, statuses: dict[int, str], 
         ("Completeness", result.completeness),
         ("Prepared by", prepared_by),
         ("Run at (UTC)", result.run_at[:19].replace("T", " ")),
+        ("Audit checkpoint", checkpoint),
     ]
     for key, value in details:
         w.writerow([SECTIONS["details"], "", key, "", _safe(value), ""])
@@ -187,7 +188,7 @@ def _details(result: ReconResult, fmt: str) -> dict:
 def export_report(ws: Workspace, result: ReconResult, actor: str, download_dir: Path) -> Path:
     """Save the CSV workpaper in the client's folder (evidence copy, audited) and return a copy for download."""
     statuses, account_name = _context(ws, result)
-    text = render_csv(result, ws.name, statuses, actor, account_name)
+    text = render_csv(result, ws.name, statuses, actor, account_name, current_checkpoint(ws))
     return save_audited(ws, _name(result, "csv"), text, actor=actor, action="reconciliation.report_saved",
                         details=_details(result, "csv"), download_dir=download_dir).download
 
@@ -197,6 +198,6 @@ def export_pdf(ws: Workspace, result: ReconResult, actor: str, download_dir: Pat
     from private_ledger.reports.recon_pdf import render_pdf   # local: fpdf2 is only needed for PDF export
 
     statuses, account_name = _context(ws, result)
-    data = render_pdf(result, ws.name, statuses, actor, account_name)
+    data = render_pdf(result, ws.name, statuses, actor, account_name, current_checkpoint(ws))
     return save_audited(ws, _name(result, "pdf"), data, actor=actor, action="reconciliation.report_saved",
                         details=_details(result, "pdf"), download_dir=download_dir)

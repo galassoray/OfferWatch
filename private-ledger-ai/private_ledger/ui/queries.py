@@ -44,6 +44,7 @@ class Dashboard:
     audit_ok: bool = True
     audit_events: int = 0
     audit_problem: str = ""
+    practice: bool = False                    # sample-data client (see private_ledger.practice)
     last_activity: tuple[str, str, str] | None = None
     recent: list[tuple[str, str, str]] = field(default_factory=list)
 
@@ -69,6 +70,8 @@ def dashboard(ws: Workspace) -> Dashboard:
                 d.rejected += r["n"]
         d.posted_entries = conn.execute("SELECT COUNT(*) FROM journal_entries WHERE status = 'posted'").fetchone()[0]
         d.lock_date = get_period_lock(conn)
+        d.practice = conn.execute("SELECT 1 FROM audit_log WHERE action = 'practice.loaded' LIMIT 1").fetchone() \
+            is not None
         chk = audit.verify_chain(conn)
         d.audit_ok, d.audit_events = chk.ok, chk.events
         d.audit_problem = "" if chk.ok else f"event #{chk.first_bad_seq}: {chk.reason}"

@@ -1,0 +1,15 @@
+entry,date,memo,account,debit,credit,line_memo
+1,2026-03-01,Owner contribution to start the business,1000,10000.00,,
+1,2026-03-01,Owner contribution to start the business,3000,,10000.00,
+2,2026-03-02,March rent - Landlord LLC,6200,2000.00,,
+2,2026-03-02,March rent - Landlord LLC,1000,,2000.00,
+3,2026-03-04,Invoice 101 paid by check,1000,1200.00,,Check from customer Smith
+3,2026-03-04,Invoice 101 paid by check,4000,,1200.00,
+4,2026-03-05,Invoice 102 paid by check,1000,800.00,,Check from customer Jones
+4,2026-03-05,Invoice 102 paid by check,4000,,800.00,
+5,2026-03-12,Office supplies - Office Depot (debit card),6000,300.00,,Two card swipes on the statement
+5,2026-03-12,Office supplies - Office Depot (debit card),1000,,300.00,
+6,2026-03-28,March bank service fee,6100,25.00,,
+6,2026-03-28,March bank service fee,1000,,25.00,
+7,2026-03-30,Check 1043 to Supply Co,6000,450.00,,Not yet cleared the bank
+7,2026-03-30,Check 1043 to Supply Co,1000,,450.00,
