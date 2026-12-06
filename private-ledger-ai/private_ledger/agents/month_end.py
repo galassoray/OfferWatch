@@ -160,7 +160,7 @@ def build_checklist(ws: Workspace, month: str, now: str | None = None) -> Checkl
         scans = [r for r in conn.execute("SELECT ts FROM audit_log WHERE action = 'agent.run' AND "
                                          "target = 'agent:anomaly-reviewer' AND ts >= ? ORDER BY seq", (start,))]
         add(Item("anomaly", "Run the anomaly review", DONE if scans else OPEN,
-                 f"Last run {scans[-1]['ts'][:10]}." if scans else f"Not run since {start}.", "audit"))
+                 f"Last run {scans[-1]['ts'][:10]}." if scans else "Not run yet for this month.", "close"))
 
         # 10. audit trail
         chk = audit.verify_chain(conn)

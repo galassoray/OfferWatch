@@ -150,14 +150,17 @@ def process_statement(ws: Workspace, document_id: int, account: str, *, reconcil
 
 def _finish(ws, actor, document_id, account, res: ProcessResult, chat_model) -> ProcessResult:
     conn = ws.connect()
+    row = conn.execute("SELECT original_name FROM documents WHERE id = ?", (document_id,)).fetchone()
+    name = row["original_name"] if row else f"#{document_id}"
     try:
         with transaction(conn):
             audit.record(conn, actor, "agent.run", f"agent:{AGENT_NAME}", {
-                "instruction": f"Process statement document #{document_id} end-to-end against account {account}",
+                "instruction": f"Process statement '{name}' end to end against account {account}",
                 "outcome": {"completed": "proposed" if res.proposal_ids else "completed"}.get(res.status, res.status),
                 "message": res.message[:500], "proposal_ids": res.proposal_ids,
                 "match_proposal_ids": res.match_proposal_ids, "entry_proposal_ids": res.entry_proposal_ids,
-                "sources": [f"document:{document_id}"], "document_id": document_id, "exceptions": [],
+                "sources": [f"document:{document_id}"], "source_labels": [name], "document_id": document_id,
+                "exceptions": [],
                 "steps": [{"name": s.name, "status": s.status, "detail": s.detail[:300]} for s in res.steps],
                 "chat_model": chat_model})
     finally:

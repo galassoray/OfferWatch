@@ -481,7 +481,7 @@ def build_app(services: Services) -> gr.Blocks:
         cl = services.month_end_checklist(cid, month.strip())
         icon = {"done": "✅ Done", "open": "⬜ Open", "attention": "⚠️ Needs attention"}
         where = {"review": "Review Queue", "recon": "Bank Reconciliation", "audit": "Audit & Controls",
-                 "docs": "Documents", "journal": "Journal Entries"}
+                 "docs": "Documents", "journal": "Journal Entries", "close": "Close & Review (Anomaly review)"}
         rows = [[icon[i.status], i.title, i.detail, where.get(i.where, "")] for i in cl.items]
         n_att, n_open = len(cl.by_status("attention")), len(cl.by_status("open"))
         kind = "warning" if n_att else "info" if n_open else "success"
@@ -529,6 +529,15 @@ def build_app(services: Services) -> gr.Blocks:
         return (ui.banner("warning" if r.proposal_ids else "info", r.message,
                           "Open the Review Queue (type: Review notes) to acknowledge or dismiss each finding."
                           + audit_note(cid, "agent.run")), gr.Dataframe(value=rows, visible=True))
+
+    def doc_context(cid, doc):
+        """Choosing a document replaces any statement-line context and says what will be read."""
+        if not cid or not doc:
+            return gr.skip(), gr.skip(), gr.skip()
+        name = next((d["original_name"] for d in q.list_documents(ws_of(cid)) if str(d["id"]) == str(doc)), "")
+        return (None, ui.banner("info", f"Reading from {name}", "Click Draft proposals. Add an instruction to focus "
+                                "the AI on one transaction, or leave it empty to draft every entry the document "
+                                "supports."), gr.Button(visible=False))
 
     def doc_to_drafter(cid, pick):
         if not cid or not pick:
@@ -1849,8 +1858,7 @@ def build_app(services: Services) -> gr.Blocks:
         exc_ai_btn.click(exception_to_ai, [picked_exc, acct_state],
                          [tabs, je_tabs, agent_task, agent_line, agent_ctx, agent_clear_ctx, agent_doc])
         agent_clear_ctx.click(lambda: (None, "", gr.Button(visible=False)), None, [agent_line, agent_ctx, agent_clear_ctx])
-        agent_doc.change(lambda d, line: (None, "", gr.Button(visible=False)) if d else (gr.skip(),) * 3,
-                         [agent_doc, agent_line], [agent_line, agent_ctx, agent_clear_ctx])
+        agent_doc.change(doc_context, [client, agent_doc], [agent_line, agent_ctx, agent_clear_ctx])
         docs_table.select(pick_document, None, [doc_pick, doc_actions, doc_pick_msg]).then(
             lambda c, pk: summary_card(c, pk[0] if pk else None), [client, doc_pick], [doc_card])
         doc_sum_btn.click(summarize_doc, [client, doc_pick], [doc_card, docs_table])
@@ -1860,8 +1868,6 @@ def build_app(services: Services) -> gr.Blocks:
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)
         an_btn.click(review_books, [client, an_from, an_to], [an_msg, an_table]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)
-        close_tab.select(lambda c, m: build_month_end(c, m), [client, me_month],
-                         [me_summary, me_table, me_state, me_msg, me_dl])
         client.change(lambda: ("", gr.Dataframe(visible=False), None, "", gr.DownloadButton(visible=False), "",
                                gr.Dataframe(visible=False), ""), None,
                       [me_summary, me_table, me_state, me_msg, me_dl, an_msg, an_table, doc_card])
