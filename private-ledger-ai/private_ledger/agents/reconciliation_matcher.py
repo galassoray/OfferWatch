@@ -624,6 +624,7 @@ def _record_run(ws: Workspace, actor: str, document_id: int, account: str, resul
             audit.record(conn, actor, "agent.run", f"agent:{AGENT_NAME}", {
                 "instruction": f"Match statement '{result.document_name or document_id}' against account {account}",
                 "source_labels": [result.document_name] if result.document_name else [],
+                "sources": [f"document:{document_id}"],
                 "document_id": document_id,
                 "account": account,
                 "outcome": result.status,

@@ -210,6 +210,7 @@ def _record(ws, actor, cl: Checklist, outcome: str, ids: list[int]) -> None:
         with transaction(conn):
             audit.record(conn, actor, "agent.run", f"agent:{AGENT_NAME}", {
                 "instruction": f"Month-end checklist for {cl.month}", "outcome": outcome, "proposal_ids": ids,
+                "sources": ["books: review queue, reconciliations, balances, documents, audit trail, period lock"],
                 "exceptions": [], "items": [{"key": i.key, "status": i.status, "count": i.count} for i in cl.items],
                 "message": f"{len(cl.by_status(DONE))} done, {len(cl.by_status(OPEN))} open, "
                            f"{len(cl.by_status(ATTENTION))} need attention"})

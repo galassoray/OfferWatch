@@ -96,6 +96,9 @@ def _record(ws: Workspace, actor: str, account: str, result: SuggestResult, chat
                 "instruction": f"Suggest entries for {len(result.outcomes)} statement exception(s) on {account}",
                 "outcome": "proposed" if result.proposal_ids else "declined",
                 "proposal_ids": result.proposal_ids,
+                "sources": sorted({str(o.exception.get("chunk_id")) for o in result.outcomes if o.exception.get("chunk_id")}),
+                "source_labels": sorted({str(o.exception.get("document")) for o in result.outcomes
+                                         if o.exception.get("document")}),
                 "lines": [{"date": o.exception.get("date"), "description": str(o.exception.get("description", ""))[:80],
                            "amount": o.exception.get("amount"), "category": o.exception.get("category"),
                            "status": o.status, "proposal_ids": o.proposal_ids, "message": o.message[:200]}

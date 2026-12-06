@@ -270,6 +270,7 @@ def _record(ws, actor, date_from, date_to, result: AnomalyResult) -> None:
             audit.record(conn, actor, "agent.run", f"agent:{AGENT_NAME}", {
                 "instruction": f"Review posted entries and documents ({date_from or 'start'} to {date_to or 'latest'})",
                 "outcome": result.status, "message": result.message[:500], "proposal_ids": result.proposal_ids,
+                "sources": ["books: posted entries, period-lock history, documents list"],
                 "exceptions": [],
                 "findings": [{"rule": f.rule, "severity": f.severity, "title": f.title, "status": f.status,
                               "proposal_id": f.proposal_id, "correction_id": f.correction_id}
