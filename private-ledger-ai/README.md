@@ -13,14 +13,22 @@ This first vertical slice lets you:
 5. ask the **journal-drafter agent** to propose a journal entry from the client's documents,
    with a rationale and citations;
 6. run the **reconciliation-matcher agent** to match a bank statement against the posted
-   lines of a cash account, with exceptions and outstanding items listed and a
-   **downloadable reconciliation report (CSV)**;
+   lines of a cash account, including **split matches** (one deposit = two checks, or two
+   card swipes = one entry), with exceptions and outstanding items listed and a
+   **reconciliation workpaper in CSV and PDF**. A recorded match can be **undone** through
+   the review queue, with its history kept;
 7. enter journal entries **without JSON**: a voucher-style form with a live balance check, a
    plain-English quick-entry box, or a **bulk upload from CSV or Excel**;
 8. use a **human review queue**, the only path to the ledger and to recorded bank matches.
    Every proposal is shown as a plain voucher or match summary. The queue is backed by
    deterministic validators, an immutable ledger and a **period lock**;
-9. view a **hash-chained audit trail** and verify it.
+9. **reverse** any posted entry in one action, **import a chart of accounts** from CSV or
+   Excel, and view a **trial balance** as of any date or for any period (CSV export);
+10. view a **hash-chained audit trail** and verify it, including against **independent
+    checkpoints** that detect a rewrite of the whole history.
+
+New to it? **Home → Open a practice client (sample data)** creates a separate sample client
+whose entries wait in the Review Queue for you to approve, then reconcile exactly.
 
 It runs fully offline once the models have been pulled.
 
@@ -63,7 +71,9 @@ app runs fully offline.
 
 ### First-run checklist
 
-Do these once, in order. Each step names the exact button you will see.
+Do these once, in order. Each step names the exact button you will see. (For a guided tour
+with sample data instead, click **Open a practice client (sample data)** on Home and follow
+the steps it shows.)
 
 - [ ] **Start-up window:** `run.bat` prints *Local AI: ready*. If it prints a warning instead,
   follow it (start Ollama, or run the `ollama pull` command it shows).
@@ -98,10 +108,16 @@ Do these once, in order. Each step names the exact button you will see.
 - [ ] **Bank Reconciliation:** choose the statement and **1000 - Operating cash**, then
   click **Run matching**. The summary card shows the statement balance, the book balance,
   both adjusted balances and the unexplained difference, followed by three tables.
-  **Download report (CSV)** gives the workpaper. Click an exception, then **Prepare a journal
-  entry from this line**.
+  **Download workpaper (CSV)** and **Download workpaper (PDF)** give the workpaper. Click an
+  exception, then **Prepare a journal entry from this line**.
+- [ ] **Journal Entries → Posted journal:** click an entry, enter your initials and a reason
+  under **Reverse this entry**, and click **Propose reversal**. The reversal waits in the
+  Review Queue; the original entry never changes.
+- [ ] **Audit & Controls → Trial balance:** pick a period, check that debits equal credits,
+  and click **Export CSV**.
 - [ ] **Audit & Controls:** opening the tab verifies the audit trail at once. Expect the green
-  *Audit trail verified* message (re-run it with **Verify audit trail integrity**).
+  *Audit trail verified* message (re-run it with **Verify audit trail integrity**). It also
+  reports how many independent checkpoints it matched.
 
 The test client can stay; create a fresh workspace (**+ New client**) for real work.
 
@@ -314,7 +330,13 @@ On the **Bank reconciliation** tab, pick a statement document and a cash account
    - the amount must be equal in cents, in the same direction (a withdrawal matches a credit
      to cash, a deposit a debit), within 10 days;
    - the closest date wins, then the closest description;
-   - **ties are flagged as "ambiguous", never guessed**.
+   - **ties are flagged as "ambiguous", never guessed**;
+   - **split matches**: a statement line left over is tried against 2 or 3 open ledger lines
+     that add up to it exactly (a deposit of two checks), and an open ledger line against 2
+     or 3 leftover statement lines (one purchase charged in two swipes). All amounts must run
+     in one direction and all dates fall within 10 days. A split is proposed **only when
+     exactly one combination fits**; if several do, the line is an exception to match by
+     hand.
 4. **Output:**
    - each match is self-checked with the validator, then submitted through
      `agents/proposals.py` as a **`bank_match`** proposal (`agent:reconciliation-matcher`),
@@ -334,6 +356,24 @@ It then writes one row to `bank_matches` and **never creates or changes ledger e
 SQLite triggers re-check the approval, the kind, the posted status, the account, the amount
 and the side, and make matches immutable. One more trigger guarantees that an approved
 `bank_match` proposal can never be used to post a journal entry.
+
+**Split matches** are proposals of kind `bank_match_group`. On approval the validator re-runs
+(every statement line verified against its cited text, every ledger line posted on the
+account, one direction, equal totals, dates within the window, no line already matched).
+The match is then written as *staging*, item by item, and becomes *recorded* only if the
+triggers accept every item and both sides total the same; it is immutable afterwards.
+
+### Undoing a match
+
+**Bank Reconciliation → Recorded matches: review or undo** lists every recorded match
+(one-to-one `M…` and split `S…`) with who approved it and its status. Click one, give a
+reason and your name, and click **Request undo**. This queues a `bank_unmatch` proposal; the
+match stays active until a reviewer approves it. Approval adds an immutable *void* row that
+points at the match (a trigger requires the approved proposal): **the match itself is never
+deleted**, and the list shows *Undone by …*. The freed lines are open again: the next
+**Run matching** proposes them afresh (as a one-to-one split match, because a line keeps its
+one row in `bank_matches` for good). An unmatch never changes a journal entry. Undoing is a
+human request only; no agent can ask for it.
 
 ### Entering journal entries (no JSON)
 
@@ -454,13 +494,61 @@ when.
   summary shows the count and the debit and credit totals.
 - **Opening an entry** (click it) shows its lines, who proposed it, the rationale, and the
   approval.
-- **Read-only:** there is no edit or delete path. **Prepare a reversing entry** prefills the
-  voucher with debits and credits swapped; it goes through the Review Queue like any other
-  entry.
+- **Read-only:** there is no edit or delete path. Corrections are reversing entries (below).
 - **Export:** **Export the full posted journal (CSV)** writes one row per line (entry, date,
   memo, line, account, account name, debit, credit, line memo, approved by and at, proposal,
   proposed by). The file is saved in the client's folder and recorded as `ledger.exported`
   with its SHA-256, counts and totals.
+
+### Reversing an entry
+
+Open a posted entry and use **Reverse this entry**: pick the reversal date (it must be after
+any period lock), enter your name and a reason, and click **Propose reversal**. This queues an
+ordinary journal-entry proposal with every debit and credit swapped, memo *Reversal of
+journal entry #N: …*, the reason in its rationale, and a link to the original. The original
+entry is never touched (posted entries are immutable in the database). An entry can be
+reversed once: a second reversal is refused when proposed and, independently, at approval
+(`already_reversed`). The Posted journal shows *Reversed by #M* / *Reversal of #N*. For a
+partial correction, **Copy into the voucher instead** prefills the form so you can edit it
+first.
+
+### Chart of accounts import
+
+**Audit & Controls → Chart of accounts** imports a CSV or Excel file with columns `code`,
+`name`, `type` (asset, liability, equity, revenue or expense; *income* and *expenses* are
+accepted) and an optional `active` (yes/no). Templates are on the screen.
+- New codes are added; unused accounts may be renamed or retyped.
+- **Safer rule for accounts with postings:** their name and type are fixed (changing them
+  would rewrite the meaning of posted history); they can still be deactivated, which stops
+  new entries from using them. Codes are never changed and accounts are never deleted.
+- Rows that break a rule, have an invalid code or type, or repeat a code are listed with the
+  reason and **not applied**; the valid rows are applied in one transaction.
+- The import is recorded as `accounts.imported` with your name, the file's SHA-256 and the
+  outcome of every row. It never creates journal entries.
+- Schema v4 triggers enforce the same rule in the database.
+
+### Trial balance
+
+**Audit & Controls → Trial balance** (read-only, posted entries only). Leave **From** empty for
+balances **as of** the end date (the usual trial balance), or give both dates for the
+**activity** of a period; presets cover *as of today*, *end of last month*, *this/last
+month*, *this quarter*, *year to date* and *last year*. Columns: account code, name, type,
+debit balance, credit balance, then a total row; the banner states whether debits equal
+credits. The period lock is shown: *Final* when every date shown is inside the locked
+period, otherwise that open dates can still change. **Export CSV** saves the file and records
+`trial_balance.exported`.
+
+### Exports (CSV and PDF)
+
+Every export follows one set of rules (`reports/exports.py`):
+- saved first in the client's `reports` folder (the evidence copy); the download is a copy of
+  that file;
+- one audit event per file with your name, what it contains and the **SHA-256 of the saved
+  bytes**, followed by an audit checkpoint (below);
+- CSVs open cleanly in Excel: UTF-8 with BOM, CRLF line ends, proper quoting, amounts as plain
+  numbers; any text starting with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed
+  with an apostrophe so a spreadsheet shows it instead of running it (numbers such as
+  `-25.00` are kept).
 
 ### Reconciliation report
 
@@ -491,16 +579,22 @@ Below the card are three tables: **Proposed matches**, **Statement exceptions** 
 line**, which prefills the voucher (you choose the other account), or **Ask the AI drafter
 instead**.
 
-**Download report (CSV)** gives the workpaper, with columns *Section, Date, Description,
-Amount, Status / reason, Reference*:
+**Download workpaper (PDF)** gives a one- to two-page workpaper: the summary above, a status
+bar, proposed matches (split ones labelled with every journal entry), exceptions,
+outstanding items, notes and a prepared/reviewed sign-off block. Long sections are cut to
+keep it to two pages and the cut is stated; the CSV has every line. It uses the built-in PDF
+font, so it looks the same on every PC.
+
+**Download workpaper (CSV)** gives the full workpaper, with columns *Section, Date,
+Description, Amount, Status / reason, Reference*:
 - a *Reconciliation summary* block: client, statement, period, cash account, the balances
   above, status, counts, completeness, prepared by, run time;
 - *Proposed match*, *Statement exception*, *Outstanding ledger item* and *Matched earlier /
   awaiting review* rows, each section closed by a **Total** row.
 
-The same file is saved in the client's folder (`clients/<id>/reports/`) and recorded as
-`reconciliation.report_saved` with its SHA-256. Text that would run as a spreadsheet formula
-is neutralised. Matching logic is unchanged by the summary.
+Both files are saved in the client's folder (`clients/<id>/reports/`) and each is recorded as
+`reconciliation.report_saved` with its format and SHA-256. The summary also counts split
+matches and notes earlier matches on the statement that were undone.
 
 ### Period lock (close the books)
 
@@ -519,13 +613,18 @@ Posted entries were already immutable and stay so. Moving the lock later needs o
 Moving it earlier or clearing it reopens closed periods, so it also needs a reason. Every
 change is recorded as `period_lock.changed`. Bank matches are not affected.
 
-### Schema migrations (v1 → v2 → v3)
+### Schema migrations (v1 → v5)
 
 - **v2** added the `bank_match` proposal kind, which widened one database constraint.
   SQLite cannot alter a constraint, so the `proposals` table is rebuilt with SQLite's
   documented procedure, its five triggers are recreated from identical text, and the
   bank-match table and triggers are added.
 - **v3** adds only the two period-lock triggers.
+- **v4** adds only the chart-of-accounts triggers (no code changes, no name/type changes on
+  accounts with postings, no deletes).
+- **v5** adds the `bank_match_group` and `bank_unmatch` kinds (the same rebuild as v2, with
+  every row copied and the count checked), the split-match and void tables, and their
+  triggers. No earlier trigger changes.
 
 When a client created by an earlier version is first opened:
 1. the database is copied to `client.sqlite3.v<N>-backup-<timestamp>`;
@@ -533,18 +632,28 @@ When a client created by an earlier version is first opened:
 3. the upgrade is recorded as a `schema.migrated` audit event.
 
 Existing proposals, posted entries and the audit chain are preserved, and no earlier rule is
-relaxed. `tests/test_migration.py` checks this against frozen copies of the v1 and v2
-schemas.
+relaxed. The tests check this against frozen copies of the v1, v2, v3 and v4 schemas.
 
 ### Audit trail
 
 Every workspace creation, upload, parse, index, chat answer, proposal and decision appends
 a row to the audit log, as do batch approvals (`proposal.batch_started` /
 `proposal.batch_completed`), posted-journal exports (`ledger.exported`) and reconciliation
-reports (`reconciliation.report_saved`). Each row hashes the previous one. Opening **Audit &
-Controls** verifies the chain at once, **Verify audit trail integrity** re-runs it, and the
-*Audit trail* card on Home verifies on every visit. Verification
-recomputes the chain and detects any row edited or removed outside the app. Chat
+reports (`reconciliation.report_saved`), trial-balance exports, chart imports, reversals,
+split matches and undone matches. Each row hashes the previous one, and every action has a
+plain-English description on screen (a test checks that no action lacks one). Opening
+**Audit & Controls** verifies the chain at once, **Verify audit trail integrity** re-runs it,
+and the *Audit trail* card on Home verifies on every visit. Verification recomputes the
+chain and detects any row edited or removed outside the app.
+
+**Independent checkpoints.** A hash chain cannot, on its own, detect someone with file
+access who rewrites the *whole* history consistently (removes the triggers, changes events,
+recomputes every hash). So at every export and period-lock change, or on **Record checkpoint
+now**, the chain head (event number and hash) is copied into the client-list database
+(`registry.sqlite3`, which has its own append-only hash chain), and exported reports print
+the checkpoint they were made at. Verification and the Home card check every checkpoint
+against the client's chain and report *Audit trail REWRITTEN* if one no longer matches or is
+missing. A rewrite now has to forge two databases and every report already handed out. Chat
 questions and answers are kept in `chat_log`, together with the chunk ids that were shown
 to the model.
 
@@ -571,9 +680,13 @@ GPU. They cover, among other things, bulk approval (validation, lock, reviewer, 
 items), the posted-journal export (completeness, audit, read-only) and the reconciliation
 summary arithmetic, and that the real web server starts with telemetry off. Overall they cover:
 - that no path can bypass the review queue or the database triggers: both agents, the form,
-  quick entry, bulk CSV/Excel and the period lock;
-- the validator, the bank-match and period-lock triggers, and the v1 → v3 and v2 → v3
-  migrations;
+  quick entry, bulk CSV/Excel, reversals, split matches, undoing a match and the period lock;
+- the chart-of-accounts import rule, the trial balance by date/period, every export's audit
+  event and checksum, CSV formula neutralisation, the PDF workpaper's content and page limit;
+- the practice client, audit wording coverage, and that checkpoints catch a whole-chain
+  rewrite or truncation that the hash chain alone misses;
+- the validator, the bank-match, split-match, unmatch, chart and period-lock triggers, and
+  every migration from v1 to v5;
 - tamper detection, workspace isolation, PDF/CSV ingestion and citations;
 - recovery when Ollama is down and the embedding-model mismatch check;
 - the review summaries and the reconciliation report;
@@ -591,20 +704,29 @@ summary arithmetic, and that the real web server starts with telemetry off. Over
   learning from past approvals are not built yet. Small local models will sometimes decline
   or pick the wrong account, which is why every draft goes through review.
 - **Reconciliation**:
-  - matching is one-to-one: one statement line to one ledger line, so batched deposits and
-    split payments become exceptions;
-  - a recorded match cannot be undone yet (matches are immutable); an "unmatch" proposal
-    kind is the planned fix;
+  - split matching joins at most 3 lines to one and never many to many; larger batches
+    (e.g. a deposit of ten checks) become exceptions;
+  - a split is proposed only when exactly one combination adds up, so common amounts
+    produce "ambiguous" exceptions rather than guesses;
+  - undoing a match is not blocked by the period lock (matches are not journal entries);
+    the undo itself needs a reviewer and is audited;
   - PDF completeness can only be proven when the statement prints opening and closing
     balances;
   - outstanding ledger items are limited to the statement period, so older uncleared items
     show up in the unexplained difference rather than as listed items.
-- **Ledger**: corrections are made with reversing entries (posted entries are immutable;
-  the Posted journal prepares them). A chart-of-accounts import and an optional "proposer cannot approve own entry" (segregation
-  of duties) rule are planned. The period lock is one date per client; it has no per-period
-  open/close history beyond the audit trail.
-- **Reports**: the reconciliation report and the journal export are CSV only (no PDF or Excel
-  workbook).
+- **Ledger**: corrections are reversing entries; a reversal swaps the whole entry (partial
+  corrections go through the voucher). An optional "proposer cannot approve own entry"
+  (segregation of duties) rule is not built. The period lock is one date per client; it has
+  no per-period open/close history beyond the audit trail.
+- **Chart of accounts**: accounts cannot be merged or renumbered (by design, to protect
+  posted history); there is no parent/sub-account hierarchy.
+- **Reports**: the reconciliation workpaper is CSV and PDF; the trial balance and journal are
+  CSV (no Excel workbook). The PDF uses the built-in Latin-1 font, so characters outside it
+  (e.g. some accented or non-Latin names) print as "?" in the PDF; the CSV keeps them.
+- **Audit checkpoints** live in the same data folder as the clients. They stop a rewrite of one
+  database; someone who rewrites the client database, the client list and every report
+  consistently is not detected. Keep exported reports (they print the checkpoint) and backups
+  outside the data folder.
 - **Bulk decisions**: bulk *approval* only; rejections are made one at a time, each with its
   own reason.
 - **Single local user**: actions are attributed to the OS user, and to the reviewer name typed

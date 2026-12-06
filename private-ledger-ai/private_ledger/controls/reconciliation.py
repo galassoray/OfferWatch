@@ -280,8 +280,9 @@ def validate_bank_match(payload, ctx: MatchContext, window_days: int = MATCH_WIN
         errors.append(_err("bank_line_already_matched", "bank_line", "statement line is already matched"))
     if (ctx.line_matched_before and not ctx.line_already_matched) or (
             ctx.bank_line_matched_before and not ctx.bank_line_already_matched):
-        errors.append(_err("matched_before", "bank_line", "this line had a match that was undone; propose the new "
-                                                          "match as a split match (bank_match_group)"))
+        errors.append(_err("matched_before", "bank_line", "this line had a match that was undone; it can only be "
+                                                          "matched again as a split match (run matching again: the "
+                                                          "matcher proposes it that way)"))
 
     if errors:
         return MatchValidation(False, errors)
@@ -434,14 +435,14 @@ def validate_bank_match_group(payload, ctx: GroupContext, window_days: int = MAT
     banks = payload.get("bank_lines")
     if ids is None or not 1 <= len(ids) <= MAX_GROUP_SIDE:
         errors.append(_err("lines_missing", "journal_line_ids",
-                           f"journal_line_ids must be a list of 1 to {MAX_GROUP_SIDE} line numbers"))
+                           f"a split match needs 1 to {MAX_GROUP_SIDE} ledger lines"))
         ids = []
     elif len(set(ids)) != len(ids):
         errors.append(_err("duplicate_line", "journal_line_ids", "a journal line is listed twice"))
     if not isinstance(banks, list) or not 1 <= len(banks) <= MAX_GROUP_SIDE \
             or not all(isinstance(b, dict) for b in banks):
         errors.append(_err("bank_lines_missing", "bank_lines",
-                           f"bank_lines must be a list of 1 to {MAX_GROUP_SIDE} statement lines"))
+                           f"a split match needs 1 to {MAX_GROUP_SIDE} statement lines"))
         banks = []
     if len(ids) > 1 and len(banks) > 1:
         errors.append(_err("many_to_many", "", "a split match joins one statement line to several ledger lines, "
@@ -563,7 +564,7 @@ def validate_bank_unmatch(payload, ctx: UnmatchContext) -> MatchValidation:
     single, group = payload.get("bank_match_id"), payload.get("group_id")
     given = [v for v in (single, group) if v is not None]
     if len(given) != 1 or not all(isinstance(v, int) and not isinstance(v, bool) for v in given):
-        errors.append(_err("target_missing", "", "give exactly one of bank_match_id or group_id as a whole number"))
+        errors.append(_err("target_missing", "", "the request must name exactly one recorded match"))
     elif ctx.target is None:
         errors.append(_err("target_unknown", "", "that match does not exist in this workspace"))
     elif ctx.target.get("status") != "recorded":

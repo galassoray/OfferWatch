@@ -451,3 +451,13 @@ def test_queue_review_and_match_screens_describe_the_new_kinds(books):
     ev = audit.recent(conn, 1)[0]
     assert describe_event(ev["action"], ev["target"], ev["details"]) == \
         f"Recorded split match #{gid}: 1 statement line = 2 ledger lines (1,500.00)"
+
+
+def test_errors_are_described_in_plain_words():
+    from private_ledger.entries.common import describe_errors
+    v = validate_bank_match_group({"account": "1000", "journal_line_ids": [1, 2],
+                                   "bank_lines": [_bank("row 2", "1400.00")]}, _ctx(LINES, CHUNK))
+    text = describe_errors(v.errors)
+    assert "statement line 1 amount: amount does not appear in the cited statement text" in text
+    assert not any("bank_lines" in t or "journal_line_ids" in t or "bank_match_group" in t for t in text)
+    assert describe_errors([{"where": "journal_line_ids[7]", "message": "m"}]) == ["ledger line 7: m"]

@@ -99,6 +99,21 @@ def submit_user_entry(ws: Workspace, source: str, payload: dict, rationale: str)
     return SubmitResult(pid)
 
 
+def _plain_where(where: str) -> str:
+    """Reconciliation payload locations in plain words (bank_lines[0].amount -> statement line 1 amount)."""
+    m = re.fullmatch(r"bank_lines\[(\d+)\](?:\.(\w+))?", where)
+    if m:
+        return f"statement line {int(m.group(1)) + 1}" + (f" {m.group(2).replace('_', ' ')}" if m.group(2) else "")
+    m = re.fullmatch(r"journal_line_ids\[(\d+)\]", where)
+    if m:
+        return f"ledger line {m.group(1)}"
+    m = re.fullmatch(r"bank_line(?:\.(\w+))?", where)
+    if m:
+        return "statement line" + (f" {m.group(1).replace('_', ' ')}" if m.group(1) else "")
+    return {"journal_line_id": "ledger line", "journal_line_ids": "ledger lines", "bank_lines": "statement lines",
+            "bank_match_id": "match", "group_id": "split match"}.get(where, where)
+
+
 def describe_errors(errors: list[dict], line_names: dict[int, str] | None = None) -> list[str]:
     """Human-readable validator errors; 'lines[2]' is renamed via ``line_names`` (e.g. 'CSV row 7')."""
     out = []
@@ -111,5 +126,6 @@ def describe_errors(errors: list[dict], line_names: dict[int, str] | None = None
             where = line_names.get(int(m.group(1)), where)
         elif m:
             where = f"line {m.group(1)}"
+        where = _plain_where(where)
         out.append(f"{where + ': ' if where else ''}{e['message']}")
     return out
