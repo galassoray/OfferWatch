@@ -733,3 +733,5 @@ summary arithmetic, and that the real web server starts with telemetry off. Over
   at approval time. Multi-user sign-in is out of scope for this MVP.
 - **Requests run one at a time** (`queue(default_concurrency_limit=1)`), so a large upload
   holds up chat until it finishes.
+
+See `LIMITS_REPORT.md` for what the latest pass added, how each safety property is proven, and what remains out of scope.
