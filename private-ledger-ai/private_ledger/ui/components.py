@@ -182,7 +182,8 @@ def describe_event(action: str, target: str, details_json: str) -> str:
     if action == "chat.answered":
         return "Answered a question from the documents"
     if action == "proposal.queued":
-        what = "bank match" if d.get("kind") == "bank_match" else "journal entry"
+        what = {"bank_match": "bank match", "bank_match_group": "split bank match",
+                "bank_unmatch": "request to undo a bank match"}.get(d.get("kind"), "journal entry")
         return f"Proposal #{num} ({what}) added to the review queue"
     if action == "proposal.approved":
         return f"Approved proposal #{num}"
@@ -194,6 +195,12 @@ def describe_event(action: str, target: str, details_json: str) -> str:
         return f"Posted journal entry #{num} ({money(d.get('total_cents'))})"
     if action == "reconciliation.matched":
         return f"Recorded bank match #{num}"
+    if action == "reconciliation.group_matched":
+        return (f"Recorded split match #{num}: {plural(len(d.get('line_refs') or []), 'statement line')} = "
+                f"{plural(len(d.get('journal_line_ids') or []), 'ledger line')} ({money(d.get('total_cents'))})")
+    if action == "reconciliation.unmatched":
+        kind = "split match" if target.startswith("bank_match_group:") else "bank match"
+        return f"Undid {kind} #{num} (kept in the history): {d.get('reason', '')}"
     if action == "reconciliation.report_saved":
         return "Saved a bank reconciliation report"
     if action == "bulk_upload.processed":

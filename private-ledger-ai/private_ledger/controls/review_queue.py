@@ -21,14 +21,16 @@ from private_ledger.controls.ledger import _post_approved_entry, load_chart
 from private_ledger.controls.period import get_period_lock
 from private_ledger.controls.reconciliation import (
     MatchValidation,
+    _record_approved_group,
     _record_approved_match,
-    match_context,
-    validate_bank_match,
+    _record_approved_unmatch,
+    validate_bank_proposal,
 )
 from private_ledger.controls.validation import ValidationResult, parse_payload, validate_journal_entry
 from private_ledger.db import transaction
 
-KINDS = {"journal_entry", "bank_match"}
+BANK_KINDS = {"bank_match", "bank_match_group", "bank_unmatch"}
+KINDS = {"journal_entry"} | BANK_KINDS
 
 
 class ReviewError(RuntimeError):
@@ -42,6 +44,20 @@ class Decision:
     journal_entry_id: int | None = None
     validation: ValidationResult | MatchValidation | None = None
     bank_match_id: int | None = None
+    group_id: int | None = None          # split match recorded
+    void_id: int | None = None           # match undone
+
+    def outcome(self) -> str:
+        """Plain-English result of an approval."""
+        if self.journal_entry_id:
+            return f"posted as journal entry #{self.journal_entry_id}"
+        if self.bank_match_id:
+            return f"bank match #{self.bank_match_id} recorded"
+        if self.group_id:
+            return f"split match #{self.group_id} recorded"
+        if self.void_id:
+            return "match undone (kept in the history)"
+        return self.status
 
 
 def _require_reviewer(reviewer: str) -> str:
@@ -67,9 +83,8 @@ def enqueue(
         raise ReviewError("source must be 'agent:<name>' or 'user:<name>'")
     payload_json = audit.canonical_json(payload)
     with transaction(conn):
-        if kind == "bank_match":
-            parsed = parse_payload(payload_json)
-            result = validate_bank_match(parsed, match_context(conn, parsed))
+        if kind in BANK_KINDS:
+            result = validate_bank_proposal(conn, kind, parse_payload(payload_json))
         else:
             result = validate_journal_entry(parse_payload(payload_json), load_chart(conn), get_period_lock(conn))
         now = audit.utc_now()
@@ -103,8 +118,8 @@ def approve(conn: sqlite3.Connection, proposal_id: int, reviewer: str, note: str
         row = get_proposal(conn, proposal_id)
         if row["status"] != "pending":
             raise ReviewError(f"proposal {proposal_id} is already {row['status']}")
-        if row["kind"] == "bank_match":
-            decision = _approve_bank_match(conn, row, reviewer, note)
+        if row["kind"] in BANK_KINDS:
+            decision = _approve_bank_proposal(conn, row, reviewer, note)
             if decision.status == "approved":
                 return decision
             blocked = decision.validation
@@ -134,10 +149,11 @@ def approve(conn: sqlite3.Connection, proposal_id: int, reviewer: str, note: str
     return Decision(proposal_id, "pending", None, blocked)
 
 
-def _approve_bank_match(conn: sqlite3.Connection, row: sqlite3.Row, reviewer: str, note: str) -> Decision:
-    """Re-validate a bank match against fresh database facts and record it. Caller owns the transaction."""
-    payload = parse_payload(row["payload"])
-    result = validate_bank_match(payload, match_context(conn, payload))
+def _approve_bank_proposal(conn: sqlite3.Connection, row: sqlite3.Row, reviewer: str, note: str) -> Decision:
+    """Re-validate a reconciliation proposal against fresh database facts and record it.
+    Caller owns the transaction. The triggers check the write a final time."""
+    kind = row["kind"]
+    result = validate_bank_proposal(conn, kind, parse_payload(row["payload"]))
     if not result.ok or result.match is None:
         return Decision(row["id"], "pending", None, result)
     now = audit.utc_now()
@@ -146,9 +162,15 @@ def _approve_bank_match(conn: sqlite3.Connection, row: sqlite3.Row, reviewer: st
         "validation = ? WHERE id = ?",
         (reviewer, now, note, result.to_json(), row["id"]),
     )
-    audit.record(conn, reviewer, "proposal.approved", f"proposal:{row['id']}", {"note": note, "kind": "bank_match"})
-    match_id = _record_approved_match(conn, row["id"], result.match, reviewer, now)
-    return Decision(row["id"], "approved", None, result, bank_match_id=match_id)
+    audit.record(conn, reviewer, "proposal.approved", f"proposal:{row['id']}", {"note": note, "kind": kind})
+    if kind == "bank_match":
+        return Decision(row["id"], "approved", None, result,
+                        bank_match_id=_record_approved_match(conn, row["id"], result.match, reviewer, now))
+    if kind == "bank_match_group":
+        return Decision(row["id"], "approved", None, result,
+                        group_id=_record_approved_group(conn, row["id"], result.match, reviewer, now))
+    return Decision(row["id"], "approved", None, result,
+                    void_id=_record_approved_unmatch(conn, row["id"], result.match, reviewer, now))
 
 
 def reject(conn: sqlite3.Connection, proposal_id: int, reviewer: str, note: str = "") -> Decision:
@@ -238,8 +260,7 @@ def approve_batch(conn: sqlite3.Connection, proposal_ids, reviewer: str, note: s
             items.append(BatchItem(pid, "blocked", f"the database refused it: {exc}"))
             continue
         if d.status == "approved":
-            what = (f"bank match #{d.bank_match_id} recorded" if d.bank_match_id
-                    else f"posted as journal entry #{d.journal_entry_id}")
+            what = d.outcome()
             items.append(BatchItem(pid, "approved", what, d.journal_entry_id, d.bank_match_id))
         else:
             errors = tuple(d.validation.errors) if d.validation else ()

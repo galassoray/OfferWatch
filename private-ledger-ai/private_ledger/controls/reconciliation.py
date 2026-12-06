@@ -19,6 +19,20 @@ Payload of a ``bank_match`` proposal::
 
 ``amount`` is the statement amount as signed text: negative = money out of the
 account (matches a credit to cash), positive = money in (matches a debit).
+
+Split matches (schema v5), kind ``bank_match_group``: one statement line equals
+several ledger lines, or several statement lines equal one ledger line (or, after
+an unmatch, a fresh one-to-one)::
+
+    {"account": "1000", "journal_line_ids": [7, 9], "bank_lines": [{...as above...}]}
+
+Unmatch (schema v5), kind ``bank_unmatch``: undo a recorded match. The match is
+never deleted; approval adds a void row that points at it::
+
+    {"bank_match_id": 3, "reason": "..."}     or     {"group_id": 2, "reason": "..."}
+
+All three kinds are validated by ``validate_bank_proposal`` when queued and again,
+against fresh database facts, when a named reviewer approves.
 """
 
 from __future__ import annotations
@@ -98,20 +112,58 @@ def posted_lines_for_account(conn: sqlite3.Connection, account: str) -> list[Cas
                      r["debit_cents"], r["credit_cents"]) for r in rows]
 
 
+ACTIVE_SINGLE_SQL = ("SELECT m.* FROM bank_matches m WHERE NOT EXISTS "
+                     "(SELECT 1 FROM bank_match_voids v WHERE v.bank_match_id = m.id)")
+ACTIVE_GROUP_ITEMS_SQL = ("SELECT i.*, g.proposal_id FROM bank_match_group_items i JOIN bank_match_groups g "
+                          "ON g.id = i.group_id WHERE g.status = 'recorded' AND NOT EXISTS "
+                          "(SELECT 1 FROM bank_match_voids v WHERE v.group_id = g.id)")
+MATCH_KINDS = ("bank_match", "bank_match_group")
+
+
+def _payload_keys(p: dict) -> tuple[list[int], list[tuple]]:
+    """Journal line ids and (document_id, line_ref) keys a match payload claims (either kind)."""
+    ids = [p.get("journal_line_id")] if "journal_line_id" in p else list(p.get("journal_line_ids") or [])
+    banks = [p.get("bank_line")] if "bank_line" in p else list(p.get("bank_lines") or [])
+    return ([i for i in ids if isinstance(i, int)],
+            [(b.get("document_id"), str(b.get("line_ref"))) for b in banks if isinstance(b, dict)])
+
+
+def active_keys(conn: sqlite3.Connection) -> tuple[set[int], set[tuple[int, str]]]:
+    """Journal lines and statement lines in a recorded match that has not been undone."""
+    lines: set[int] = set()
+    bank: set[tuple[int, str]] = set()
+    for r in conn.execute(ACTIVE_SINGLE_SQL):
+        lines.add(r["journal_line_id"])
+        bank.add((r["bank_document_id"], r["bank_line_ref"]))
+    for r in conn.execute(ACTIVE_GROUP_ITEMS_SQL):
+        if r["journal_line_id"] is not None:
+            lines.add(r["journal_line_id"])
+        else:
+            bank.add((r["bank_document_id"], r["bank_line_ref"]))
+    return lines, bank
+
+
 def claimed_keys(conn: sqlite3.Connection) -> tuple[set[int], set[tuple[int, str]]]:
     """Journal lines and statement lines already matched or awaiting review as a match."""
+    lines, bank = active_keys(conn)
+    for r in conn.execute("SELECT payload FROM proposals WHERE kind IN ('bank_match', 'bank_match_group') "
+                          "AND status = 'pending'"):
+        p = json.loads(r["payload"])
+        if isinstance(p, dict):
+            ids, banks = _payload_keys(p)
+            lines.update(ids)
+            bank.update(banks)
+    return lines, bank
+
+
+def single_match_keys(conn: sqlite3.Connection) -> tuple[set[int], set[tuple[int, str]]]:
+    """Every line that ever had a one-to-one match (undone ones included). The bank_matches table keeps
+    one row per line for good, so such a line can only be matched again as a split match."""
     lines: set[int] = set()
     bank: set[tuple[int, str]] = set()
     for r in conn.execute("SELECT journal_line_id, bank_document_id, bank_line_ref FROM bank_matches"):
         lines.add(r["journal_line_id"])
         bank.add((r["bank_document_id"], r["bank_line_ref"]))
-    for r in conn.execute("SELECT payload FROM proposals WHERE kind = 'bank_match' AND status = 'pending'"):
-        p = json.loads(r["payload"])
-        if isinstance(p.get("journal_line_id"), int):
-            lines.add(p["journal_line_id"])
-        bl = p.get("bank_line") or {}
-        if isinstance(bl, dict):
-            bank.add((bl.get("document_id"), str(bl.get("line_ref"))))
     return lines, bank
 
 
@@ -144,6 +196,8 @@ class MatchContext:
     chunk: dict | None                 # document_id, text
     line_already_matched: bool
     bank_line_already_matched: bool
+    line_matched_before: bool = False          # had a one-to-one match that was undone
+    bank_line_matched_before: bool = False
 
 
 def _err(code: str, where: str, message: str) -> dict:
@@ -224,6 +278,10 @@ def validate_bank_match(payload, ctx: MatchContext, window_days: int = MATCH_WIN
         errors.append(_err("line_already_matched", "journal_line_id", "journal line is already matched"))
     if ctx.bank_line_already_matched:
         errors.append(_err("bank_line_already_matched", "bank_line", "statement line is already matched"))
+    if (ctx.line_matched_before and not ctx.line_already_matched) or (
+            ctx.bank_line_matched_before and not ctx.bank_line_already_matched):
+        errors.append(_err("matched_before", "bank_line", "this line had a match that was undone; propose the new "
+                                                          "match as a split match (bank_match_group)"))
 
     if errors:
         return MatchValidation(False, errors)
@@ -247,11 +305,12 @@ def match_context(conn: sqlite3.Connection, payload) -> MatchContext:
             (p["journal_line_id"],)).fetchone()
         jl = dict(row) if row else None
     ch = conn.execute("SELECT document_id, text FROM chunks WHERE id = ?", (str(bank.get("chunk_id")),)).fetchone()
-    line_taken = conn.execute("SELECT 1 FROM bank_matches WHERE journal_line_id = ?",
-                              (p.get("journal_line_id"),)).fetchone() is not None
-    bank_taken = conn.execute("SELECT 1 FROM bank_matches WHERE bank_document_id = ? AND bank_line_ref = ?",
-                              (bank.get("document_id"), str(bank.get("line_ref")))).fetchone() is not None
-    return MatchContext(acct["type"] if acct else None, jl, dict(ch) if ch else None, line_taken, bank_taken)
+    act_lines, act_bank = active_keys(conn)
+    ever_lines, ever_bank = single_match_keys(conn)
+    key = (bank.get("document_id"), str(bank.get("line_ref")))
+    return MatchContext(acct["type"] if acct else None, jl, dict(ch) if ch else None,
+                        p.get("journal_line_id") in act_lines, key in act_bank,
+                        p.get("journal_line_id") in ever_lines, key in ever_bank)
 
 
 # ------------------------------------------------------------ write path
@@ -274,18 +333,25 @@ def _record_approved_match(conn: sqlite3.Connection, proposal_id: int, match: di
 
 
 def statement_line_status(conn: sqlite3.Connection, document_id: int) -> dict[str, dict]:
-    """Read-only: line_ref -> {"status": "matched" | "pending review", "proposal_id", "journal_line_id"}."""
+    """Read-only: line_ref -> {"status", "proposal_id", "journal_line_id"} for lines that are matched
+    (and not undone) or awaiting review. Undone matches do not appear: those lines are open again."""
     out: dict[str, dict] = {}
-    for r in conn.execute("SELECT bank_line_ref, proposal_id, journal_line_id FROM bank_matches WHERE bank_document_id = ?",
-                          (document_id,)):
+    for r in conn.execute(ACTIVE_SINGLE_SQL + " AND m.bank_document_id = ?", (document_id,)):
         out[r["bank_line_ref"]] = {"status": "matched", "proposal_id": r["proposal_id"],
                                    "journal_line_id": r["journal_line_id"]}
-    for r in conn.execute("SELECT id, payload FROM proposals WHERE kind = 'bank_match' AND status = 'pending'"):
+    for r in conn.execute(ACTIVE_GROUP_ITEMS_SQL + " AND i.bank_document_id = ?", (document_id,)):
+        out[r["bank_line_ref"]] = {"status": "matched (split match)", "proposal_id": r["proposal_id"],
+                                   "journal_line_id": None}
+    for r in conn.execute("SELECT id, kind, payload FROM proposals WHERE kind IN ('bank_match', 'bank_match_group') "
+                          "AND status = 'pending' ORDER BY id"):
         p = json.loads(r["payload"])
-        bl = p.get("bank_line") if isinstance(p.get("bank_line"), dict) else {}
-        if bl.get("document_id") == document_id and str(bl.get("line_ref")) not in out:
-            out[str(bl.get("line_ref"))] = {"status": "pending review", "proposal_id": r["id"],
-                                            "journal_line_id": p.get("journal_line_id")}
+        if not isinstance(p, dict):
+            continue
+        ids, banks = _payload_keys(p)
+        for doc, ref in banks:
+            if doc == document_id and ref not in out:
+                out[ref] = {"status": "pending review" + (" (split match)" if r["kind"] == "bank_match_group" else ""),
+                            "proposal_id": r["id"], "journal_line_id": ids[0] if len(ids) == 1 else None}
     return out
 
 
@@ -294,3 +360,336 @@ def proposal_statuses(conn: sqlite3.Connection, ids: list[int]) -> dict[int, str
         return {}
     marks = ",".join("?" * len(ids))
     return {r["id"]: r["status"] for r in conn.execute(f"SELECT id, status FROM proposals WHERE id IN ({marks})", ids)}
+
+
+# ---------------------------------------------------------- split matches
+GROUP_KEYS = {"account", "journal_line_ids", "bank_lines"}
+MAX_GROUP_SIDE = 10
+
+
+@dataclass(frozen=True)
+class GroupContext:
+    """Database facts for ``validate_bank_match_group`` (gathered by ``group_context``)."""
+    account_type: str | None
+    journal_lines: dict                 # id -> account_code, debit_cents, credit_cents, entry_date, entry_status
+    chunks: dict                        # chunk id -> {document_id, text}
+    active_lines: frozenset = frozenset()     # journal line ids in a recorded, not undone match
+    active_bank: frozenset = frozenset()      # (document_id, line_ref) in a recorded, not undone match
+
+
+def _bank_line_checks(bank: dict, where: str, chunk: dict | None, errors: list[dict]):
+    """Shared statement-line checks. Returns (signed cents or None, date or None)."""
+    for key in bank:
+        if key not in BANK_LINE_KEYS:
+            errors.append(_err("unknown_field", f"{where}.{key}", f"unexpected field {key!r}"))
+    raw = bank.get("amount")
+    cents = parse_signed_cents(raw) if isinstance(raw, str) else None
+    if not isinstance(raw, str):
+        errors.append(_err("amount_type", f"{where}.amount", "amount must be text like \"-25.00\""))
+    elif cents is None or cents == 0:
+        errors.append(_err("amount_format", f"{where}.amount", "amount must be a non-zero number with at most 2 decimals"))
+        cents = None
+    try:
+        when = date.fromisoformat(str(bank.get("date")))
+        if str(bank.get("date")) != when.isoformat():
+            raise ValueError
+    except (TypeError, ValueError):
+        errors.append(_err("date_format", f"{where}.date", "date must be YYYY-MM-DD"))
+        when = None
+    if not isinstance(bank.get("document_id"), int) or not str(bank.get("chunk_id") or "") \
+            or not str(bank.get("line_ref") or ""):
+        errors.append(_err("source_missing", where, "document_id, chunk_id and line_ref are required"))
+    if chunk is None:
+        errors.append(_err("source_unknown", f"{where}.chunk_id", "cited statement chunk does not exist"))
+    else:
+        if chunk["document_id"] != bank.get("document_id"):
+            errors.append(_err("source_mismatch", f"{where}.chunk_id", "chunk does not belong to that document"))
+        if cents is not None and not amount_appears_in(chunk["text"], cents):
+            errors.append(_err("amount_not_in_source", f"{where}.amount",
+                               "amount does not appear in the cited statement text"))
+    return cents, when
+
+
+def _int_list(value) -> list | None:
+    if not isinstance(value, list) or not all(isinstance(v, int) and not isinstance(v, bool) for v in value):
+        return None
+    return value
+
+
+def validate_bank_match_group(payload, ctx: GroupContext, window_days: int = MATCH_WINDOW_DAYS) -> MatchValidation:
+    """Pure and deterministic. Every statement line is verified against its cited text, every ledger
+    line must be posted on the account, all amounts run in one direction, both sides total the same,
+    all dates fall within the window, and no line is already in a recorded match."""
+    if not isinstance(payload, dict):
+        return MatchValidation(False, [_err("payload_type", "", "payload must be an object")])
+    errors: list[dict] = [_err("unknown_field", k, f"unexpected field {k!r}") for k in payload if k not in GROUP_KEYS]
+    account = payload.get("account")
+    if not isinstance(account, str) or not account:
+        errors.append(_err("account_missing", "account", "account is required"))
+    elif ctx.account_type is None:
+        errors.append(_err("account_unknown", "account", f"account {account} is not in the chart of accounts"))
+    elif ctx.account_type != "asset":
+        errors.append(_err("account_not_bank", "account", "bank matches must be against an asset (cash) account"))
+    ids = _int_list(payload.get("journal_line_ids"))
+    banks = payload.get("bank_lines")
+    if ids is None or not 1 <= len(ids) <= MAX_GROUP_SIDE:
+        errors.append(_err("lines_missing", "journal_line_ids",
+                           f"journal_line_ids must be a list of 1 to {MAX_GROUP_SIDE} line numbers"))
+        ids = []
+    elif len(set(ids)) != len(ids):
+        errors.append(_err("duplicate_line", "journal_line_ids", "a journal line is listed twice"))
+    if not isinstance(banks, list) or not 1 <= len(banks) <= MAX_GROUP_SIDE \
+            or not all(isinstance(b, dict) for b in banks):
+        errors.append(_err("bank_lines_missing", "bank_lines",
+                           f"bank_lines must be a list of 1 to {MAX_GROUP_SIDE} statement lines"))
+        banks = []
+    if len(ids) > 1 and len(banks) > 1:
+        errors.append(_err("many_to_many", "", "a split match joins one statement line to several ledger lines, "
+                                               "or several statement lines to one ledger line"))
+
+    bank_out, dates, signs, seen = [], [], set(), set()
+    bank_total = 0
+    for n, bank in enumerate(banks):
+        where = f"bank_lines[{n}]"
+        cents, when = _bank_line_checks(bank, where, ctx.chunks.get(str(bank.get("chunk_id"))), errors)
+        key = (bank.get("document_id"), str(bank.get("line_ref")))
+        if key in seen:
+            errors.append(_err("duplicate_line", where, "a statement line is listed twice"))
+        seen.add(key)
+        if key in ctx.active_bank:
+            errors.append(_err("bank_line_already_matched", where, "statement line is already matched"))
+        if cents is not None:
+            bank_total += cents
+            signs.add(cents > 0)
+        if when is not None:
+            dates.append(when)
+        if cents is not None and when is not None:
+            bank_out.append({"document_id": bank["document_id"], "chunk_id": bank["chunk_id"],
+                             "line_ref": str(bank["line_ref"]), "date": when.isoformat(),
+                             "description": str(bank.get("description") or "")[:300], "amount_cents": cents})
+
+    ledger_out, ledger_total = [], 0
+    for line_id in ids:
+        where = f"journal_line_ids[{line_id}]"
+        jl = ctx.journal_lines.get(line_id)
+        if jl is None:
+            errors.append(_err("line_unknown", where, f"journal line {line_id} does not exist"))
+            continue
+        if jl["entry_status"] != "posted":
+            errors.append(_err("line_not_posted", where, "journal line is not part of a posted entry"))
+        if jl["account_code"] != account:
+            errors.append(_err("line_account", where, f"journal line is on account {jl['account_code']}, not {account}"))
+        if line_id in ctx.active_lines:
+            errors.append(_err("line_already_matched", where, "journal line is already matched"))
+        signed = jl["debit_cents"] - jl["credit_cents"]
+        ledger_total += signed
+        signs.add(signed > 0)
+        dates.append(date.fromisoformat(jl["entry_date"]))
+        ledger_out.append({"journal_line_id": line_id, "amount_cents": signed})
+
+    if len(signs) > 1:
+        errors.append(_err("direction_mixed", "", "money in and money out cannot be combined in one match"))
+    if ids and banks and ledger_total != bank_total:
+        errors.append(_err("totals_differ", "", f"statement lines total {bank_total / 100:.2f}, "
+                                                f"ledger lines total {ledger_total / 100:.2f}"))
+    if dates and (max(dates) - min(dates)).days > window_days:
+        errors.append(_err("date_window", "", f"lines are {(max(dates) - min(dates)).days} days apart "
+                                              f"(limit {window_days})"))
+    if errors:
+        return MatchValidation(False, errors)
+    return MatchValidation(True, [], {"account": account, "ledger": ledger_out, "bank": bank_out,
+                                      "total_cents": bank_total})
+
+
+def group_context(conn: sqlite3.Connection, payload) -> GroupContext:
+    p = payload if isinstance(payload, dict) else {}
+    acct = conn.execute("SELECT type FROM accounts WHERE code = ?", (str(p.get("account")),)).fetchone()
+    lines = {}
+    for line_id in _int_list(p.get("journal_line_ids")) or []:
+        row = conn.execute(
+            "SELECT l.account_code, l.debit_cents, l.credit_cents, e.entry_date, e.status AS entry_status "
+            "FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id WHERE l.id = ?", (line_id,)).fetchone()
+        if row:
+            lines[line_id] = dict(row)
+    chunks = {}
+    for b in p.get("bank_lines") if isinstance(p.get("bank_lines"), list) else []:
+        if isinstance(b, dict):
+            ch = conn.execute("SELECT document_id, text FROM chunks WHERE id = ?", (str(b.get("chunk_id")),)).fetchone()
+            if ch:
+                chunks[str(b.get("chunk_id"))] = dict(ch)
+    act_lines, act_bank = active_keys(conn)
+    return GroupContext(acct["type"] if acct else None, lines, chunks, frozenset(act_lines), frozenset(act_bank))
+
+
+def _record_approved_group(conn: sqlite3.Connection, proposal_id: int, group: dict, reviewer: str, now: str) -> int:
+    """Write a validated, approved split match. Only ``review_queue.approve`` calls this, inside its
+    transaction. The group is created as staging, filled, then marked recorded; the triggers check
+    every item and the totals at that moment."""
+    if not conn.in_transaction:
+        raise RuntimeError("recording a match must happen inside the approval transaction")
+    gid = int(conn.execute(
+        "INSERT INTO bank_match_groups (proposal_id, account_code, status, matched_by, matched_at) "
+        "VALUES (?,?, 'staging', ?,?)", (proposal_id, group["account"], reviewer, now)).lastrowid)
+    for item in group["ledger"]:
+        conn.execute("INSERT INTO bank_match_group_items (group_id, journal_line_id, amount_cents) VALUES (?,?,?)",
+                     (gid, item["journal_line_id"], item["amount_cents"]))
+    for b in group["bank"]:
+        conn.execute(
+            "INSERT INTO bank_match_group_items (group_id, bank_document_id, bank_chunk_id, bank_line_ref, bank_date, "
+            "bank_description, amount_cents) VALUES (?,?,?,?,?,?,?)",
+            (gid, b["document_id"], b["chunk_id"], b["line_ref"], b["date"], b["description"], b["amount_cents"]))
+    conn.execute("UPDATE bank_match_groups SET status = 'recorded' WHERE id = ?", (gid,))
+    audit.record(conn, reviewer, "reconciliation.group_matched", f"bank_match_group:{gid}",
+                 {"proposal_id": proposal_id, "journal_line_ids": [i["journal_line_id"] for i in group["ledger"]],
+                  "line_refs": [b["line_ref"] for b in group["bank"]], "total_cents": group["total_cents"]})
+    return gid
+
+
+# ------------------------------------------------------------------ unmatch
+UNMATCH_KEYS = {"bank_match_id", "group_id", "reason"}
+
+
+@dataclass(frozen=True)
+class UnmatchContext:
+    target: dict | None        # {"kind": "single"|"group", "id", "status"} of the match to undo
+    already_undone: bool
+
+
+def validate_bank_unmatch(payload, ctx: UnmatchContext) -> MatchValidation:
+    """Pure. A recorded match that has not been undone, and a reason of at least 5 characters."""
+    if not isinstance(payload, dict):
+        return MatchValidation(False, [_err("payload_type", "", "payload must be an object")])
+    errors = [_err("unknown_field", k, f"unexpected field {k!r}") for k in payload if k not in UNMATCH_KEYS]
+    single, group = payload.get("bank_match_id"), payload.get("group_id")
+    given = [v for v in (single, group) if v is not None]
+    if len(given) != 1 or not all(isinstance(v, int) and not isinstance(v, bool) for v in given):
+        errors.append(_err("target_missing", "", "give exactly one of bank_match_id or group_id as a whole number"))
+    elif ctx.target is None:
+        errors.append(_err("target_unknown", "", "that match does not exist in this workspace"))
+    elif ctx.target.get("status") != "recorded":
+        errors.append(_err("target_not_recorded", "", "that split match was never recorded"))
+    elif ctx.already_undone:
+        errors.append(_err("already_undone", "", "that match was already undone"))
+    reason = payload.get("reason")
+    if not isinstance(reason, str) or len(" ".join(reason.split())) < 5:
+        errors.append(_err("reason_missing", "reason", "give the reason for undoing the match (5+ characters)"))
+    if errors:
+        return MatchValidation(False, errors)
+    return MatchValidation(True, [], {"bank_match_id": single, "group_id": group, "reason": " ".join(reason.split())})
+
+
+def unmatch_context(conn: sqlite3.Connection, payload) -> UnmatchContext:
+    p = payload if isinstance(payload, dict) else {}
+    target, undone = None, False
+    if isinstance(p.get("bank_match_id"), int) and p.get("group_id") is None:
+        if conn.execute("SELECT 1 FROM bank_matches WHERE id = ?", (p["bank_match_id"],)).fetchone():
+            target = {"kind": "single", "id": p["bank_match_id"], "status": "recorded"}
+        undone = conn.execute("SELECT 1 FROM bank_match_voids WHERE bank_match_id = ?",
+                              (p["bank_match_id"],)).fetchone() is not None
+    elif isinstance(p.get("group_id"), int) and p.get("bank_match_id") is None:
+        row = conn.execute("SELECT status FROM bank_match_groups WHERE id = ?", (p["group_id"],)).fetchone()
+        if row:
+            target = {"kind": "group", "id": p["group_id"], "status": row["status"]}
+        undone = conn.execute("SELECT 1 FROM bank_match_voids WHERE group_id = ?",
+                              (p["group_id"],)).fetchone() is not None
+    return UnmatchContext(target, undone)
+
+
+def _record_approved_unmatch(conn: sqlite3.Connection, proposal_id: int, void: dict, reviewer: str, now: str) -> int:
+    """Undo a recorded match by adding a void row (the match row itself stays). Only
+    ``review_queue.approve`` calls this, inside its transaction."""
+    if not conn.in_transaction:
+        raise RuntimeError("undoing a match must happen inside the approval transaction")
+    vid = int(conn.execute(
+        "INSERT INTO bank_match_voids (proposal_id, bank_match_id, group_id, reason, voided_by, voided_at) "
+        "VALUES (?,?,?,?,?,?)",
+        (proposal_id, void["bank_match_id"], void["group_id"], void["reason"], reviewer, now)).lastrowid)
+    target = (f"bank_match:{void['bank_match_id']}" if void["bank_match_id"] is not None
+              else f"bank_match_group:{void['group_id']}")
+    audit.record(conn, reviewer, "reconciliation.unmatched", target,
+                 {"proposal_id": proposal_id, "void_id": vid, "reason": void["reason"]})
+    return vid
+
+
+# --------------------------------------------------------------- dispatch
+def validate_bank_proposal(conn: sqlite3.Connection, kind: str, payload) -> MatchValidation:
+    """Gather fresh facts (read-only) and run the pure validator for a reconciliation proposal kind."""
+    if kind == "bank_match":
+        return validate_bank_match(payload, match_context(conn, payload))
+    if kind == "bank_match_group":
+        return validate_bank_match_group(payload, group_context(conn, payload))
+    if kind == "bank_unmatch":
+        return validate_bank_unmatch(payload, unmatch_context(conn, payload))
+    raise ValueError(f"not a reconciliation proposal kind: {kind!r}")
+
+
+# -------------------------------------------------------------- read model
+def recorded_matches(conn: sqlite3.Connection, include_undone: bool = True) -> list[dict]:
+    """Every recorded match (one-to-one and split), newest first, with its undo status. Read-only."""
+    voids = {}
+    for v in conn.execute("SELECT * FROM bank_match_voids"):
+        voids[("single", v["bank_match_id"]) if v["bank_match_id"] is not None else ("group", v["group_id"])] = dict(v)
+    entry_of = {r["id"]: r["entry_id"] for r in conn.execute("SELECT id, entry_id FROM journal_lines")}
+    out = []
+    for m in conn.execute("SELECT * FROM bank_matches"):
+        out.append({"kind": "single", "id": m["id"], "proposal_id": m["proposal_id"], "account": m["account_code"],
+                    "statement": [{"date": m["bank_date"], "description": m["bank_description"],
+                                   "amount_cents": m["bank_amount_cents"], "document_id": m["bank_document_id"],
+                                   "line_ref": m["bank_line_ref"]}],
+                    "entries": [entry_of.get(m["journal_line_id"])], "total_cents": m["bank_amount_cents"],
+                    "matched_by": m["matched_by"], "matched_at": m["matched_at"],
+                    "undone": voids.get(("single", m["id"]))})
+    for g in conn.execute("SELECT * FROM bank_match_groups WHERE status = 'recorded'"):
+        items = conn.execute("SELECT * FROM bank_match_group_items WHERE group_id = ? ORDER BY id", (g["id"],)).fetchall()
+        stmt = [{"date": i["bank_date"], "description": i["bank_description"], "amount_cents": i["amount_cents"],
+                 "document_id": i["bank_document_id"], "line_ref": i["bank_line_ref"]}
+                for i in items if i["bank_document_id"] is not None]
+        out.append({"kind": "group", "id": g["id"], "proposal_id": g["proposal_id"], "account": g["account_code"],
+                    "statement": stmt, "entries": [entry_of.get(i["journal_line_id"]) for i in items
+                                                   if i["journal_line_id"] is not None],
+                    "total_cents": sum(x["amount_cents"] for x in stmt), "matched_by": g["matched_by"],
+                    "matched_at": g["matched_at"], "undone": voids.get(("group", g["id"]))})
+    out.sort(key=lambda r: r["matched_at"], reverse=True)
+    return [r for r in out if include_undone or not r["undone"]]
+
+
+def pending_unmatch(conn: sqlite3.Connection) -> dict[tuple[str, int], int]:
+    """(kind, match id) -> pending bank_unmatch proposal id."""
+    out = {}
+    for r in conn.execute("SELECT id, payload FROM proposals WHERE kind = 'bank_unmatch' AND status = 'pending'"):
+        p = json.loads(r["payload"])
+        if isinstance(p, dict):
+            key = ("single", p.get("bank_match_id")) if p.get("bank_match_id") is not None else ("group", p.get("group_id"))
+            out.setdefault(key, r["id"])
+    return out
+
+
+class UnmatchError(ValueError):
+    pass
+
+
+def propose_unmatch(conn: sqlite3.Connection, kind: str, match_id: int, proposer: str, reason: str) -> int:
+    """Queue a request to undo a recorded match for human review. Records nothing itself."""
+    from private_ledger.controls import review_queue  # local: review_queue imports this module
+
+    proposer = " ".join(str(proposer or "").split())
+    if len(proposer) < 2:
+        raise UnmatchError("Enter your name or initials as the proposer.")
+    reason = " ".join(str(reason or "").split())
+    if len(reason) < 5:
+        raise UnmatchError("Give the reason for undoing the match (it is kept with the proposal and the audit trail).")
+    if kind not in ("single", "group"):
+        raise UnmatchError("Choose a recorded match first.")
+    waiting = pending_unmatch(conn).get((kind, int(match_id)))
+    if waiting:
+        raise UnmatchError(f"A request to undo this match is already waiting for review as proposal #{waiting}.")
+    payload = {"bank_match_id" if kind == "single" else "group_id": int(match_id), "reason": reason}
+    check = validate_bank_unmatch(payload, unmatch_context(conn, payload))
+    if not check.ok:
+        raise UnmatchError("The match cannot be undone: " + "; ".join(e["message"] for e in check.errors))
+    label = f"match #{match_id}" if kind == "single" else f"split match #{match_id}"
+    return review_queue.enqueue(
+        conn, source=f"user:{proposer}", kind="bank_unmatch", payload=payload,
+        rationale=f"Undo recorded {label}. Reason: {reason}. The match stays in the history; its lines "
+                  "become open for matching again.",
+        citations=[{"type": "match", "match_kind": kind, "match_id": int(match_id)}])

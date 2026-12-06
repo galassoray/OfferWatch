@@ -487,13 +487,13 @@ def build_app(services: Services) -> gr.Blocks:
             return ui.banner("warning", "Proposal not found", str(exc)), None, gr.Column(visible=False)
         finally:
             conn.close()
-        line = q.ledger_line(ws, json.loads(row["payload"]).get("journal_line_id")) if row["kind"] == "bank_match" else None
+        context = q.review_context(ws, row)
         detail = {k: row[k] for k in ("id", "status", "source", "kind", "rationale", "decided_by", "decided_at",
                                       "decision_note")}
         detail.update(payload=json.loads(row["payload"]), citations=json.loads(row["citations"]),
                       validation=json.loads(row["validation"] or "{}"))
         live = q.live_validation(ws, row) if row["status"] == "pending" else None
-        return (proposal_summary_md(row, entries_common.read_chart(ws), line, live), detail,
+        return (proposal_summary_md(row, entries_common.read_chart(ws), None, live, context), detail,
                 gr.Column(visible=row["status"] == "pending"))
 
     def decide(cid, pid, reviewer, note, approve: bool):
@@ -511,6 +511,14 @@ def build_app(services: Services) -> gr.Blocks:
             return ui.banner("success", f"Proposal #{d.proposal_id} approved: bank match #{d.bank_match_id} recorded",
                              "The statement line and the posted entry are now linked. No journal entry was created or "
                              f"changed. Approved by {who}.")
+        if d.status == "approved" and d.group_id:
+            return ui.banner("success", f"Proposal #{d.proposal_id} approved: split match #{d.group_id} recorded",
+                             "The statement and ledger lines are now linked; both sides total the same. No journal "
+                             f"entry was created or changed. Approved by {who}.")
+        if d.status == "approved" and d.void_id:
+            return ui.banner("success", f"Proposal #{d.proposal_id} approved: the match was undone",
+                             "Its lines are open for matching again. The match stays in the history with the reason "
+                             f"and your name ({who}). No journal entry was changed.")
         if d.status == "approved":
             return ui.banner("success", f"Proposal #{d.proposal_id} approved and posted as journal entry "
                              f"#{d.journal_entry_id}", f"Approved by {who}; the validator re-checked it before posting.")
@@ -642,6 +650,39 @@ def build_app(services: Services) -> gr.Blocks:
                           "Nothing has been posted. A reviewer approves it in the Review Queue; the original entry "
                           f"stays unchanged.{audit_note(cid, 'proposal.queued')}"), "")
 
+    def matches_view(cid):
+        rows = q.match_rows(ws_of(cid)) if cid else []
+        none = "" if rows else ui.empty_state("No matches recorded yet",
+                                              "Approved bank matches appear here, with who approved them and when.")
+        return gr.Dataframe(value=rows, visible=bool(rows)), none, gr.Column(visible=False), None, ""
+
+    def pick_match(evt: gr.SelectData):
+        row = evt.row_value or []
+        if not row or not str(row[0])[:1] in ("M", "S"):
+            return gr.skip(), gr.skip(), gr.skip()
+        ref = str(row[0])
+        if row[-1] != "Active":
+            return (None, gr.Column(visible=False),
+                    ui.banner("info", f"Match {ref} cannot be undone now", f"Status: {row[-1]}."))
+        card = ui.banner("info", f"Undo match {ref}?",
+                         f"{row[3]} · {row[4]} · journal entries {row[5]} · recorded by {row[6]} on {row[7]}. "
+                         "The request goes to the Review Queue; the match stays in the history either way.")
+        return ("single" if ref[0] == "M" else "group", int(ref[1:])), gr.Column(visible=True), card
+
+    def request_unmatch(cid, pick, reason, who):
+        if not cid or not pick:
+            return ui.banner("warning", "Click a recorded match first"), gr.skip()
+        conn = ws_of(cid).connect()
+        try:
+            pid = reconciliation.propose_unmatch(conn, pick[0], pick[1], who, reason)
+        except reconciliation.UnmatchError as exc:
+            return ui.banner("warning", "Undo not requested", str(exc)), gr.skip()
+        finally:
+            conn.close()
+        return (ui.banner("success", f"Proposal #{pid} (undo match) is in the Review Queue",
+                          "Nothing has changed yet: the match stays active until a reviewer approves the request."
+                          f"{audit_note(cid, 'proposal.queued')}"), "")
+
     def reverse_entry(cid, entry_id):
         """Prefill the voucher with the entry's lines, sides swapped. Nothing is posted until approved."""
         n = 6 + MAX_FORM_LINES + 4 * MAX_FORM_LINES
@@ -703,8 +744,10 @@ def build_app(services: Services) -> gr.Blocks:
         if r.status != "completed":
             kind = "info" if r.status == "declined" else "danger"
             return (ui.banner(kind, "Reconciliation did not run", r.message + trail), *blank)
-        n_m, n_e, n_o = len(r.proposals), len(r.exceptions), len(r.outstanding)
-        counts = (f"{ui.plural(n_m, 'match', 'matches')} proposed · {ui.plural(n_e, 'statement exception')} · "
+        n_m, n_e, n_o = len({p["proposal_id"] for p in r.proposals}), len(r.exceptions), len(r.outstanding)
+        n_split = len({p["proposal_id"] for p in r.proposals if p.get("split")})
+        counts = (f"{ui.plural(n_m, 'match', 'matches')} proposed" + (f" ({n_split} split)" if n_split else "")
+                  + f" · {ui.plural(n_e, 'statement exception')} · "
                   f"{ui.plural(n_o, 'outstanding ledger item')}")
         sm = recon_report.reconciliation_summary(r)
         acct_label = _labels(cid).get(account, account)
@@ -732,13 +775,20 @@ def build_app(services: Services) -> gr.Blocks:
                            "excluded from the totals.")
         if r.already:
             details.append(f"{len(r.already)} statement line(s) were matched earlier or are awaiting review.")
+        if n_split:
+            details.append(f"{ui.plural(n_split, 'split match', 'split matches')} proposed: one statement line equals "
+                           "several ledger lines (or the reverse), and it was the only combination that adds up.")
+        if r.undone:
+            details.append(f"{ui.plural(r.undone, 'earlier match was', 'earlier matches were')} undone on this "
+                           "statement; the lines were considered afresh.")
         if n_m:
             details.append("Approve or reject the proposed matches on the Review Queue tab.")
         path = recon_report.export_report(ws_of(cid), r, services.actor, services.settings.upload_tmp_dir / "reports")
         details.append(f"Workpaper saved in this client's folder.{audit_note(cid, 'reconciliation.report_saved')}")
         msg = card + ui.banner("info", "Notes", items=details)
-        props = [[p["proposal_id"], p["date"], p["description"], p["amount"], f"#{p['journal_entry_id']}"]
-                 for p in r.proposals]
+        props = [[p["proposal_id"], p["date"], p["description"], p["amount"],
+                  (", ".join(f"#{e}" for e in p["journal_entry_ids"]) + f" (split: {p['split']})")
+                  if p.get("split") else f"#{p['journal_entry_id']}"] for p in r.proposals]
         exc = [[e["date"], e["description"], e["amount"], e["reason"], f"{e.get('document', '')} {e.get('locator', '')}"]
                for e in r.exceptions]
         outs = [[f"#{o['journal_entry_id']}", o["date"], o["memo"], o["amount"]] for o in r.outstanding]
@@ -1191,6 +1241,24 @@ def build_app(services: Services) -> gr.Blocks:
                     exc_state = gr.State([])
                     acct_state = gr.State("")
                     picked_exc = gr.State(None)
+                    with gr.Accordion("Recorded matches: review or undo", open=False) as rm_acc:
+                        H('<div class="pla-help">Every match approved so far, newest first. To undo one, click it, '
+                          "give the reason and your name: this sends an <b>Undo match</b> request to the Review Queue. "
+                          "Nothing changes until a reviewer approves it, and an undone match stays in the history."
+                          "</div>")
+                        rm_table = gr.Dataframe(headers=q.MATCH_HEADERS, value=[], interactive=False, wrap=True,
+                                                show_label=False, column_widths=q.MATCH_WIDTHS)
+                        rm_none = H()
+                        with gr.Column(visible=False) as rm_panel:
+                            rm_card = H()
+                            with gr.Row():
+                                rm_reason = gr.Textbox(label="Why should this match be undone?", scale=3,
+                                                       placeholder="e.g. matched to the wrong deposit")
+                                rm_by = gr.Textbox(label="Your name or initials", scale=1)
+                                rm_btn = gr.Button("Request undo (goes to the Review Queue)", variant="secondary",
+                                                   scale=1, min_width=260)
+                        rm_msg = H()
+                        rm_pick = gr.State(None)
 
             # ---------------------------------------------------------------- Audit & Controls
             with gr.Tab("Audit & Controls", id="audit") as audit_tab:
@@ -1386,6 +1454,13 @@ def build_app(services: Services) -> gr.Blocks:
 
         # reconciliation
         recon_tab.select(recon_choices, [client], [recon_doc, recon_acct, rc_hint])
+        rm_outputs = [rm_table, rm_none, rm_panel, rm_pick, rm_msg]
+        recon_tab.select(matches_view, [client], rm_outputs)
+        client.change(matches_view, [client], rm_outputs)
+        rm_table.select(pick_match, None, [rm_pick, rm_panel, rm_card])
+        rm_btn.click(request_unmatch, [client, rm_pick, rm_reason, rm_by], [rm_msg, rm_reason]).then(
+            lambda c: q.match_rows(ws_of(c)) if c else [], [client], [rm_table]).then(
+            refresh_queue, [client, status_filter, kind_filter], queue_outputs)
         recon_btn.click(run_recon, [client, recon_doc, recon_acct], recon_clear).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)
         e_table.select(pick_exception, [exc_state], [picked_exc, exc_panel])

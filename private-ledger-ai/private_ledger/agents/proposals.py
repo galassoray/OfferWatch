@@ -5,7 +5,8 @@ control layer. They cannot approve, cannot post, and cannot change a proposal
 once it is queued (SQLite triggers). A human approves in the Review tab; the
 deterministic validator runs again at that moment.
 
-No agents ship in this MVP; this is the seam future ones plug into.
+Agents may queue journal entries and bank matches (one-to-one or split). Undoing a match is a
+human request only (controls.reconciliation.propose_unmatch); no agent can ask for it.
 """
 
 from __future__ import annotations
@@ -48,8 +49,11 @@ def submit_bank_match_proposal(
     payload: dict,
     rationale: str,
     citations: list[dict] | None = None,
+    *,
+    split: bool = False,
 ) -> int:
-    """Queue a proposed bank-statement-to-ledger match. Never records the match itself."""
+    """Queue a proposed bank-statement-to-ledger match (``split=True``: a split match, kind
+    ``bank_match_group``). Never records the match itself."""
     if not AGENT_NAME_RE.fullmatch(agent_name):
         raise ValueError("agent_name must be lowercase letters, digits, '-' or '_'")
     conn = ws.connect()
@@ -57,7 +61,7 @@ def submit_bank_match_proposal(
         return review_queue.enqueue(
             conn,
             source=f"agent:{agent_name}",
-            kind="bank_match",
+            kind="bank_match_group" if split else "bank_match",
             payload=payload,
             rationale=rationale,
             citations=citations or [],

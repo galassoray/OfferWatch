@@ -91,6 +91,53 @@ def _match_table(payload: dict, ledger_line: dict | None, chart: dict) -> list[s
     ]
 
 
+def _group_table(payload: dict, lines: list[dict], chart: dict) -> list[str]:
+    banks = [b for b in payload.get("bank_lines") or [] if isinstance(b, dict)]
+    account = str(payload.get("account", ""))
+    acct_name = chart[account].name if account in chart else ""
+    out = [f"Cash account **{_cell(account)} {_cell(acct_name)}**", "",
+           "| Side | Date | Description | Amount |", "|---|---|---|--:|"]
+    bank_total = Decimal(0)
+    for b in banks:
+        amt = _amount(b.get("amount"))
+        bank_total += amt or 0
+        out.append(f"| Statement ({_cell(b.get('line_ref'))}) | {_cell(b.get('date'))} | {_cell(b.get('description'))} | "
+                   f"{_money(amt) if amt is not None else _cell(b.get('amount'))} |")
+    ledger_total = Decimal(0)
+    for ln in lines:
+        signed = Decimal(ln["debit_cents"] - ln["credit_cents"]) / 100
+        ledger_total += signed
+        out.append(f"| Ledger (entry {ln['entry_id']}, line {ln['line_no']}) | {_cell(ln['entry_date'])} | "
+                   f"{_cell(ln['memo'])} | {_money(signed)} |")
+    if len(lines) < len(payload.get("journal_line_ids") or []):
+        out.append("| Ledger | | ⚠️ a cited ledger line was not found | |")
+    same = "the two sides agree" if bank_total == ledger_total else "**the two sides differ**"
+    out += [f"| **Totals** | | Statement {_money(bank_total)} · Ledger {_money(ledger_total)} | {same} |", "",
+            "A **split match** joins one statement line to several posted ledger lines (or several statement lines "
+            "to one ledger line), for example a deposit of two checks. Approving records that link. **It does not "
+            "create or change any journal entry.**"]
+    return out
+
+
+def _unmatch_block(payload: dict, match: dict | None) -> list[str]:
+    if not match:
+        return ["⚠️ The match this request refers to was not found."]
+    label = f"match #{match['id']}" if match["kind"] == "single" else f"split match #{match['id']}"
+    out = [f"Undo recorded **{label}** on account {_cell(match['account'])}, recorded by "
+           f"{_cell(match['matched_by'])} on {str(match['matched_at'])[:16].replace('T', ' ')} UTC.", "",
+           "| Statement line | Date | Amount |", "|---|---|--:|"]
+    for x in match["statement"]:
+        out.append(f"| {_cell(x['description']) or _cell(x['line_ref'])} | {_cell(x['date'])} | "
+                   f"{_money(Decimal(x['amount_cents']) / 100)} |")
+    out += ["", "Journal entries in the match: " + ", ".join(f"#{e}" for e in match["entries"]),
+            "", f"**Reason given:** {_cell(payload.get('reason'))}", "",
+            "Approving marks the match as undone: its lines become open for matching again. **The match itself "
+            "is not deleted**; it stays in the history with this reason and your name. No journal entry changes."]
+    if match.get("undone"):
+        out.insert(0, f"⚠️ This match was already undone by {_cell(match['undone']['voided_by'])}.")
+    return out
+
+
 def _citations(citations: list) -> list[str]:
     out = []
     for c in citations or []:
@@ -99,6 +146,8 @@ def _citations(citations: list) -> list[str]:
         if c.get("type") == "reversal_of":
             out.append(f"- ↩ Reverses journal entry #{_cell(c.get('journal_entry_id'))} ({_cell(c.get('entry_date'))}, "
                        f"\"{_cell(c.get('memo'))}\", {_cell(c.get('amount'))})")
+        elif c.get("type") == "match":
+            continue                      # shown in the "Undo match" section
         elif c.get("type") == "ledger":
             out.append(f"- 📒 Ledger: journal entry {_cell(c.get('journal_entry_id'))}, {_cell(c.get('entry_date'))}, "
                        f"\"{_cell(c.get('memo'))}\", {_cell(c.get('amount'))}")
@@ -109,12 +158,18 @@ def _citations(citations: list) -> list[str]:
     return out
 
 
+KIND_LABELS = {"journal_entry": "Journal entry", "bank_match": "Bank match", "bank_match_group": "Split match",
+               "bank_unmatch": "Undo a match"}
+
+
 def proposal_summary_md(row: dict, chart: dict, ledger_line: dict | None = None,
-                        live_validation: dict | None = None) -> str:
-    """``live_validation`` (for pending proposals) is shown instead of the result stored at queue time."""
+                        live_validation: dict | None = None, context: dict | None = None) -> str:
+    """``live_validation`` (for pending proposals) is shown instead of the result stored at queue time.
+    ``context`` carries the ledger lines of a split match or the recorded match an undo refers to."""
     payload = json.loads(row["payload"])
     validation = live_validation if live_validation is not None else json.loads(row.get("validation") or "{}")
-    kind = "Bank match" if row["kind"] == "bank_match" else "Journal entry"
+    context = context or {}
+    kind = KIND_LABELS.get(row["kind"], row["kind"])
     parts = [f"### Proposal {row['id']} · {kind} · {row['status']}",
              f"Proposed by {who(row['source'])} on {str(row['created_at'])[:16].replace('T', ' ')} UTC", "",
              _validation(validation, live=live_validation is not None), ""]
@@ -126,7 +181,11 @@ def proposal_summary_md(row: dict, chart: dict, ledger_line: dict | None = None,
                   f"{_cell(reversed_entry.get('amount'))}). Approving posts the opposite entry; the original entry "
                   "stays exactly as it is. An entry can be reversed only once.", ""]
     if row["kind"] == "bank_match":
-        parts += ["#### The match", *_match_table(payload, ledger_line, chart)]
+        parts += ["#### The match", *_match_table(payload, ledger_line or context.get("ledger_line"), chart)]
+    elif row["kind"] == "bank_match_group":
+        parts += ["#### The split match", *_group_table(payload, context.get("ledger_lines") or [], chart)]
+    elif row["kind"] == "bank_unmatch":
+        parts += ["#### Undo a recorded match", *_unmatch_block(payload, context.get("match"))]
     else:
         parts += ["#### The entry", *_journal_table(payload, chart)]
     if (row.get("rationale") or "").strip():

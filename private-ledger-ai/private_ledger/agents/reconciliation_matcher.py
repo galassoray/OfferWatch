@@ -8,7 +8,12 @@ Division of labour:
 * CSV statements are parsed deterministically from the indexed chunks;
 * MATCHING is deterministic code: exact amount in cents, same direction,
   within the date window; ties are flagged, never guessed;
-* each match is submitted as a ``bank_match`` proposal through
+* SPLIT MATCHES: a statement line left over is tried against 2-3 open ledger
+  lines (and an open ledger line against 2-3 leftover statement lines) that add
+  up exactly. Proposed only when exactly ONE combination fits; if several do,
+  the line is reported as an exception to match by hand;
+* each match is submitted as a ``bank_match`` proposal (``bank_match_group`` for
+  split matches and for re-matching a line whose earlier match was undone) through
   ``agents.proposals``. A named human approves it in the Review tab, the
   validator runs again, and SQLite triggers check it a final time.
 
@@ -17,6 +22,7 @@ The agent cannot approve, reject, post, or record a match itself.
 
 from __future__ import annotations
 
+import itertools
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -30,11 +36,15 @@ from private_ledger.controls.reconciliation import (
     account_balance_cents,
     amount_appears_in,
     claimed_keys,
+    group_context,
     match_context,
     parse_signed_cents,
     posted_lines_for_account,
+    recorded_matches,
+    single_match_keys,
     statement_line_status,
     validate_bank_match,
+    validate_bank_match_group,
 )
 from private_ledger.db import transaction
 from private_ledger.rag.answer import Source, document_sources
@@ -43,6 +53,8 @@ from private_ledger.workspaces import Workspace
 AGENT_NAME = "reconciliation-matcher"
 EXTRACT_BATCH = 4          # chunks per model call when reading PDF/text statements
 EXCERPT_CHARS = 240
+MAX_SPLIT = 3              # a split match joins at most this many lines to one
+SPLIT_POOL = 40            # candidates considered per line (keeps the search small and predictable)
 
 CompleteFn = Callable[[list[dict], dict], str]
 
@@ -111,6 +123,7 @@ class ReconResult:
     statement_closing_cents: int | None = None
     period_start: str = ""
     period_end: str = ""
+    undone: int = 0                              # earlier matches on this statement undone through the queue
 
 
 def _money(cents: int) -> str:
@@ -348,6 +361,63 @@ def find_matches(lines: list[StatementLine], ledger: list[CashLine], window: int
     return pairs, exceptions
 
 
+def _days(a: str, b: str) -> int:
+    return abs((date.fromisoformat(a) - date.fromisoformat(b)).days)
+
+
+def _unique_combo(target: int, pool: list, cents, when, anchor: str, window: int):
+    """All combinations (2..MAX_SPLIT items) of ``pool`` whose amounts add up to ``target`` and whose
+    dates, with ``anchor``, span at most ``window`` days. Stops after two: only uniqueness matters."""
+    found = []
+    for size in range(2, MAX_SPLIT + 1):
+        for combo in itertools.combinations(pool, size):
+            if sum(cents(x) for x in combo) != target:
+                continue
+            days = [anchor, *(when(x) for x in combo)]
+            if _days(max(days), min(days)) <= window:
+                found.append(combo)
+                if len(found) > 1:
+                    return found
+    return found
+
+
+def find_split_matches(lines: list[StatementLine], ledger: list[CashLine], window: int = MATCH_WINDOW_DAYS):
+    """Deterministic split matching over lines the one-to-one pass left open.
+
+    Returns (groups, notes): groups are (statement lines, ledger lines) whose totals are equal;
+    notes maps a statement line_ref to a reason when several combinations fit (never guessed).
+    """
+    groups: list[tuple[list[StatementLine], list[CashLine]]] = []
+    notes: dict[str, str] = {}
+    open_lines = sorted(lines, key=lambda x: (x.date, x.line_ref))
+    free = sorted(ledger, key=lambda c: (c.entry_date, c.line_id))
+    for ln in list(open_lines):          # one statement line = several ledger lines
+        pool = [c for c in free if (c.signed_cents > 0) == (ln.cents > 0) and abs(c.signed_cents) < abs(ln.cents)
+                and _days(c.entry_date, ln.date) <= window]
+        if len(pool) < 2 or len(pool) > SPLIT_POOL:
+            continue
+        found = _unique_combo(ln.cents, pool, lambda c: c.signed_cents, lambda c: c.entry_date, ln.date, window)
+        if len(found) == 1:
+            groups.append(([ln], list(found[0])))
+            open_lines.remove(ln)
+            free = [c for c in free if c not in found[0]]
+        elif found:
+            notes[ln.line_ref] = ("ambiguous: several combinations of posted cash entries add up to this amount; "
+                                  "match it manually")
+    for cl in list(free):                # several statement lines = one ledger line
+        pool = [ln for ln in open_lines if (ln.cents > 0) == (cl.signed_cents > 0)
+                and abs(ln.cents) < abs(cl.signed_cents) and _days(ln.date, cl.entry_date) <= window]
+        if len(pool) < 2 or len(pool) > SPLIT_POOL:
+            continue
+        found = _unique_combo(cl.signed_cents, pool, lambda x: x.cents, lambda x: x.date, cl.entry_date, window)
+        if len(found) == 1:
+            groups.append((list(found[0]), [cl]))
+            open_lines = [x for x in open_lines if x not in found[0]]
+            for x in found[0]:
+                notes.pop(x.line_ref, None)
+    return groups, notes
+
+
 def _exception_row(ln: StatementLine, reason: str) -> dict:
     return {"date": ln.date, "description": ln.description, "amount": _money(ln.cents), "reason": reason,
             "locator": ln.line_ref if ln.line_ref.startswith("row") else ln.source.label,
@@ -407,6 +477,9 @@ def _run(ws: Workspace, document_id: int, account: str, complete: CompleteFn) ->
     conn = ws.connect()
     try:
         taken_lines, taken_bank = claimed_keys(conn)
+        before_lines, before_bank = single_match_keys(conn)   # had a one-to-one match that was undone
+        undone = sum(1 for m in recorded_matches(conn) if m["undone"]
+                     and any(s["document_id"] == document_id for s in m["statement"]))
         line_status = statement_line_status(conn, document_id)
         ledger = [cl for cl in posted_lines_for_account(conn, account) if cl.line_id not in taken_lines]
         last_day = max((ln.date for ln in lines), default=None)
@@ -420,16 +493,61 @@ def _run(ws: Workspace, document_id: int, account: str, complete: CompleteFn) ->
                for ln in lines if (document_id, ln.line_ref) in taken_bank]
     claimed = len(lines) - len(fresh)
     pairs, unmatched = find_matches(fresh, ledger)
+    paired = {cl.line_id for _, cl, _ in pairs}
+    no_candidate = [ln for ln, r in unmatched if r.startswith("no posted cash entry")]
+    groups, notes = find_split_matches(no_candidate, [cl for cl in ledger if cl.line_id not in paired])
+    in_group = {ln.line_ref for g, _ in groups for ln in g}
+    unmatched = [(ln, notes.get(ln.line_ref, r)) for ln, r in unmatched if ln.line_ref not in in_group]
 
     proposals, exceptions = [], [_exception_row(ln, r) for ln, r in unmatched] + problems
     used_lines = set()
+
+    def doc_cite(ln):
+        return {"type": "document", "tag": ln.source.tag, "chunk_id": ln.source.chunk_id,
+                "document": ln.source.document,
+                "locator": ln.line_ref if ln.line_ref.startswith("row") else ln.source.label, "excerpt": ln.excerpt}
+
+    def ledger_cite(cl):
+        return {"type": "ledger", "journal_entry_id": cl.entry_id, "journal_line_id": cl.line_id,
+                "entry_date": cl.entry_date, "memo": cl.memo, "amount": _money(cl.signed_cents)}
+
+    def bank_line(ln):
+        return {"document_id": document_id, "chunk_id": ln.source.chunk_id, "line_ref": ln.line_ref,
+                "date": ln.date, "description": ln.description, "amount": f"{ln.cents / 100:.2f}"}
+
+    def submit_group(stmt, cls, rationale, split_label):
+        payload = {"account": account, "journal_line_ids": [c.line_id for c in cls],
+                   "bank_lines": [bank_line(x) for x in stmt]}
+        conn = ws.connect()
+        try:  # read-only self-check with the same validator the queue uses
+            check = validate_bank_match_group(payload, group_context(conn, payload))
+        finally:
+            conn.close()
+        if not check.ok:
+            for x in stmt:
+                exceptions.append(_exception_row(x, "the possible match failed validation: "
+                                                 + ", ".join(e["code"] for e in check.errors)))
+            return
+        pid = submit_bank_match_proposal(ws, AGENT_NAME, payload, rationale,
+                                         [doc_cite(x) for x in stmt] + [ledger_cite(c) for c in cls], split=True)
+        used_lines.update(c.line_id for c in cls)
+        for x in stmt:
+            proposals.append({"proposal_id": pid, "date": x.date, "description": x.description,
+                              "amount": _money(x.cents), "journal_entry_id": cls[0].entry_id,
+                              "journal_entry_ids": [c.entry_id for c in cls], "split": split_label})
+
     for ln, cl, gap in pairs:
-        payload = {
-            "account": account,
-            "journal_line_id": cl.line_id,
-            "bank_line": {"document_id": document_id, "chunk_id": ln.source.chunk_id, "line_ref": ln.line_ref,
-                          "date": ln.date, "description": ln.description, "amount": f"{ln.cents / 100:.2f}"},
-        }
+        shared = sorted(_words(ln.description) & _words(f"{cl.memo} {cl.line_memo}"))
+        side = "credit" if ln.cents < 0 else "debit"
+        rationale = (f"Statement line {ln.date} '{ln.description}' {_money(ln.cents)} equals the {side} of "
+                     f"{_money(abs(ln.cents))} to {account} in journal entry {cl.entry_id} dated {cl.entry_date} "
+                     f"('{cl.memo}'); {gap} day(s) apart"
+                     + (f"; descriptions share: {', '.join(shared[:5])}." if shared else "."))
+        if cl.line_id in before_lines or (document_id, ln.line_ref) in before_bank:
+            submit_group([ln], [cl], rationale + " One of these lines had a match that was undone, so this new "
+                         "match is proposed as a split match (one-to-one).", "re-match after an undone match")
+            continue
+        payload = {"account": account, "journal_line_id": cl.line_id, "bank_line": bank_line(ln)}
         conn = ws.connect()
         try:  # read-only self-check with the same validator the queue uses
             check = validate_bank_match(payload, match_context(conn, payload))
@@ -439,23 +557,27 @@ def _run(ws: Workspace, document_id: int, account: str, complete: CompleteFn) ->
             exceptions.append(_exception_row(ln, "the possible match failed validation: "
                                              + ", ".join(e["code"] for e in check.errors)))
             continue
-        shared = sorted(_words(ln.description) & _words(f"{cl.memo} {cl.line_memo}"))
-        side = "credit" if ln.cents < 0 else "debit"
-        rationale = (f"Statement line {ln.date} '{ln.description}' {_money(ln.cents)} equals the {side} of "
-                     f"{_money(abs(ln.cents))} to {account} in journal entry {cl.entry_id} dated {cl.entry_date} "
-                     f"('{cl.memo}'); {gap} day(s) apart"
-                     + (f"; descriptions share: {', '.join(shared[:5])}." if shared else "."))
-        citations = [
-            {"type": "document", "tag": ln.source.tag, "chunk_id": ln.source.chunk_id,
-             "document": ln.source.document, "locator": ln.line_ref if ln.line_ref.startswith("row") else ln.source.label,
-             "excerpt": ln.excerpt},
-            {"type": "ledger", "journal_entry_id": cl.entry_id, "journal_line_id": cl.line_id,
-             "entry_date": cl.entry_date, "memo": cl.memo, "amount": _money(cl.signed_cents)},
-        ]
-        pid = submit_bank_match_proposal(ws, AGENT_NAME, payload, rationale, citations)
+        pid = submit_bank_match_proposal(ws, AGENT_NAME, payload, rationale, [doc_cite(ln), ledger_cite(cl)])
         used_lines.add(cl.line_id)
         proposals.append({"proposal_id": pid, "date": ln.date, "description": ln.description,
                           "amount": _money(ln.cents), "journal_entry_id": cl.entry_id})
+
+    for stmt, cls in groups:
+        if len(stmt) == 1:
+            ln = stmt[0]
+            parts = " + ".join(f"entry {c.entry_id} ({c.entry_date}, '{c.memo}') {_money(c.signed_cents)}" for c in cls)
+            rationale = (f"Statement line {ln.date} '{ln.description}' {_money(ln.cents)} equals the total of "
+                         f"{len(cls)} posted lines on {account}: {parts}. This is the only combination of open "
+                         f"ledger lines within {MATCH_WINDOW_DAYS} days that adds up exactly.")
+            label = f"1 statement line = {len(cls)} ledger lines"
+        else:
+            cl = cls[0]
+            parts = " + ".join(f"{x.date} '{x.description}' {_money(x.cents)}" for x in stmt)
+            rationale = (f"Journal entry {cl.entry_id} ({cl.entry_date}, '{cl.memo}') {_money(cl.signed_cents)} on "
+                         f"{account} equals the total of {len(stmt)} statement lines: {parts}. This is the only "
+                         f"combination of open statement lines within {MATCH_WINDOW_DAYS} days that adds up exactly.")
+            label = f"{len(stmt)} statement lines = 1 ledger line"
+        submit_group(stmt, cls, rationale, label)
 
     # Ledger items in the statement period that the statement does not show (e.g. outstanding checks).
     first_day = min((ln.date for ln in lines), default=None)
@@ -464,11 +586,15 @@ def _run(ws: Workspace, document_id: int, account: str, complete: CompleteFn) ->
         for cl in ledger
         if cl.line_id not in used_lines and first_day and last_day and first_day <= cl.entry_date <= last_day
     ]
-    msg = (f"Read {len(lines)} statement line(s) from '{doc['original_name']}': {len(proposals)} match proposal(s) "
-           f"queued for review, {len(exceptions)} exception(s), {claimed} already matched or pending.")
+    n_props = len({p["proposal_id"] for p in proposals})
+    n_split = len({p["proposal_id"] for p in proposals if p.get("split")})
+    msg = (f"Read {len(lines)} statement line(s) from '{doc['original_name']}': {n_props} match proposal(s) "
+           + (f"({n_split} split) " if n_split else "")
+           + f"queued for review, {len(exceptions)} exception(s), {claimed} already matched or pending.")
     return ReconResult("completed", msg, proposals, exceptions, outstanding, claimed, len(lines), completeness, book,
                        already, document_name=doc["original_name"], statement_opening_cents=balances[0],
-                       statement_closing_cents=balances[1], period_start=first_day or "", period_end=last_day or "")
+                       statement_closing_cents=balances[1], period_start=first_day or "", period_end=last_day or "",
+                       undone=undone)
 
 
 def _record_run(ws: Workspace, actor: str, document_id: int, account: str, result: ReconResult, chat_model: str) -> None:
@@ -481,7 +607,7 @@ def _record_run(ws: Workspace, actor: str, document_id: int, account: str, resul
                 "outcome": result.status,
                 "message": result.message[:500],
                 "statement_lines": result.statement_lines,
-                "proposal_ids": [p["proposal_id"] for p in result.proposals],
+                "proposal_ids": sorted({p["proposal_id"] for p in result.proposals}),
                 "exceptions": result.exceptions[:100],
                 "outstanding": result.outstanding[:100],
                 "completeness": result.completeness,

@@ -41,7 +41,9 @@ def test_only_review_queue_touches_the_ledger_write_path():
         if path.name in {"ledger.py", "review_queue.py", "reconciliation.py"} and path.parent.name == "controls":
             continue
         text = path.read_text(encoding="utf-8")
-        assert "_post_approved_entry" not in text and "_record_approved_match" not in text, path
+        for writer in ("_post_approved_entry", "_record_approved_match", "_record_approved_group",
+                       "_record_approved_unmatch"):
+            assert writer not in text, (path, writer)
 
 
 def test_agents_reach_the_queue_only_through_proposals_py():
@@ -58,7 +60,8 @@ def test_ai_side_cannot_approve_or_write_ledger_tables():
         for path, tree in modules(sub):
             text = path.read_text(encoding="utf-8")
             assert "review_queue.approve" not in text and "review_queue.reject" not in text, path
-            for table in ("journal_entries", "journal_lines", "UPDATE proposals", "bank_matches"):
+            for table in ("journal_entries", "journal_lines", "UPDATE proposals", "bank_matches",
+                          "bank_match_groups", "bank_match_group_items", "bank_match_voids"):
                 assert table not in text, f"{path} references {table}"
             assert "private_ledger.controls.ledger" not in imported_names(tree), path
 

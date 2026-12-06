@@ -66,7 +66,10 @@ def reconciliation_summary(result: ReconResult) -> dict:
     s = {
         "statement_opening": result.statement_opening_cents, "statement_closing": result.statement_closing_cents,
         "book": result.book_balance_cents, "outstanding_total": out_total, "exceptions_total": exc_total,
-        "unverified": len(result.exceptions) - len(verified), "matches": len(result.proposals),
+        "unverified": len(result.exceptions) - len(verified),
+        "matches": len({p["proposal_id"] for p in result.proposals}),
+        "split_matches": len({p["proposal_id"] for p in result.proposals if p.get("split")}),
+        "undone": getattr(result, "undone", 0),
         "exceptions": len(result.exceptions), "outstanding": len(result.outstanding), "earlier": len(result.already),
         "adjusted_bank": None, "adjusted_book": None, "difference": None,
     }
@@ -111,9 +114,15 @@ def render_csv(result: ReconResult, client_name: str, statuses: dict[int, str], 
         ("Adjusted book balance", _m(sm["adjusted_book"])),
         ("Unexplained difference", _m(sm["difference"])),
         ("Status", status),
-        ("Counts", f"{sm['matches']} proposed matches; {sm['exceptions']} statement exceptions"
+        ("Counts", f"{sm['matches']} proposed matches"
+                   + (f" ({sm['split_matches']} split: one statement line to several ledger lines or the reverse)"
+                      if sm["split_matches"] else "")
+                   + f"; {sm['exceptions']} statement exceptions"
                    + (f" ({sm['unverified']} unverifiable, excluded from totals)" if sm["unverified"] else "")
                    + f"; {sm['outstanding']} outstanding ledger items; {sm['earlier']} matched earlier"),
+        ("Undone matches", f"{sm['undone']} earlier match(es) on this statement were undone through the review "
+                           "queue; the history is kept and those lines were matched afresh" if sm["undone"] else
+                           "none"),
         ("Completeness", result.completeness),
         ("Prepared by", prepared_by),
         ("Run at (UTC)", result.run_at[:19].replace("T", " ")),
@@ -127,11 +136,17 @@ def render_csv(result: ReconResult, client_name: str, statuses: dict[int, str], 
         if rows:
             w.writerow([name, "", f"Total ({len(rows)})", _total(amounts), "", ""])
 
-    block(SECTIONS["match"], [
-        [SECTIONS["match"], p["date"], _safe(p["description"]), p["amount"],
-         f"match proposal {statuses.get(p['proposal_id'], 'pending')}",
-         f"proposal #{p['proposal_id']}; journal entry #{p['journal_entry_id']}"] for p in result.proposals],
-        [p["amount"] for p in result.proposals])
+    def match_row(p):
+        status = statuses.get(p["proposal_id"], "pending")
+        if p.get("split"):
+            entries = ", ".join(f"#{e}" for e in p.get("journal_entry_ids") or [p["journal_entry_id"]])
+            return [SECTIONS["match"], p["date"], _safe(p["description"]), p["amount"],
+                    f"split match proposal {status} ({p['split']})",
+                    f"proposal #{p['proposal_id']}; journal entries {entries}"]
+        return [SECTIONS["match"], p["date"], _safe(p["description"]), p["amount"], f"match proposal {status}",
+                f"proposal #{p['proposal_id']}; journal entry #{p['journal_entry_id']}"]
+
+    block(SECTIONS["match"], [match_row(p) for p in result.proposals], [p["amount"] for p in result.proposals])
     block(SECTIONS["exception"], [
         [SECTIONS["exception"], e.get("date", ""), _safe(e.get("description", "")), e.get("amount", ""),
          _safe(e.get("reason", "")), _safe(f"{e.get('document', '')} {e.get('locator', '')}".strip())]
@@ -176,7 +191,8 @@ def export_report(ws: Workspace, result: ReconResult, actor: str, download_dir: 
     try:
         with transaction(conn):
             audit.record(conn, actor, "reconciliation.report_saved", f"report:{name}",
-                         {"sha256": digest, "matches": len(result.proposals), "exceptions": len(result.exceptions),
+                         {"sha256": digest, "matches": len({p["proposal_id"] for p in result.proposals}),
+                          "exceptions": len(result.exceptions),
                           "outstanding": len(result.outstanding), "run_at": result.run_at})
     finally:
         conn.close()

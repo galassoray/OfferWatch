@@ -12,6 +12,8 @@ from private_ledger.workspaces import WorkspaceManager
 
 V1_SQL = (Path(__file__).parent / "fixtures" / "client_schema_v1.sql").read_text(encoding="utf-8")
 V2_SQL = (Path(__file__).parent / "fixtures" / "client_schema_v2.sql").read_text(encoding="utf-8")
+V5_TRIGGERS = {"bmg_insert_rules", "bmg_record_rules", "bmg_no_delete", "bmgi_insert_rules", "bmgi_no_update",
+               "bmgi_no_delete", "bm_not_in_active_group", "bmv_insert_rules", "bmv_no_update", "bmv_no_delete"}
 GOOD = {"date": "2026-03-31", "memo": "fee", "lines": [{"account": "6100", "debit": "25.00"},
                                                         {"account": "1000", "credit": "25.00"}]}
 
@@ -48,7 +50,7 @@ def v1_workspace(settings):
 def test_v1_database_is_backed_up_and_migrated(v1_workspace):
     ws, posted, pending, v1_triggers = v1_workspace
     conn = ws.connect()  # triggers the migration
-    assert db.schema_version(conn) == db.SCHEMA_VERSION == 4
+    assert db.schema_version(conn) == db.SCHEMA_VERSION == 5
     backups = list(ws.root.glob("client.sqlite3.v1-backup-*"))
     assert len(backups) == 1
     with sqlite3.connect(backups[0]) as b:
@@ -70,7 +72,8 @@ def test_v1_database_is_backed_up_and_migrated(v1_workspace):
         assert v2[name] == sql, name
     assert set(v2) - set(v1_triggers) == {"je_requires_journal_proposal", "bm_insert_rules", "bm_no_update",
                                           "bm_no_delete", "je_period_lock_insert", "je_period_lock_update",
-                                          "accounts_code_fixed", "accounts_frozen_when_used", "accounts_no_delete"}
+                                          "accounts_code_fixed", "accounts_frozen_when_used", "accounts_no_delete",
+                                          *V5_TRIGGERS}
 
     # v1 rules still enforced after the rebuild.
     for sql in ("UPDATE proposals SET payload='{}' WHERE id=1", "DELETE FROM proposals",

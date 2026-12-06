@@ -7,14 +7,18 @@ from dataclasses import dataclass, field
 
 from private_ledger.controls import audit, corrections, ledger, review_queue
 from private_ledger.controls.period import get_period_lock
-from private_ledger.controls.reconciliation import match_context, validate_bank_match
+from private_ledger.controls.reconciliation import recorded_matches, pending_unmatch, validate_bank_proposal
 from private_ledger.controls.validation import validate_journal_entry
 from private_ledger.ingest.pipeline import list_documents
 from private_ledger.ui.components import actor_label, describe_event, fmt_ts, money
 from private_ledger.workspaces import Workspace
 
 STATUS_FILTERS = {"Pending": "pending", "Approved": "approved", "Rejected": "rejected", "All": None}
-KIND_FILTERS = {"All types": None, "Journal entries": "journal_entry", "Bank matches": "bank_match"}
+KIND_FILTERS = {"All types": None, "Journal entries": ("journal_entry",),
+                "Bank matches": ("bank_match", "bank_match_group"), "Undo match": ("bank_unmatch",)}
+BANK_KINDS = review_queue.BANK_KINDS
+KIND_LABELS = {"journal_entry": "Journal entry", "bank_match": "Bank match", "bank_match_group": "Split match",
+               "bank_unmatch": "Undo match"}
 QUEUE_HEADERS = ["#", "Proposed", "From", "Type", "Status", "Validation", "Date", "Description", "Amount"]
 QUEUE_WIDTHS = ["4%", "13%", "15%", "9%", "7%", "8%", "8%", "28%", "8%"]
 DOC_HEADERS = ["#", "File", "Type", "Pages / rows", "Searchable sections", "Status", "Uploaded", "By", "Notes"]
@@ -53,7 +57,7 @@ def dashboard(ws: Workspace) -> Dashboard:
         for r in conn.execute("SELECT status, kind, COUNT(*) n FROM proposals GROUP BY status, kind"):
             if r["status"] == "pending":
                 d.pending += r["n"]
-                if r["kind"] == "bank_match":
+                if r["kind"] in BANK_KINDS:
                     d.pending_matches += r["n"]
                 else:
                     d.pending_journal += r["n"]
@@ -91,18 +95,18 @@ def queue_rows(ws: Workspace, status_label: str = "Pending", kind_label: str = "
         chart, lock = ledger.load_chart(conn), get_period_lock(conn)
         live = {}
         for r in rows:  # pending items are re-checked now (read-only), so a later lock or chart change shows
-            if r["status"] != "pending" or (kind and r["kind"] != kind):
+            if r["status"] != "pending" or (kind and r["kind"] not in kind):
                 continue
             payload = json.loads(r["payload"])
-            if r["kind"] == "bank_match":
-                live[r["id"]] = validate_bank_match(payload, match_context(conn, payload)).ok
+            if r["kind"] in BANK_KINDS:
+                live[r["id"]] = validate_bank_proposal(conn, r["kind"], payload).ok
             else:
                 live[r["id"]] = validate_journal_entry(payload, chart, lock).ok
     finally:
         conn.close()
     out = []
     for r in sorted(rows, key=lambda r: r["id"], reverse=status != "pending"):
-        if kind and r["kind"] != kind:
+        if kind and r["kind"] not in kind:
             continue
         payload = json.loads(r["payload"])
         validation = json.loads(r["validation"] or "{}")
@@ -116,6 +120,22 @@ def queue_rows(ws: Workspace, status_label: str = "Pending", kind_label: str = "
             where = f"journal entry #{target['entry_id']}" if target else "a ledger line"
             out.append([r["id"], fmt_ts(r["created_at"]), actor_label(r["source"]), "Bank match", r["status"], checks,
                         bank.get("date", ""), f"{bank.get('description', '')} ↔ {where}", bank.get("amount", "")])
+            continue
+        if r["kind"] == "bank_match_group":
+            banks = [b for b in payload.get("bank_lines") or [] if isinstance(b, dict)]
+            entries = [ln["entry_id"] for ln in ledger_lines(ws, payload.get("journal_line_ids"))]
+            total = sum(parse_cents(b.get("amount")) for b in banks)
+            desc = " + ".join(str(b.get("description", "")) for b in banks)
+            out.append([r["id"], fmt_ts(r["created_at"]), actor_label(r["source"]), "Split match", r["status"], checks,
+                        banks[0].get("date", "") if banks else "",
+                        f"{desc} ↔ journal entr{'y' if len(entries) == 1 else 'ies'} "
+                        + ", ".join(f"#{e}" for e in entries), money(total)])
+            continue
+        if r["kind"] == "bank_unmatch":
+            what = (f"match #{payload.get('bank_match_id')}" if payload.get("bank_match_id") is not None
+                    else f"split match #{payload.get('group_id')}")
+            out.append([r["id"], fmt_ts(r["created_at"]), actor_label(r["source"]), "Undo match", r["status"], checks,
+                        "", f"Undo {what}: {payload.get('reason', '')}", ""])
             continue
         total = sum(line["debit_cents"] for line in validation["entry"]["lines"]) if validation.get("entry") else None
         out.append([r["id"], fmt_ts(r["created_at"]), actor_label(r["source"]), "Journal entry", r["status"], checks,
@@ -177,14 +197,72 @@ def ledger_line(ws: Workspace, line_id) -> dict | None:
         conn.close()
 
 
+def parse_cents(text) -> int:
+    from private_ledger.controls.reconciliation import parse_signed_cents
+    return parse_signed_cents(text) or 0 if isinstance(text, str) else 0
+
+
+def ledger_lines(ws: Workspace, ids) -> list[dict]:
+    """Ledger lines by id, in the given order (unknown ids skipped). Read-only."""
+    return [ln for ln in (ledger_line(ws, i) for i in (ids if isinstance(ids, list) else [])) if ln]
+
+
+def review_context(ws: Workspace, row) -> dict:
+    """What the reviewer needs to see beside a reconciliation proposal (read-only)."""
+    payload = json.loads(row["payload"])
+    if row["kind"] == "bank_match":
+        return {"ledger_line": ledger_line(ws, payload.get("journal_line_id"))}
+    if row["kind"] == "bank_match_group":
+        return {"ledger_lines": ledger_lines(ws, payload.get("journal_line_ids"))}
+    if row["kind"] == "bank_unmatch":
+        kind = "single" if payload.get("bank_match_id") is not None else "group"
+        mid = payload.get("bank_match_id") if kind == "single" else payload.get("group_id")
+        conn = ws.connect()
+        try:
+            match = next((m for m in recorded_matches(conn) if m["kind"] == kind and m["id"] == mid), None)
+        finally:
+            conn.close()
+        return {"match": match}
+    return {}
+
+
+MATCH_HEADERS = ["Match", "Type", "Statement date", "Statement line(s)", "Amount", "Journal entries", "Recorded by",
+                 "Recorded", "Status"]
+MATCH_WIDTHS = ["8%", "9%", "9%", "28%", "9%", "10%", "8%", "10%", "9%"]
+
+
+def match_rows(ws: Workspace, include_undone: bool = True) -> list[list]:
+    """Recorded bank matches for the Reconcile tab, newest first (read-only)."""
+    conn = ws.connect()
+    try:
+        matches = recorded_matches(conn, include_undone)
+        waiting = pending_unmatch(conn)
+    finally:
+        conn.close()
+    rows = []
+    for m in matches:
+        ref = f"{'M' if m['kind'] == 'single' else 'S'}{m['id']}"
+        if m["undone"]:
+            status = f"Undone by {m['undone']['voided_by']}"
+        elif (m["kind"], m["id"]) in waiting:
+            status = f"Undo pending (#{waiting[(m['kind'], m['id'])]})"
+        else:
+            status = "Active"
+        rows.append([ref, "One-to-one" if m["kind"] == "single" else "Split",
+                     min((x["date"] for x in m["statement"]), default=""),
+                     " + ".join(x["description"] or x["line_ref"] for x in m["statement"]), money(m["total_cents"]),
+                     ", ".join(f"#{e}" for e in m["entries"]), m["matched_by"], fmt_ts(m["matched_at"]), status])
+    return rows
+
+
 def live_validation(ws: Workspace, row) -> dict:
     """Validation of a proposal as of now (current chart, period lock and matches). Read-only; the
     review queue runs the same checks again at approval, so this is for display only."""
     payload = json.loads(row["payload"])
     conn = ws.connect()
     try:
-        if row["kind"] == "bank_match":
-            res = validate_bank_match(payload, match_context(conn, payload))
+        if row["kind"] in BANK_KINDS:
+            res = validate_bank_proposal(conn, row["kind"], payload)
         else:
             res = validate_journal_entry(payload, ledger.load_chart(conn), get_period_lock(conn))
     finally:

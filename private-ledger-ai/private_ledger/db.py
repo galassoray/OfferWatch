@@ -21,16 +21,17 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # The proposals table and its triggers are shared by fresh databases and the
 # v1 -> v2 migration so the trigger text is identical in both.
 # v2 change: kind also allows 'bank_match' (reconciliation proposals).
+# v5 change: kind also allows 'bank_match_group' (split matches) and 'bank_unmatch'.
 PROPOSALS_TABLE = """CREATE TABLE IF NOT EXISTS proposals (
     id            INTEGER PRIMARY KEY,
     created_at    TEXT NOT NULL,
     source        TEXT NOT NULL,      -- 'agent:<name>' or 'user:<name>'
-    kind          TEXT NOT NULL CHECK (kind IN ('journal_entry','bank_match')),
+    kind          TEXT NOT NULL CHECK (kind IN ('journal_entry','bank_match','bank_match_group','bank_unmatch')),
     payload       TEXT NOT NULL,      -- JSON, exactly as proposed (immutable)
     rationale     TEXT NOT NULL DEFAULT '',
     citations     TEXT NOT NULL DEFAULT '[]',
@@ -123,6 +124,103 @@ WHEN (NEW.name IS NOT OLD.name OR NEW.type IS NOT OLD.type)
 BEGIN SELECT RAISE(ABORT, 'this account has journal lines; its name and type can no longer change'); END;
 CREATE TRIGGER IF NOT EXISTS accounts_no_delete BEFORE DELETE ON accounts
 BEGIN SELECT RAISE(ABORT, 'accounts are never deleted; deactivate them instead'); END;
+"""
+
+# Added in schema v5: split matches (one statement line <-> several ledger lines, or
+# the reverse) and undoing a match. Both need an approved proposal of their own kind.
+# A recorded match is never deleted: "unmatch" adds a void row that points at it, so
+# the history stays. Nothing here changes a v1-v4 table or trigger.
+_ACTIVE_SINGLE = "NOT EXISTS (SELECT 1 FROM bank_match_voids v WHERE v.bank_match_id = m.id)"
+_ACTIVE_GROUP = ("g.status = 'recorded' AND NOT EXISTS (SELECT 1 FROM bank_match_voids v WHERE v.group_id = g.id)")
+V5_ADDITIONS = """
+CREATE TABLE IF NOT EXISTS bank_match_voids (
+    id            INTEGER PRIMARY KEY,
+    proposal_id   INTEGER NOT NULL UNIQUE REFERENCES proposals(id),
+    bank_match_id INTEGER UNIQUE REFERENCES bank_matches(id),
+    group_id      INTEGER UNIQUE REFERENCES bank_match_groups(id),
+    reason        TEXT NOT NULL CHECK (length(trim(reason)) >= 5),
+    voided_by     TEXT NOT NULL CHECK (trim(voided_by) <> ''),
+    voided_at     TEXT NOT NULL,
+    CHECK ((bank_match_id IS NULL) <> (group_id IS NULL))
+);
+CREATE TABLE IF NOT EXISTS bank_match_groups (
+    id           INTEGER PRIMARY KEY,
+    proposal_id  INTEGER NOT NULL UNIQUE REFERENCES proposals(id),
+    account_code TEXT NOT NULL REFERENCES accounts(code),
+    status       TEXT NOT NULL CHECK (status IN ('staging','recorded')),
+    matched_by   TEXT NOT NULL CHECK (trim(matched_by) <> ''),
+    matched_at   TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bank_match_group_items (
+    id               INTEGER PRIMARY KEY,
+    group_id         INTEGER NOT NULL REFERENCES bank_match_groups(id),
+    journal_line_id  INTEGER REFERENCES journal_lines(id),
+    bank_document_id INTEGER REFERENCES documents(id),
+    bank_chunk_id    TEXT REFERENCES chunks(id),
+    bank_line_ref    TEXT,
+    bank_date        TEXT,
+    bank_description TEXT NOT NULL DEFAULT '',
+    amount_cents     INTEGER NOT NULL CHECK (amount_cents <> 0),  -- bank-side sign: negative = money out
+    CHECK ((journal_line_id IS NULL) <> (bank_document_id IS NULL)),
+    CHECK (bank_document_id IS NULL OR (bank_chunk_id IS NOT NULL AND bank_line_ref IS NOT NULL
+                                        AND bank_date IS NOT NULL))
+);
+CREATE TRIGGER IF NOT EXISTS bmg_insert_rules BEFORE INSERT ON bank_match_groups
+WHEN NEW.status <> 'staging'
+  OR (SELECT kind FROM proposals WHERE id = NEW.proposal_id) IS NOT 'bank_match_group'
+  OR (SELECT status FROM proposals WHERE id = NEW.proposal_id) IS NOT 'approved'
+  OR (SELECT type FROM accounts WHERE code = NEW.account_code) IS NOT 'asset'
+BEGIN SELECT RAISE(ABORT, 'a split match needs an approved bank_match_group proposal on a cash account'); END;
+CREATE TRIGGER IF NOT EXISTS bmg_record_rules BEFORE UPDATE ON bank_match_groups
+WHEN OLD.status <> 'staging' OR NEW.status <> 'recorded'
+  OR NEW.id IS NOT OLD.id OR NEW.proposal_id IS NOT OLD.proposal_id OR NEW.account_code IS NOT OLD.account_code
+  OR NEW.matched_by IS NOT OLD.matched_by OR NEW.matched_at IS NOT OLD.matched_at
+  OR (SELECT COUNT(*) FROM bank_match_group_items WHERE group_id = NEW.id AND journal_line_id IS NOT NULL) < 1
+  OR (SELECT COUNT(*) FROM bank_match_group_items WHERE group_id = NEW.id AND bank_document_id IS NOT NULL) < 1
+  OR (SELECT SUM(amount_cents) FROM bank_match_group_items WHERE group_id = NEW.id AND journal_line_id IS NOT NULL)
+     IS NOT (SELECT SUM(amount_cents) FROM bank_match_group_items WHERE group_id = NEW.id AND bank_document_id IS NOT NULL)
+BEGIN SELECT RAISE(ABORT, 'a split match is immutable once recorded, and both sides must total the same'); END;
+CREATE TRIGGER IF NOT EXISTS bmg_no_delete BEFORE DELETE ON bank_match_groups
+BEGIN SELECT RAISE(ABORT, 'bank matches are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS bmgi_insert_rules BEFORE INSERT ON bank_match_group_items
+WHEN (SELECT status FROM bank_match_groups WHERE id = NEW.group_id) IS NOT 'staging'
+  OR (NEW.journal_line_id IS NOT NULL AND (
+        (SELECT e.status FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
+         WHERE l.id = NEW.journal_line_id) IS NOT 'posted'
+     OR (SELECT account_code FROM journal_lines WHERE id = NEW.journal_line_id)
+        IS NOT (SELECT account_code FROM bank_match_groups WHERE id = NEW.group_id)
+     OR (SELECT debit_cents - credit_cents FROM journal_lines WHERE id = NEW.journal_line_id) IS NOT NEW.amount_cents
+     OR EXISTS (SELECT 1 FROM bank_matches m WHERE m.journal_line_id = NEW.journal_line_id AND """ + _ACTIVE_SINGLE + """)
+     OR EXISTS (SELECT 1 FROM bank_match_group_items i JOIN bank_match_groups g ON g.id = i.group_id
+                WHERE i.journal_line_id = NEW.journal_line_id AND (g.id = NEW.group_id OR (""" + _ACTIVE_GROUP + """)))))
+  OR (NEW.bank_document_id IS NOT NULL AND (
+        (SELECT document_id FROM chunks WHERE id = NEW.bank_chunk_id) IS NOT NEW.bank_document_id
+     OR EXISTS (SELECT 1 FROM bank_matches m WHERE m.bank_document_id = NEW.bank_document_id
+                AND m.bank_line_ref = NEW.bank_line_ref AND """ + _ACTIVE_SINGLE + """)
+     OR EXISTS (SELECT 1 FROM bank_match_group_items i JOIN bank_match_groups g ON g.id = i.group_id
+                WHERE i.bank_document_id = NEW.bank_document_id AND i.bank_line_ref = NEW.bank_line_ref
+                  AND (g.id = NEW.group_id OR (""" + _ACTIVE_GROUP + """)))))
+BEGIN SELECT RAISE(ABORT, 'split match item must be a posted line on this account with this amount, or a cited statement line, and not already matched'); END;
+CREATE TRIGGER IF NOT EXISTS bmgi_no_update BEFORE UPDATE ON bank_match_group_items
+BEGIN SELECT RAISE(ABORT, 'bank matches are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS bmgi_no_delete BEFORE DELETE ON bank_match_group_items
+BEGIN SELECT RAISE(ABORT, 'bank matches are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS bm_not_in_active_group BEFORE INSERT ON bank_matches
+WHEN EXISTS (SELECT 1 FROM bank_match_group_items i JOIN bank_match_groups g ON g.id = i.group_id
+             WHERE (""" + _ACTIVE_GROUP + """)
+               AND (i.journal_line_id = NEW.journal_line_id
+                    OR (i.bank_document_id = NEW.bank_document_id AND i.bank_line_ref = NEW.bank_line_ref)))
+BEGIN SELECT RAISE(ABORT, 'that line is already part of a split match'); END;
+CREATE TRIGGER IF NOT EXISTS bmv_insert_rules BEFORE INSERT ON bank_match_voids
+WHEN (SELECT kind FROM proposals WHERE id = NEW.proposal_id) IS NOT 'bank_unmatch'
+  OR (SELECT status FROM proposals WHERE id = NEW.proposal_id) IS NOT 'approved'
+  OR (NEW.bank_match_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM bank_matches WHERE id = NEW.bank_match_id))
+  OR (NEW.group_id IS NOT NULL AND (SELECT status FROM bank_match_groups WHERE id = NEW.group_id) IS NOT 'recorded')
+BEGIN SELECT RAISE(ABORT, 'undoing a match needs an approved bank_unmatch proposal for a recorded match'); END;
+CREATE TRIGGER IF NOT EXISTS bmv_no_update BEFORE UPDATE ON bank_match_voids
+BEGIN SELECT RAISE(ABORT, 'undone matches are part of the history and cannot be changed'); END;
+CREATE TRIGGER IF NOT EXISTS bmv_no_delete BEFORE DELETE ON bank_match_voids
+BEGIN SELECT RAISE(ABORT, 'undone matches are part of the history and cannot be changed'); END;
 """
 
 CLIENT_SCHEMA = """
@@ -241,7 +339,7 @@ BEGIN SELECT RAISE(ABORT, 'journal lines are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS jl_no_delete_posted BEFORE DELETE ON journal_lines
 WHEN (SELECT status FROM journal_entries WHERE id = OLD.entry_id) = 'posted'
 BEGIN SELECT RAISE(ABORT, 'posted entries are immutable'); END;
-""" + V2_ADDITIONS + V3_ADDITIONS + V4_ADDITIONS
+""" + V2_ADDITIONS + V3_ADDITIONS + V4_ADDITIONS + V5_ADDITIONS
 
 REGISTRY_SCHEMA = """
 CREATE TABLE IF NOT EXISTS clients (
@@ -326,16 +424,24 @@ def schema_version(conn: sqlite3.Connection) -> int:
     return int(conn.execute("PRAGMA user_version").fetchone()[0])
 
 
-def _v1_to_v2(conn: sqlite3.Connection) -> None:
-    """Widen proposals.kind to allow 'bank_match'. SQLite cannot alter a CHECK, so the
-    table is rebuilt (documented procedure) and its triggers recreated from the same text."""
+def _rebuild_proposals(conn: sqlite3.Connection) -> None:
+    """Widen proposals.kind. SQLite cannot alter a CHECK, so the table is rebuilt (the documented
+    procedure: copy, drop, rename) and its triggers are recreated from the same text. Every row
+    is copied unchanged; the caller's transaction makes it all-or-nothing."""
     cols = ("id, created_at, source, kind, payload, rationale, citations, status, validation, "
             "decided_by, decided_at, decision_note")
-    conn.execute(PROPOSALS_TABLE.replace("CREATE TABLE IF NOT EXISTS proposals (", "CREATE TABLE proposals_v2 ("))
-    conn.execute(f"INSERT INTO proposals_v2 ({cols}) SELECT {cols} FROM proposals")
+    conn.execute(PROPOSALS_TABLE.replace("CREATE TABLE IF NOT EXISTS proposals (", "CREATE TABLE proposals_new ("))
+    conn.execute(f"INSERT INTO proposals_new ({cols}) SELECT {cols} FROM proposals")
     conn.execute("DROP TABLE proposals")
-    conn.execute("ALTER TABLE proposals_v2 RENAME TO proposals")
-    for stmt in _statements(PROPOSALS_TRIGGERS) + _statements(V2_ADDITIONS):
+    conn.execute("ALTER TABLE proposals_new RENAME TO proposals")
+    for stmt in _statements(PROPOSALS_TRIGGERS):
+        conn.execute(stmt)
+
+
+def _v1_to_v2(conn: sqlite3.Connection) -> None:
+    """Widen proposals.kind to allow 'bank_match' and add the reconciliation table and triggers."""
+    _rebuild_proposals(conn)
+    for stmt in _statements(V2_ADDITIONS):
         conn.execute(stmt)
 
 
@@ -351,7 +457,17 @@ def _v3_to_v4(conn: sqlite3.Connection) -> None:
         conn.execute(stmt)
 
 
-_STEPS = {1: _v1_to_v2, 2: _v2_to_v3, 3: _v3_to_v4}
+def _v4_to_v5(conn: sqlite3.Connection) -> None:
+    """Allow the split-match and unmatch proposal kinds; add their tables and triggers."""
+    before = conn.execute("SELECT COUNT(*) FROM proposals").fetchone()[0]
+    _rebuild_proposals(conn)
+    if conn.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] != before:
+        raise RuntimeError("proposal count changed during the v5 rebuild")
+    for stmt in _statements(V5_ADDITIONS):
+        conn.execute(stmt)
+
+
+_STEPS = {1: _v1_to_v2, 2: _v2_to_v3, 3: _v3_to_v4, 4: _v4_to_v5}
 
 
 def migrate_client_db(path: Path, actor: str = "system") -> Path | None:
