@@ -1,0 +1,212 @@
+"""Bank reconciliation workpaper as a PDF (1-2 pages). Read-only: it formats a finished run.
+
+Same figures as the CSV workpaper (``reports.reconciliation``): the standard reconciliation
+summary, a status line, the proposed matches, statement exceptions and outstanding ledger items,
+and a sign-off block. Long sections are cut to keep the paper to two pages; the cut is stated on
+the page and the CSV workpaper holds every line.
+
+Uses fpdf2 with the built-in Helvetica font (no font files, works the same on every Windows PC);
+text is reduced to Latin-1 for that font.
+"""
+
+from __future__ import annotations
+
+from fpdf import FPDF
+from fpdf.enums import XPos, YPos
+
+from private_ledger.agents.reconciliation_matcher import ReconResult
+from private_ledger.reports.reconciliation import reconciliation_summary
+
+LIMITS = {"match": 18, "exception": 14, "outstanding": 10}
+_REPLACE = {"↔": "<->", "→": "->", "—": "-", "–": "-", "’": "'", "‘": "'", "“": '"', "”": '"', "…": "...",
+            "✓": "v", "≥": ">=", "≤": "<=", "•": "-"}
+INK, MUTED, RULE = (31, 41, 55), (100, 110, 125), (210, 214, 220)
+STATUS_COLORS = {"reconciled": (22, 120, 70), "difference": (176, 70, 20), "no_statement_balance": (60, 90, 150)}
+
+
+def latin1(text) -> str:
+    text = "" if text is None else str(text)
+    for a, b in _REPLACE.items():
+        text = text.replace(a, b)
+    return text.encode("latin-1", "replace").decode("latin-1")
+
+
+def _m(cents) -> str:
+    return "" if cents is None else f"{cents / 100:,.2f}"
+
+
+def _short(text, n: int) -> str:
+    text = latin1(text).replace("\n", " ")
+    return text if len(text) <= n else text[: n - 3] + "..."
+
+
+class _Paper(FPDF):
+    footer_text = ""
+
+    def footer(self):
+        self.set_y(-12)
+        self.set_font("Helvetica", "", 7)
+        self.set_text_color(*MUTED)
+        self.cell(0, 5, latin1(self.footer_text), align="L")
+        self.set_x(self.l_margin)
+        self.cell(0, 5, f"Page {self.page_no()} of {{nb}}", align="R")
+
+
+def render_pdf(result: ReconResult, client_name: str, statuses: dict[int, str], prepared_by: str = "",
+               account_name: str = "") -> bytes:
+    sm = reconciliation_summary(result)
+    pdf = _Paper(format="Letter", unit="mm")
+    pdf.footer_text = (f"Private Ledger AI - prepared locally on this computer - {client_name} - "
+                       f"run {result.run_at[:16].replace('T', ' ')} UTC")
+    pdf.set_title(latin1(f"Bank reconciliation - {client_name}"))
+    pdf.set_author(latin1(prepared_by or "Private Ledger AI"))
+    pdf.set_creator("Private Ledger AI")
+    pdf.set_margins(16, 14, 16)
+    pdf.set_auto_page_break(True, margin=16)
+    pdf.add_page()
+    width = pdf.w - pdf.l_margin - pdf.r_margin
+
+    # ---- heading
+    pdf.set_text_color(*INK)
+    pdf.set_font("Helvetica", "B", 15)
+    pdf.cell(0, 8, "Bank reconciliation", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_font("Helvetica", "", 9.5)
+    start, end = result.period_start, result.period_end
+    lines = [f"Client: {client_name}",
+             f"Cash account: {result.account} {account_name}".strip(),
+             f"Statement: {result.document_name}" + (f"   Period: {start} to {end}" if start else ""),
+             f"Prepared by: {prepared_by or '-'}   Run at: {result.run_at[:19].replace('T', ' ')} UTC"]
+    for text in lines:
+        pdf.cell(0, 5, _short(text, 120), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.ln(2)
+
+    # ---- status
+    status = {"reconciled": "RECONCILED - adjusted bank and book balances agree",
+              "difference": f"NOT RECONCILED - unexplained difference of {_m(sm['difference'])}: investigate "
+                            "before sign-off",
+              "no_statement_balance": "STATEMENT BALANCE NOT AVAILABLE - compare the adjusted book balance with the "
+                                      "printed statement"}[sm["status"]]
+    pdf.set_fill_color(*STATUS_COLORS[sm["status"]])
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 10)
+    pdf.cell(0, 8, " " + latin1(status), fill=True, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_text_color(*INK)
+    pdf.ln(3)
+
+    # ---- summary
+    _heading(pdf, "Reconciliation summary")
+    summary = [("Statement closing balance", sm["statement_closing"], False),
+               ("Add (deduct): outstanding ledger items (in the books, not on the statement)", sm["outstanding_total"], False),
+               ("Adjusted bank balance", sm["adjusted_bank"], True),
+               ("Book balance at period end", sm["book"], False),
+               ("Add (deduct): statement items not yet in the books (exceptions)", sm["exceptions_total"], False),
+               ("Adjusted book balance", sm["adjusted_book"], True),
+               ("Unexplained difference", sm["difference"], True)]
+    if sm["statement_opening"] is not None:
+        summary.insert(0, ("Statement opening balance", sm["statement_opening"], False))
+    for label, cents, strong in summary:
+        pdf.set_font("Helvetica", "B" if strong else "", 9.5)
+        pdf.cell(width * 0.72, 5.6, latin1(label))
+        pdf.cell(width * 0.28, 5.6, _m(cents) or "n/a", align="R", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        if strong:
+            pdf.set_draw_color(*RULE)
+            pdf.line(pdf.l_margin, pdf.get_y(), pdf.l_margin + width, pdf.get_y())
+    pdf.ln(2)
+    pdf.set_font("Helvetica", "", 8.5)
+    pdf.set_text_color(*MUTED)
+    notes = [f"{sm['matches']} proposed match(es)"
+             + (f", {sm['split_matches']} of them split (one statement line to several ledger lines or the reverse)"
+                if sm["split_matches"] else "")
+             + f"; {sm['exceptions']} statement exception(s)"
+             + (f" ({sm['unverified']} unverifiable, excluded from totals)" if sm["unverified"] else "")
+             + f"; {sm['outstanding']} outstanding ledger item(s); {sm['earlier']} line(s) matched earlier.",
+             result.completeness]
+    if sm["undone"]:
+        notes.append(f"{sm['undone']} earlier match(es) on this statement were undone through the review queue; "
+                     "the history is kept.")
+    notes.append("Matches are proposals until a named reviewer approves them in the Review Queue.")
+    for n in notes:
+        if n:
+            pdf.multi_cell(0, 4.2, latin1(n), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_text_color(*INK)
+    pdf.ln(2)
+
+    # ---- detail sections
+    def status_of(p):
+        word = statuses.get(p["proposal_id"], "pending")
+        return f"split, {word}" if p.get("split") else word
+
+    def ref_of(p):
+        if p.get("split"):
+            return f"#{p['proposal_id']}: JE " + ", ".join(f"#{e}" for e in p.get("journal_entry_ids") or [])
+        return f"#{p['proposal_id']}: JE #{p['journal_entry_id']}"
+
+    _table(pdf, "Proposed matches", ["Date", "Statement description", "Amount", "Status", "Proposal: entries"],
+           [0.12, 0.40, 0.14, 0.14, 0.20],
+           [[p["date"], p["description"], p["amount"], status_of(p), ref_of(p)] for p in result.proposals],
+           LIMITS["match"], "No new matches were proposed.")
+    _table(pdf, "Statement exceptions (on the statement, not in the books)",
+           ["Date", "Description", "Amount", "Reason"], [0.12, 0.33, 0.14, 0.41],
+           [[e.get("date", ""), e.get("description", ""), e.get("amount", ""), e.get("reason", "")]
+            for e in result.exceptions], LIMITS["exception"], "None.")
+    _table(pdf, "Outstanding ledger items (in the books, not on the statement)",
+           ["Date", "Memo", "Amount", "Journal entry"], [0.12, 0.54, 0.14, 0.20],
+           [[o["date"], o["memo"], o["amount"], f"#{o['journal_entry_id']}"] for o in result.outstanding],
+           LIMITS["outstanding"], "None.")
+
+    # ---- sign-off
+    if pdf.get_y() > pdf.h - 45:
+        pdf.add_page()
+    pdf.ln(4)
+    _heading(pdf, "Sign-off")
+    pdf.set_font("Helvetica", "", 9.5)
+    for role in ("Prepared by", "Reviewed by"):
+        pdf.cell(width * 0.14, 9, role + ":")
+        pdf.cell(width * 0.46, 9, "_" * 40)
+        pdf.cell(width * 0.08, 9, "Date:")
+        pdf.cell(width * 0.32, 9, "_" * 22, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    return bytes(pdf.output())
+
+
+def _heading(pdf: FPDF, text: str) -> None:
+    pdf.set_font("Helvetica", "B", 10.5)
+    pdf.set_text_color(*INK)
+    pdf.cell(0, 6.5, latin1(text), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+
+def _table(pdf: FPDF, title: str, headers: list[str], widths: list[float], rows: list[list], limit: int,
+           empty: str) -> None:
+    if pdf.get_y() > pdf.h - 40:
+        pdf.add_page()
+    _heading(pdf, f"{title} ({len(rows)})")
+    if not rows:
+        pdf.set_font("Helvetica", "", 8.5)
+        pdf.set_text_color(*MUTED)
+        pdf.cell(0, 5, latin1(empty), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_text_color(*INK)
+        pdf.ln(1.5)
+        return
+    width = pdf.w - pdf.l_margin - pdf.r_margin
+    cols = [width * w for w in widths]
+    chars = [max(8, int(c / 1.55)) for c in cols]
+    amount_col = headers.index("Amount")
+
+    def line(cells, bold=False, fill=False):
+        pdf.set_font("Helvetica", "B" if bold else "", 8)
+        for i, (text, w) in enumerate(zip(cells, cols)):
+            pdf.cell(w, 5, _short(text, chars[i]), border="B", fill=fill,
+                     align="R" if i == amount_col else "L")
+        pdf.ln(5)
+
+    pdf.set_draw_color(*RULE)
+    pdf.set_fill_color(241, 243, 246)
+    line(headers, bold=True, fill=True)
+    for r in rows[:limit]:
+        line(r)
+    if len(rows) > limit:
+        pdf.set_font("Helvetica", "I", 8)
+        pdf.set_text_color(*MUTED)
+        pdf.cell(0, 5, f"... and {len(rows) - limit} more line(s): see the CSV workpaper for every line.",
+                 new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_text_color(*INK)
+    pdf.ln(2)

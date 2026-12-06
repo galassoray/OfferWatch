@@ -8,18 +8,13 @@ ledger item, or a statement line matched earlier / awaiting review.
 from __future__ import annotations
 
 import csv
-import hashlib
 import io
-import re
-import shutil
-import uuid
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from private_ledger.agents.reconciliation_matcher import ReconResult
-from private_ledger.controls import audit
 from private_ledger.controls.reconciliation import parse_signed_cents, proposal_statuses
-from private_ledger.db import transaction
+from private_ledger.reports.exports import SavedExport, file_stem, safe_cell, save_audited, stamp
 from private_ledger.workspaces import Workspace
 
 COLUMNS = ["Section", "Date", "Description", "Amount", "Status / reason", "Reference"]
@@ -32,10 +27,7 @@ SECTIONS = {
 }
 
 
-def _safe(text: str) -> str:
-    """Neutralise spreadsheet formulas in exported text (CSV injection)."""
-    text = "" if text is None else str(text)
-    return "'" + text if text[:1] in ("=", "+", "-", "@") and not re.fullmatch(r"-?[\d,]+(\.\d+)?", text) else text
+_safe = safe_cell   # formula-injection guard shared by every export
 
 
 def _total(amounts) -> str:
@@ -91,7 +83,7 @@ def render_csv(result: ReconResult, client_name: str, statuses: dict[int, str], 
                account_name: str = "") -> str:
     """A workpaper-ready table: a details block, one section per result type, and a total row per section."""
     buf = io.StringIO()
-    w = csv.writer(buf)
+    w = csv.writer(buf, lineterminator="\r\n")
     w.writerow(COLUMNS)
     dates = sorted({x.get("date") for x in [*result.proposals, *result.exceptions, *result.already] if x.get("date")})
     start, end = result.period_start or (dates[0] if dates else ""), result.period_end or (dates[-1] if dates else "")
@@ -107,10 +99,10 @@ def render_csv(result: ReconResult, client_name: str, statuses: dict[int, str], 
         ("Cash account", f"{result.account} {account_name}".strip()),
         ("Statement opening balance", _m(sm["statement_opening"])),
         ("Statement closing balance", _m(sm["statement_closing"])),
-        ("Add: outstanding ledger items (in the books, not on the statement)", _m(sm["outstanding_total"])),
+        ("Add (deduct): outstanding ledger items (in the books, not on the statement)", _m(sm["outstanding_total"])),
         ("Adjusted bank balance", _m(sm["adjusted_bank"])),
         ("Book balance at period end", _m(sm["book"])),
-        ("Add: statement items not yet in the books (exceptions)", _m(sm["exceptions_total"])),
+        ("Add (deduct): statement items not yet in the books (exceptions)", _m(sm["exceptions_total"])),
         ("Adjusted book balance", _m(sm["adjusted_book"])),
         ("Unexplained difference", _m(sm["difference"])),
         ("Status", status),
@@ -170,32 +162,41 @@ def _accounts(ws: Workspace):
         conn.close()
 
 
-def export_report(ws: Workspace, result: ReconResult, actor: str, download_dir: Path) -> Path:
-    """Save the report in the client's folder (evidence copy, audited) and return a copy for download."""
+def _context(ws: Workspace, result: ReconResult):
     conn = ws.connect()
     try:
-        statuses = proposal_statuses(conn, [p["proposal_id"] for p in result.proposals])
+        statuses = proposal_statuses(conn, sorted({p["proposal_id"] for p in result.proposals}))
     finally:
         conn.close()
     chart = {r["code"]: r["name"] for r in _accounts(ws)}
-    text = render_csv(result, ws.name, statuses, actor, chart.get(result.account, ""))
-    stamp = (result.run_at or audit.utc_now())[:19].replace(":", "").replace("-", "").replace("T", "-")
-    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(result.document_name or "statement").stem)[:40]
-    name = f"reconciliation_{stem}_{stamp}.csv"
-    reports = ws.root / "reports"
-    reports.mkdir(exist_ok=True)
-    saved = reports / name
-    saved.write_text(text, encoding="utf-8-sig", newline="")   # BOM: Excel opens it as UTF-8
-    digest = hashlib.sha256(saved.read_bytes()).hexdigest()
-    conn = ws.connect()
-    try:
-        with transaction(conn):
-            audit.record(conn, actor, "reconciliation.report_saved", f"report:{name}",
-                         {"sha256": digest, "matches": len({p["proposal_id"] for p in result.proposals}),
-                          "exceptions": len(result.exceptions),
-                          "outstanding": len(result.outstanding), "run_at": result.run_at})
-    finally:
-        conn.close()
-    target = download_dir / uuid.uuid4().hex
-    target.mkdir(parents=True, exist_ok=True)
-    return Path(shutil.copy2(saved, target / name))
+    return statuses, chart.get(result.account, "")
+
+
+def _name(result: ReconResult, ext: str) -> str:
+    stem = file_stem(Path(result.document_name or "statement").stem)
+    return f"reconciliation_{stem}_{stamp(result.run_at)}.{ext}"
+
+
+def _details(result: ReconResult, fmt: str) -> dict:
+    sm = reconciliation_summary(result)
+    return {"format": fmt, "matches": sm["matches"], "split_matches": sm["split_matches"],
+            "exceptions": len(result.exceptions), "outstanding": len(result.outstanding), "run_at": result.run_at,
+            "status": sm["status"], "difference_cents": sm["difference"]}
+
+
+def export_report(ws: Workspace, result: ReconResult, actor: str, download_dir: Path) -> Path:
+    """Save the CSV workpaper in the client's folder (evidence copy, audited) and return a copy for download."""
+    statuses, account_name = _context(ws, result)
+    text = render_csv(result, ws.name, statuses, actor, account_name)
+    return save_audited(ws, _name(result, "csv"), text, actor=actor, action="reconciliation.report_saved",
+                        details=_details(result, "csv"), download_dir=download_dir).download
+
+
+def export_pdf(ws: Workspace, result: ReconResult, actor: str, download_dir: Path) -> SavedExport:
+    """Save the PDF workpaper (1-2 pages) in the client's folder, audited, and return the saved export."""
+    from private_ledger.reports.recon_pdf import render_pdf   # local: fpdf2 is only needed for PDF export
+
+    statuses, account_name = _context(ws, result)
+    data = render_pdf(result, ws.name, statuses, actor, account_name)
+    return save_audited(ws, _name(result, "pdf"), data, actor=actor, action="reconciliation.report_saved",
+                        details=_details(result, "pdf"), download_dir=download_dir)

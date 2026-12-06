@@ -202,7 +202,8 @@ def describe_event(action: str, target: str, details_json: str) -> str:
         kind = "split match" if target.startswith("bank_match_group:") else "bank match"
         return f"Undid {kind} #{num} (kept in the history): {d.get('reason', '')}"
     if action == "reconciliation.report_saved":
-        return "Saved a bank reconciliation report"
+        fmt = str(d.get("format") or "csv").upper()
+        return f"Saved the bank reconciliation workpaper ({fmt}, checksum {str(d.get('sha256', ''))[:12]})"
     if action == "bulk_upload.processed":
         return (f"Bulk upload {target.partition(':')[2]}: {len(d.get('queued_proposal_ids') or [])} queued, "
                 f"{len(d.get('rejected') or [])} rejected")
@@ -214,7 +215,11 @@ def describe_event(action: str, target: str, details_json: str) -> str:
         return (f"Batch approval finished: {len(d.get('approved') or [])} approved, "
                 f"{len(d.get('blocked') or {})} blocked, {len(d.get('skipped') or {})} skipped")
     if action == "ledger.exported":
-        return f"Exported the posted journal ({plural(d.get('entries', 0), 'entry', 'entries')})"
+        return (f"Exported the posted journal ({plural(d.get('entries', 0), 'entry', 'entries')}, checksum "
+                f"{str(d.get('sha256', ''))[:12]})")
+    if action == "trial_balance.exported":
+        return (f"Exported the trial balance: {d.get('basis', '')} ({'balanced' if d.get('balanced') else 'NOT balanced'}"
+                f", checksum {str(d.get('sha256', ''))[:12]})")
     if action == "accounts.imported":
         return (f"Imported the chart of accounts from {target.partition(':')[2]}: {len(d.get('added') or [])} added, "
                 f"{len(d.get('updated') or [])} updated, {len(d.get('rejected') or [])} not applied")

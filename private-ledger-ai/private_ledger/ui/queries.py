@@ -23,7 +23,9 @@ QUEUE_HEADERS = ["#", "Proposed", "From", "Type", "Status", "Validation", "Date"
 QUEUE_WIDTHS = ["4%", "13%", "15%", "9%", "7%", "8%", "8%", "28%", "8%"]
 DOC_HEADERS = ["#", "File", "Type", "Pages / rows", "Searchable sections", "Status", "Uploaded", "By", "Notes"]
 AUDIT_HEADERS = ["#", "Time", "Who", "What happened", "Event", "Details"]
-TB_HEADERS = ["Account", "Name", "Type", "Debits", "Credits", "Balance"]
+TB_HEADERS = ["Account code", "Account name", "Type", "Debit balance", "Credit balance"]
+TB_PERIODS = ["All dates", "As of today", "End of last month", "This month", "Last month", "This quarter",
+              "Year to date", "Last year", "Custom dates"]
 
 
 @dataclass
@@ -160,18 +162,46 @@ def audit_rows(ws: Workspace, limit: int = 300) -> list[list]:
         conn.close()
 
 
-def trial_balance_rows(ws: Workspace) -> list[list]:
+def period_range(preset: str, today: str) -> tuple[str | None, str | None]:
+    """(date_from, date_to) for a trial-balance period choice. date_from None = balances as of date_to."""
+    from datetime import date, timedelta
+
+    t = date.fromisoformat(today)
+    month_start = t.replace(day=1)
+    last_month_end = month_start - timedelta(days=1)
+    q_start = t.replace(month=3 * ((t.month - 1) // 3) + 1, day=1)
+    return {
+        "As of today": (None, t.isoformat()),
+        "End of last month": (None, last_month_end.isoformat()),
+        "This month": (month_start.isoformat(), t.isoformat()),
+        "Last month": (last_month_end.replace(day=1).isoformat(), last_month_end.isoformat()),
+        "This quarter": (q_start.isoformat(), t.isoformat()),
+        "Year to date": (t.replace(month=1, day=1).isoformat(), t.isoformat()),
+        "Last year": (date(t.year - 1, 1, 1).isoformat(), date(t.year - 1, 12, 31).isoformat()),
+    }.get(preset, (None, None))
+
+
+def trial_balance(ws: Workspace, date_from: str | None = None, date_to: str | None = None):
+    """The trial balance (reports.trial_balance.TrialBalance) for the given dates. Read-only."""
+    from private_ledger.reports import trial_balance as tb_report
+
     conn = ws.connect()
     try:
-        rows = ledger.trial_balance(conn)
+        rows = ledger.trial_balance(conn, date_from, date_to)
+        lock = get_period_lock(conn)
     finally:
         conn.close()
-    out = []
-    for r in rows:
-        bal = r["debit_cents"] - r["credit_cents"]
-        if r["debit_cents"] or r["credit_cents"]:
-            out.append([r["code"], r["name"], r["type"], money(r["debit_cents"]), money(r["credit_cents"]),
-                        (money(bal) + " Dr") if bal > 0 else (money(-bal) + " Cr") if bal < 0 else "0.00"])
+    return tb_report.build(rows, date_from, date_to, lock)
+
+
+def trial_balance_rows(ws: Workspace, date_from: str | None = None, date_to: str | None = None,
+                       tb=None) -> list[list]:
+    """Rows for the screen: one per account with a balance (or activity), then a totals row."""
+    tb = tb or trial_balance(ws, date_from, date_to)
+    out = [[ln["code"], ln["name"], ln["type"], money(ln["debit_cents"]) if ln["debit_cents"] else "",
+            money(ln["credit_cents"]) if ln["credit_cents"] else ""] for ln in tb.lines]
+    if out:
+        out.append(["", "Total", "", money(tb.total_debit), money(tb.total_credit)])
     return out
 
 

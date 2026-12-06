@@ -134,7 +134,8 @@ def test_trial_balance_and_audit_rows_are_readable(ws):
     conn = ws.connect()
     review_queue.approve(conn, review_queue.enqueue(conn, source="user:JD", kind="journal_entry", payload=FEE), "RG")
     tb = {r[0]: r for r in q.trial_balance_rows(ws)}
-    assert set(tb) == {"1000", "6100"} and tb["6100"][5] == "25.00 Dr" and tb["1000"][5] == "25.00 Cr"
+    assert set(tb) == {"1000", "6100", ""} and tb["6100"][3:] == ["25.00", ""] and tb["1000"][3:] == ["", "25.00"]
+    assert tb[""] == ["", "Total", "", "25.00", "25.00"]
     rows = q.audit_rows(ws)
     assert rows[0][3].startswith("Posted journal entry #1") and rows[0][1].endswith("UTC")
 

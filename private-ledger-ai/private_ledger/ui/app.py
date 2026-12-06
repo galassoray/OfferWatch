@@ -23,6 +23,7 @@ from private_ledger.entries.quick_text import QuickEntryError, parse_quick_entry
 from private_ledger.ingest.loaders import SUPPORTED
 from private_ledger.reports import journal as journal_report
 from private_ledger.reports import reconciliation as recon_report
+from private_ledger.reports import trial_balance as tb_report
 from private_ledger.services import Services
 from private_ledger.ui import components as ui
 from private_ledger.ui import queries as q
@@ -650,6 +651,50 @@ def build_app(services: Services) -> gr.Blocks:
                           "Nothing has been posted. A reviewer approves it in the Review Queue; the original entry "
                           f"stays unchanged.{audit_note(cid, 'proposal.queued')}"), "")
 
+    def tb_dates(date_from, date_to):
+        return (str(date_from)[:10] if date_from else None), (str(date_to)[:10] if date_to else None)
+
+    def tb_view(cid, date_from, date_to):
+        if not cid:
+            return "", [], gr.DownloadButton(visible=False), ""
+        f, t = tb_dates(date_from, date_to)
+        if f and t and f > t:
+            return ui.banner("warning", "The start date is after the end date"), [], gr.DownloadButton(visible=False), ""
+        tb = q.trial_balance(ws_of(cid), f, t)
+        rows = q.trial_balance_rows(ws_of(cid), tb=tb)
+        if not rows:
+            status = ui.empty_state("Nothing posted for these dates",
+                                    "Approved journal entries appear here. " + tb.lock_status)
+        else:
+            tone = "success" if tb.balanced else "danger"
+            head = (f"{tb.basis}: debits {ui.money(tb.total_debit)} = credits {ui.money(tb.total_credit)}"
+                    if tb.balanced else f"{tb.basis}: NOT balanced (debits {ui.money(tb.total_debit)}, credits "
+                                        f"{ui.money(tb.total_credit)})")
+            status = ui.banner(tone, head, ("🔒 " if tb.lock_date else "") + tb.lock_status)
+        return status, rows, gr.DownloadButton(visible=False), ""
+
+    def tb_preset(preset, cur_from, cur_to):
+        if preset == "Custom dates":
+            return gr.skip(), gr.skip()
+        f, t = q.period_range(preset, ui.today_iso())
+        return f, t
+
+    def export_tb(cid, date_from, date_to, progress=gr.Progress()):
+        if not cid:
+            return ui.banner("warning", "Choose a client first"), gr.DownloadButton(visible=False)
+        f, t = tb_dates(date_from, date_to)
+        tb = q.trial_balance(ws_of(cid), f, t)
+        if not tb.lines:
+            return ui.banner("info", "Nothing to export", "No posted entries for these dates."), \
+                gr.DownloadButton(visible=False)
+        progress(0.5, desc="Saving the trial balance…")
+        out = tb_report.export_csv(ws_of(cid), tb, services.actor, services.settings.upload_tmp_dir / "reports",
+                                   audit.utc_now())
+        return (ui.banner("success", f"Trial balance exported ({tb.basis.lower()})",
+                          f"Saved in this client's reports folder as {out.saved.name}. SHA-256 {out.sha256[:16]}… is "
+                          f"recorded in audit event #{out.audit_seq}."),
+                gr.DownloadButton(value=str(out.download), visible=True))
+
     def matches_view(cid):
         rows = q.match_rows(ws_of(cid)) if cid else []
         none = "" if rows else ui.empty_state("No matches recorded yet",
@@ -734,7 +779,7 @@ def build_app(services: Services) -> gr.Blocks:
     def run_recon(cid, document_id, account, progress=gr.Progress()):
         hide = gr.Dataframe(value=[], visible=False)
         blank = ("", hide, "", hide, "", hide, "", hide, gr.DownloadButton(visible=False), [], "", gr.Column(visible=False),
-                 gr.Accordion(visible=False))
+                 gr.Accordion(visible=False), gr.DownloadButton(visible=False))
         if not cid or not document_id or not account:
             return (ui.banner("warning", "Choose a statement and a cash account first"), *blank)
         progress(0.15, desc="Reading the statement and comparing it with posted cash entries "
@@ -753,10 +798,10 @@ def build_app(services: Services) -> gr.Blocks:
         acct_label = _labels(cid).get(account, account)
         m = ui.money
         rows = [("Statement closing balance", m(sm["statement_closing"]), False),
-                ("Add: outstanding ledger items (in the books, not on the statement)", m(sm["outstanding_total"]), False),
+                ("Add (deduct): outstanding ledger items (in the books, not on the statement)", m(sm["outstanding_total"]), False),
                 ("Adjusted bank balance", m(sm["adjusted_bank"]), True),
                 ("Book balance at period end", m(sm["book"]), False),
-                ("Add: statement items not yet in the books (exceptions)", m(sm["exceptions_total"]), False),
+                ("Add (deduct): statement items not yet in the books (exceptions)", m(sm["exceptions_total"]), False),
                 ("Adjusted book balance", m(sm["adjusted_book"]), True),
                 ("Unexplained difference", m(sm["difference"]), True)]
         if sm["status"] == "reconciled":
@@ -783,8 +828,11 @@ def build_app(services: Services) -> gr.Blocks:
                            "statement; the lines were considered afresh.")
         if n_m:
             details.append("Approve or reject the proposed matches on the Review Queue tab.")
-        path = recon_report.export_report(ws_of(cid), r, services.actor, services.settings.upload_tmp_dir / "reports")
-        details.append(f"Workpaper saved in this client's folder.{audit_note(cid, 'reconciliation.report_saved')}")
+        dl_dir = services.settings.upload_tmp_dir / "reports"
+        path = recon_report.export_report(ws_of(cid), r, services.actor, dl_dir)
+        pdf = recon_report.export_pdf(ws_of(cid), r, services.actor, dl_dir)
+        details.append(f"Workpaper saved in this client's folder as CSV and PDF; each file's SHA-256 is recorded in "
+                       f"the audit trail.{audit_note(cid, 'reconciliation.report_saved')}")
         msg = card + ui.banner("info", "Notes", items=details)
         props = [[p["proposal_id"], p["date"], p["description"], p["amount"],
                   (", ".join(f"#{e}" for e in p["journal_entry_ids"]) + f" (split: {p['split']})")
@@ -803,8 +851,9 @@ def build_app(services: Services) -> gr.Blocks:
         s3 = table(outs, "Outstanding ledger items", n_o, "No posted cash entries in this period are missing from the statement.")
         return (msg, s1[0], s1[1], s2[0] + s2[2], s2[1], s3[0] + s3[2], s3[1], s1[2],
                 gr.Dataframe(value=prev, visible=bool(prev)),
-                gr.DownloadButton(value=str(path), visible=True, label="Download report (CSV)"),
-                r.exceptions, account, gr.Column(visible=False), gr.Accordion(visible=bool(prev)))
+                gr.DownloadButton(value=str(path), visible=True, label="Download workpaper (CSV)"),
+                r.exceptions, account, gr.Column(visible=False), gr.Accordion(visible=bool(prev)),
+                gr.DownloadButton(value=str(pdf.download), visible=True, label="Download workpaper (PDF)"))
 
     def pick_exception(exceptions, evt: gr.SelectData):
         try:
@@ -1218,7 +1267,9 @@ def build_app(services: Services) -> gr.Blocks:
                     recon_msg = H(ui.empty_state("No reconciliation run yet",
                                                        "Choose a statement and a cash account, then click Run matching."))
                     with gr.Row():
-                        recon_dl = gr.DownloadButton("Download report", visible=False, scale=0, min_width=420)
+                        recon_dl = gr.DownloadButton("Download report", visible=False, scale=0, min_width=300)
+                        recon_pdf = gr.DownloadButton("Download workpaper (PDF)", visible=False, scale=0,
+                                                      min_width=300)
                     m_title = H()
                     m_table = gr.Dataframe(headers=MATCH_HEADERS, value=[], interactive=False, visible=False,
                                            show_label=False)
@@ -1305,9 +1356,25 @@ def build_app(services: Services) -> gr.Blocks:
                                                         interactive=False, wrap=True, visible=False,
                                                         label="Rows not applied")
                         with gr.Tab("Trial balance"):
-                            H('<div class="pla-help">Posted entries only. Accounts without activity are '
-                                    "hidden.</div>")
-                            tb_table = gr.Dataframe(headers=q.TB_HEADERS, value=[], interactive=False, show_label=False)
+                            H('<div class="pla-help">Read-only, from posted entries. Leave <b>From</b> empty for '
+                              "balances <b>as of</b> the end date (the usual trial balance); give both dates for the "
+                              "<b>activity</b> of that period. Accounts with no balance are hidden.</div>")
+                            with gr.Row(equal_height=True):
+                                tb_period = gr.Dropdown(q.TB_PERIODS, value="As of today", label="Period", scale=2)
+                                tb_from = gr.DateTime(label="From (optional)", include_time=False, type="string",
+                                                      scale=2)
+                                tb_to = gr.DateTime(label="To", include_time=False, type="string", scale=2,
+                                                    value=ui.today_iso())
+                                tb_btn = gr.Button("Show", variant="primary", scale=1, min_width=100)
+                            tb_status = H()
+                            tb_table = gr.Dataframe(headers=q.TB_HEADERS, value=[], interactive=False, show_label=False,
+                                                    column_widths=["14%", "40%", "14%", "16%", "16%"])
+                            with gr.Row():
+                                tb_export_btn = gr.Button("Export CSV (saved and recorded in the audit trail)",
+                                                          scale=0, min_width=360)
+                                tb_dl = gr.DownloadButton("Download trial balance (CSV)", visible=False, scale=0,
+                                                          min_width=280)
+                            tb_msg = H()
 
             # ---------------------------------------------------------------- System
             with gr.Tab("System", id="system") as system_tab:
@@ -1330,13 +1397,14 @@ def build_app(services: Services) -> gr.Blocks:
                         docs_body, ask_body, je_body, rq_body, rc_body, au_body]
         queue_outputs = [workload, queue_table, queue_empty, review_tab, batch_select, batch_acc]
         recon_clear = [recon_msg, m_title, m_table, e_title, e_table, o_title, o_table, m_none, p_table, recon_dl,
-                       exc_state, acct_state, exc_panel, p_acc]
+                       exc_state, acct_state, exc_panel, p_acc, recon_pdf]
 
         def reset_recon():
             hide = gr.Dataframe(value=[], visible=False)
             return (ui.empty_state("No reconciliation run yet", "Choose a statement and a cash account, then click "
                                    "Run matching."), "", hide, "", hide, "", hide, "", hide,
-                    gr.DownloadButton(visible=False), [], "", gr.Column(visible=False), gr.Accordion(visible=False))
+                    gr.DownloadButton(visible=False), [], "", gr.Column(visible=False), gr.Accordion(visible=False),
+                    gr.DownloadButton(visible=False))
 
         client.change(on_switch, [client], [header_box, client_msg])
         client.change(home, [client], home_outputs)
@@ -1359,8 +1427,9 @@ def build_app(services: Services) -> gr.Blocks:
                       [pid, summary, detail_json, decision_col, decision_msg, batch_msg])
         client.change(recon_choices, [client], [recon_doc, recon_acct, rc_hint])
         client.change(reset_recon, None, recon_clear)
-        client.change(lambda c: (q.audit_rows(ws_of(c)) if c else [], "", q.trial_balance_rows(ws_of(c)) if c else []),
-                      [client], [audit_table, verify_msg, tb_table])
+        client.change(lambda c: (q.audit_rows(ws_of(c)) if c else [], ""), [client], [audit_table, verify_msg])
+        tb_outputs = [tb_status, tb_table, tb_dl, tb_msg]
+        client.change(tb_view, [client, tb_from, tb_to], tb_outputs)
         def go_next(cid, target):
             if target != "review" or not cid:
                 return gr.Tabs(selected=target), gr.skip(), gr.skip(), gr.skip()
@@ -1425,7 +1494,7 @@ def build_app(services: Services) -> gr.Blocks:
                     [decision_msg]).then(
                 load_proposal, [client, pid], [summary, detail_json, decision_col]).then(
                 refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(
-                lambda c: (q.trial_balance_rows(ws_of(c)) if c else [], ""), [client], [tb_table, note]).then(
+                lambda: "", None, [note]).then(
                 next_pending, [client, pid, decision_msg, auto_next], [pid])
         batch_all_btn.click(lambda c, k: [r[0] for r in q.queue_rows(ws_of(c), "Pending", k)] if c else [],
                             [client, kind_filter], [batch_select])
@@ -1433,7 +1502,7 @@ def build_app(services: Services) -> gr.Blocks:
         batch_approve_btn.click(approve_selected, [client, batch_select, reviewer, batch_note], [batch_msg]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(
             load_proposal, [client, pid], [summary, detail_json, decision_col]).then(
-            lambda c: (q.trial_balance_rows(ws_of(c)) if c else [], ""), [client], [tb_table, batch_note])
+            lambda: "", None, [batch_note])
 
         # posted journal
         pj_inputs = [client, pj_search, pj_from, pj_to]
@@ -1472,9 +1541,13 @@ def build_app(services: Services) -> gr.Blocks:
         # audit & controls
         verify_btn.click(verify, [client], [verify_msg])
         audit_tab.select(verify, [client], [verify_msg])
-        audit_tab.select(lambda c: (q.audit_rows(ws_of(c)) if c else [], lock_panel(c),
-                                    q.trial_balance_rows(ws_of(c)) if c else []),
-                         [client], [audit_table, lock_status, tb_table])
+        audit_tab.select(lambda c: (q.audit_rows(ws_of(c)) if c else [], lock_panel(c)),
+                         [client], [audit_table, lock_status])
+        audit_tab.select(tb_view, [client, tb_from, tb_to], tb_outputs)
+        tb_period.change(tb_preset, [tb_period, tb_from, tb_to], [tb_from, tb_to]).then(
+            tb_view, [client, tb_from, tb_to], tb_outputs)
+        tb_btn.click(tb_view, [client, tb_from, tb_to], tb_outputs)
+        tb_export_btn.click(export_tb, [client, tb_from, tb_to], [tb_msg, tb_dl])
         coa_btn.click(import_coa, [client, coa_file, coa_by], [coa_msg, coa_rejected, coa_table, coa_file]).then(
             entry_accounts, [client], line_inputs[0::4])
         audit_tab.select(coa_view, [client], [coa_table])

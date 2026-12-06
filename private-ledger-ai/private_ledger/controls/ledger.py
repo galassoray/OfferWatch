@@ -73,7 +73,10 @@ def _post_approved_entry(
     return entry_id
 
 
-def trial_balance(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+def trial_balance(conn: sqlite3.Connection, date_from: str | None = None,
+                  date_to: str | None = None) -> list[sqlite3.Row]:
+    """Debit and credit totals per account from posted entries, optionally limited to entry dates
+    ``date_from`` .. ``date_to`` (inclusive, YYYY-MM-DD). Read-only."""
     return conn.execute(
         """
         SELECT a.code, a.name, a.type,
@@ -84,7 +87,10 @@ def trial_balance(conn: sqlite3.Connection) -> list[sqlite3.Row]:
             SELECT l.account_code, l.debit_cents, l.credit_cents
             FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
             WHERE e.status = 'posted'
+              AND (:date_from IS NULL OR e.entry_date >= :date_from)
+              AND (:date_to IS NULL OR e.entry_date <= :date_to)
         ) p ON p.account_code = a.code
         GROUP BY a.code ORDER BY a.code
-        """
+        """,
+        {"date_from": date_from or None, "date_to": date_to or None},
     ).fetchall()
