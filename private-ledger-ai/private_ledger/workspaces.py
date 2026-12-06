@@ -171,13 +171,12 @@ class WorkspaceManager:
         return anchor_checkpoint(self.settings.registry_path, ws, actor, reason)
 
     def checkpoints(self, client_id: str) -> list[dict]:
+        """The client's checkpoints that must still match (see controls.checkpoints.effective)."""
         conn = self._registry()
         try:
-            rows = conn.execute("SELECT ts, details FROM audit_log WHERE action = 'audit.anchored' AND target = ? "
-                                "ORDER BY seq", (f"client:{client_id}",)).fetchall()
+            return registry_checkpoints(conn, client_id)
         finally:
             conn.close()
-        return [{**json.loads(r["details"]), "ts": r["ts"]} for r in rows]
 
     def registry_audit_ok(self) -> audit.ChainCheck:
         conn = self._registry()
@@ -210,3 +209,15 @@ def anchor_checkpoint(registry_path: Path, ws: Workspace, actor: str, reason: st
 def registry_path_for(ws: Workspace) -> Path:
     """The client-list database of the data folder this workspace lives in (data/clients/<id>)."""
     return ws.root.parent.parent / "registry.sqlite3"
+
+
+def registry_checkpoints(reg: sqlite3.Connection, client_id: str) -> list[dict]:
+    """Checkpoints of one client from the client list, after any recorded restores (read-only)."""
+    from private_ledger.controls.checkpoints import effective
+
+    anchors, restores = [], []
+    for r in reg.execute("SELECT seq, ts, action, details FROM audit_log WHERE target = ? AND action IN "
+                         "('audit.anchored', 'workspace.restored') ORDER BY seq", (f"client:{client_id}",)):
+        d = {**json.loads(r["details"]), "ts": r["ts"], "reg_seq": r["seq"]}
+        (anchors if r["action"] == "audit.anchored" else restores).append(d)
+    return effective(anchors, restores)

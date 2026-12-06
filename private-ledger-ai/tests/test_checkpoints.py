@@ -42,7 +42,7 @@ def test_exports_record_a_checkpoint_in_the_separate_registry_and_print_it(servi
     cps = services.workspaces.checkpoints(ws.id)
     conn = ws.connect()
     assert len(cps) == 1 and cps[0] == {**checkpoints.head(conn), "reason": f"trial_balance.exported {out.saved.name}",
-                                        "ts": cps[0]["ts"]}
+                                        "ts": cps[0]["ts"], "reg_seq": cps[0]["reg_seq"]}
     printed = [ln for ln in out.saved.read_text(encoding="utf-8-sig").splitlines() if ln.startswith("Audit checkpoint")]
     assert printed and "event #" in printed[0] and "hash " in printed[0]
     assert services.workspaces.registry_audit_ok().ok

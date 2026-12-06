@@ -52,3 +52,20 @@ def check(conn: sqlite3.Connection, checkpoints: list[dict]) -> CheckpointCheck:
             problems.append(f"event #{cp.get('seq')} no longer has the recorded hash: the history was "
                             f"rewritten{when}")
     return CheckpointCheck(not problems, len(checkpoints), problems)
+
+
+def effective(anchors: list[dict], restores: list[dict]) -> list[dict]:
+    """Checkpoints that must still match after any restores.
+
+    ``anchors`` and ``restores`` carry the client list's event number as ``reg_seq`` (oldest first).
+    A restore (recorded, by name, in the client list's own hash chain) puts back the history up to
+    the backup's audit head; checkpoints recorded before that restore and beyond that head describe
+    history that is knowingly gone, so they no longer apply. Everything else must still match.
+    """
+    out = []
+    for a in anchors:
+        later = [r for r in restores if r["reg_seq"] > a["reg_seq"]]
+        if any((r.get("audit_head") or {}).get("seq", 0) < a.get("seq", 0) for r in later):
+            continue
+        out.append(a)
+    return out

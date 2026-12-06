@@ -250,6 +250,10 @@ def describe_event(action: str, target: str, details_json: str) -> str:
                 f"checksum {str(d.get('sha256', ''))[:12]})")
     if action == "review_note.acknowledged":
         return f"Acknowledged review note #{num} ({d.get('severity', '?')}): {d.get('title', '')}"
+    if action == "client.backup_exported":
+        return (f"Exported a client backup ({d.get('files', 0)} files, checksum {str(d.get('sha256', ''))[:12]})")
+    if action == "workspace.restored":
+        return f"Restored this client from backup {d.get('backup', '')}"
     if action == "audit.anchored":
         return (f"Recorded an audit checkpoint for client {num}: event #{d.get('seq', '?')}"
                 + (f" ({d['reason']})" if d.get("reason") else ""))

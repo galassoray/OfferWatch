@@ -25,7 +25,7 @@ from private_ledger.ingest.loaders import SUPPORTED
 from private_ledger.reports import journal as journal_report
 from private_ledger.reports import reconciliation as recon_report
 from private_ledger.reports import trial_balance as tb_report
-from private_ledger import practice
+from private_ledger import backup, practice
 from private_ledger.services import Services
 from private_ledger.ui import agent_view
 from private_ledger.ui import components as ui
@@ -1209,6 +1209,37 @@ def build_app(services: Services) -> gr.Blocks:
                if new else ui.banner("success", "Period lock cleared", "Recorded in the audit trail with your reason."))
         return msg, lock_panel(cid), header(cid), ""
 
+    def backup_listing(cid):
+        if not cid:
+            return ""
+        items = backup.list_backups(services.workspaces, cid)
+        if not items:
+            return ui.empty_state("No backup yet", "Click Export client backup, then copy the file off this computer.")
+        rows = [f"{b['name']} ({b['bytes'] / 1024 / 1024:.1f} MB)" for b in items[:10]]
+        return ui.banner("info", f"{ui.plural(len(items), 'backup')} in {backup.backups_dir(services.workspaces, cid)}",
+                         "Newest first. Only the copies you keep elsewhere protect against losing this computer.",
+                         items=rows)
+
+    def export_backup(cid, progress=gr.Progress()):
+        if not cid:
+            return ui.banner("warning", "Choose a client first"), gr.DownloadButton(visible=False), ""
+        progress(0.2, desc="Copying the database, documents and search index…")
+        try:
+            r = backup.export_client_backup(services.workspaces, ws_of(cid), services.actor)
+        except OSError as exc:
+            return (ui.banner("danger", "The backup could not be written",
+                              f"{exc}. Check free disk space and that the data folder is writable (run verify.bat). "
+                              "Nothing was changed."), gr.DownloadButton(visible=False), backup_listing(cid))
+        dl = services.settings.upload_tmp_dir / "backups"
+        dl.mkdir(parents=True, exist_ok=True)
+        copy = dl / r.path.name
+        import shutil as _sh
+        _sh.copy2(r.path, copy)
+        return (ui.banner("success", f"Backup saved: {r.path.name}",
+                          f"{r.files} files, {r.bytes / 1024 / 1024:.1f} MB, SHA-256 {r.sha256[:16]}…, recorded in "
+                          f"audit event #{r.audit_seq} with a checkpoint. Saved in {r.path.parent}. Now copy it off "
+                          "this computer."), gr.DownloadButton(value=str(copy), visible=True), backup_listing(cid))
+
     def install_check(progress=gr.Progress()):
         from private_ledger import doctor
         progress(0.3, desc="Checking the installation (read-only)…")
@@ -1637,6 +1668,11 @@ def build_app(services: Services) -> gr.Blocks:
                                           "in this workspace, the period lock, and the posted ledger."))
                     with gr.Tabs():
                         with gr.Tab("Audit trail"):
+                            H('<div class="pla-help">Every event in this client is chained to the one before it '
+                              "by a hash: an edited, removed or reordered event breaks the chain. <b>Checkpoints</b> "
+                              "(copied into the separate client list at every export, backup and lock change) also "
+                              "catch a rewrite of the whole history. If this ever says BROKEN or REWRITTEN, stop "
+                              "working in this client and restore it from a backup (Backup tab).</div>")
                             with gr.Row():
                                 verify_btn = gr.Button("Verify audit trail integrity", variant="primary", scale=3)
                                 checkpoint_btn = gr.Button("Record checkpoint now", scale=1, min_width=220)
@@ -1650,6 +1686,21 @@ def build_app(services: Services) -> gr.Blocks:
                             agent_table = gr.Dataframe(headers=q.AGENT_HEADERS, value=[], interactive=False, wrap=True,
                                                        show_label=False,
                                                        column_widths=["11%", "12%", "9%", "24%", "10%", "10%", "24%"])
+                        with gr.Tab("Backup"):
+                            H('<div class="pla-help"><b>Export client backup</b> saves this client in one ZIP file: '
+                              "a consistent copy of its database (every approved entry, proposal, match and the full "
+                              "audit trail), its original documents, its search index and its saved reports, with a "
+                              "checksum for every file. It is saved in the data folder under <code>backups</code>, "
+                              "outside the client's own folder. <b>Copy it off this computer</b> (USB drive or the "
+                              "firm's file server) and keep several. To restore, close the app and drag the ZIP onto "
+                              "<code>restore.bat</code>; see <i>Backup and recovery</i> in the README.</div>")
+                            with gr.Row():
+                                backup_btn = gr.Button("Export client backup", variant="primary", scale=0,
+                                                       min_width=260)
+                                backup_dl = gr.DownloadButton("Download the backup", visible=False, scale=0,
+                                                              min_width=240)
+                            backup_msg = H()
+                            backup_list = H()
                         with gr.Tab("Period lock"):
                             lock_status = H()
                             with gr.Row():
@@ -1924,6 +1975,10 @@ def build_app(services: Services) -> gr.Blocks:
         system_tab.select(lambda c: (system_html(), header(c)), [client], [sys_box, header_box])
         sys_btn.click(lambda c: (system_html(), header(c)), [client], [sys_box, header_box])
         verify_install_btn.click(install_check, None, [verify_install_box])
+        backup_btn.click(export_backup, [client], [backup_msg, backup_dl, backup_list])
+        audit_tab.select(backup_listing, [client], [backup_list])
+        client.change(lambda c: ("", gr.DownloadButton(visible=False), backup_listing(c)), [client],
+                      [backup_msg, backup_dl, backup_list])
         # Each page load reads the client list afresh (clients created since start-up must appear).
         demo.load(lambda: (system_html(), gr.Dropdown(choices=client_choices(), value=None), *home(None)), None,
                   [sys_box, client, *home_outputs])

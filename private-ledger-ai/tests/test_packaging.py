@@ -16,7 +16,7 @@ from private_ledger.controls import audit
 from private_ledger.workspaces import WorkspaceManager
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ["setup.bat", "run.bat", "verify.bat"]
+SCRIPTS = ["setup.bat", "run.bat", "verify.bat", "restore.bat"]
 
 
 @pytest.mark.parametrize("name", SCRIPTS)

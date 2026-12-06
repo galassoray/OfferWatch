@@ -503,6 +503,10 @@ def migrate_client_db(path: Path, actor: str = "system") -> Path | None:
         dst = sqlite3.connect(str(backup))
         try:
             conn.backup(dst)
+            # Never upgrade without a usable backup: re-read it before touching the original.
+            if dst.execute("PRAGMA integrity_check").fetchone()[0] != "ok" or \
+                    dst.execute("PRAGMA user_version").fetchone()[0] != version:
+                raise RuntimeError(f"the backup {backup.name} could not be verified; the database was not upgraded")
         finally:
             dst.close()
 

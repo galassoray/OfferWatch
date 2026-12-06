@@ -175,9 +175,8 @@ def _databases(settings) -> list[Check]:
         try:
             chain = audit.verify_chain(reg)
             clients = reg.execute("SELECT id, display_name FROM clients ORDER BY display_name").fetchall()
-            anchors: dict[str, list[dict]] = {}
-            for r in reg.execute("SELECT ts, target, details FROM audit_log WHERE action = 'audit.anchored'"):
-                anchors.setdefault(r["target"].partition(":")[2], []).append({**json.loads(r["details"]), "ts": r["ts"]})
+            from private_ledger.workspaces import registry_checkpoints
+            anchors = {c["id"]: registry_checkpoints(reg, c["id"]) for c in clients}
         finally:
             reg.close()
     except sqlite3.Error as exc:

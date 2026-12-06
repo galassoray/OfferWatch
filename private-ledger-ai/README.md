@@ -714,6 +714,51 @@ missing. A rewrite now has to forge two databases and every report already hande
 questions and answers are kept in `chat_log`, together with the chunk ids that were shown
 to the model.
 
+### Backup and recovery
+
+**Where the data is.** Everything lives in the data folder (`%LOCALAPPDATA%\PrivateLedgerAI` unless
+`PLA_DATA_DIR` says otherwise): `registry.sqlite3` (the client list and its audit trail) and one folder
+per client under `clients\<client id>\` (`client.sqlite3`, `documents\`, `vectors\`, `reports\`).
+The program folder (`.venv`, scripts) holds no client data and can be deleted and set up again.
+
+**Export a backup (do this regularly).** **Audit & Controls → Backup → Export client backup** writes
+one ZIP to `<data folder>\backups\<client id>\`: a consistent copy of the database (safe while the
+app runs), the original documents, the search index, the saved reports, and a manifest with every
+file's SHA-256 and the audit-trail head. The export is recorded in the audit trail with the ZIP's
+checksum, and a checkpoint is recorded. **Copy the ZIP off this computer** (USB drive or the firm's
+file server); a backup on the same disk does not survive a lost or broken computer. To check a backup
+file at any time: `.venv\Scripts\python.exe -m private_ledger.backup verify <file.zip>`.
+
+**Restore a client** (accidental folder deletion, a damaged database, or a new computer):
+1. Close the app (its black `run.bat` window).
+2. If the client's folder still exists, rename it (for example add `.damaged`); restore never
+   overwrites anything.
+3. Drag the backup ZIP onto **`restore.bat`** and answer **Y**. It checks every file's checksum and the
+   audit trail inside the backup first, and refuses a damaged or foreign file. If the client is no
+   longer in the client list, it is added back.
+4. Start `run.bat`. The client's audit trail ends with *Restored this client from backup …*.
+   Anything done after that backup was made is not in it: re-enter it from your records.
+5. Run `verify.bat`. Checkpoints recorded after the backup are superseded by the recorded restore;
+   older checkpoints must still match, so tampering is still detected.
+
+**A schema upgrade went wrong.** Before every upgrade the app copies the database to
+`clients\<client id>\client.sqlite3.v<N>-backup-<time>` and re-reads that copy; if the copy cannot be
+verified, the upgrade does not run. The upgrade itself is one transaction: it either completes or
+leaves the database exactly as it was. To go back to the pre-upgrade copy: close the app, rename
+`client.sqlite3` to `client.sqlite3.bad`, delete `client.sqlite3-wal` and `client.sqlite3-shm` if
+present, copy the `…-backup-…` file to `client.sqlite3`, and use the **previous version** of the app
+(this version would upgrade it again).
+
+**The client list (`registry.sqlite3`) was lost.** Restore each client from its backup ZIP as above;
+restore adds it back to a new client list.
+
+**What "Audit trail verified" means.** Every event (upload, proposal, approval, posting, match,
+export…) is chained to the previous one by a hash, so an edited, removed or reordered event breaks
+the chain. **Independent checkpoints** (the chain head copied into the client list at every export,
+backup and period-lock change) also catch a rewrite of the *whole* history. Home, Audit & Controls,
+`verify.bat` and the System tab's installation check all verify both. If any of them says BROKEN or
+REWRITTEN: stop working in that client and restore it from a backup made before the problem.
+
 ### Citations
 
 PDF chunks never cross a page boundary, and CSV chunks are runs of whole rows. Each answer
