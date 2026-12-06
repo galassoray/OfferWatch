@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 
-from private_ledger.controls import audit, ledger, review_queue
+from private_ledger.controls import audit, corrections, ledger, review_queue
 from private_ledger.controls.period import get_period_lock
 from private_ledger.controls.reconciliation import match_context, validate_bank_match
 from private_ledger.controls.validation import validate_journal_entry
@@ -193,8 +193,8 @@ def live_validation(ws: Workspace, row) -> dict:
 
 
 # ------------------------------------------------------------------ posted journal (read-only)
-JOURNAL_HEADERS = ["Entry #", "Date", "Memo", "Accounts", "Debits", "Credits", "Approved by", "Approved"]
-JOURNAL_WIDTHS = ["6%", "9%", "16%", "33%", "8%", "8%", "8%", "12%"]
+JOURNAL_HEADERS = ["Entry #", "Date", "Memo", "Accounts", "Debits", "Credits", "Approved by", "Approved", "Status"]
+JOURNAL_WIDTHS = ["6%", "8%", "15%", "29%", "7%", "7%", "7%", "10%", "11%"]
 JOURNAL_LINE_HEADERS = ["Line", "Account", "Name", "Debit", "Credit", "Line memo"]
 
 
@@ -218,13 +218,34 @@ def posted_journal(ws: Workspace) -> list[dict]:
                 entries[r["entry_id"]]["lines"].append({
                     "line_no": r["line_no"], "account": r["account_code"], "name": names.get(r["account_code"], ""),
                     "debit_cents": r["debit_cents"], "credit_cents": r["credit_cents"], "memo": r["memo"]})
+        links = corrections.reversal_links(conn)
+        reverses = {}
+        for original, items in links.items():
+            for link in items:
+                if link["journal_entry_id"]:
+                    reverses[link["journal_entry_id"]] = original
     finally:
         conn.close()
     out = list(entries.values())
     for e in out:
         e["debit_cents"] = sum(ln["debit_cents"] for ln in e["lines"])
         e["credit_cents"] = sum(ln["credit_cents"] for ln in e["lines"])
+        e["reverses"] = reverses.get(e["entry_id"])
+        done = [x for x in links.get(e["entry_id"], []) if x["status"] == "approved"]
+        pending = [x for x in links.get(e["entry_id"], []) if x["status"] == "pending"]
+        e["reversed_by"] = done[0]["journal_entry_id"] if done else None
+        e["reversal_pending"] = pending[0]["proposal_id"] if pending else None
     return out
+
+
+def reversal_status(e: dict) -> str:
+    if e.get("reversed_by"):
+        return f"Reversed by #{e['reversed_by']}"
+    if e.get("reversal_pending"):
+        return f"Reversal pending (proposal #{e['reversal_pending']})"
+    if e.get("reverses"):
+        return f"Reversal of #{e['reverses']}"
+    return ""
 
 
 def filter_journal(entries: list[dict], search: str = "", date_from: str | None = None,
@@ -250,7 +271,7 @@ def journal_rows(entries: list[dict]) -> list[list]:
     for e in entries:
         accts = " · ".join(f"{ln['account']} {ln['name']} ({'Dr' if ln['debit_cents'] else 'Cr'})" for ln in e["lines"])
         rows.append([e["entry_id"], e["date"], e["memo"], accts, money(e["debit_cents"]), money(e["credit_cents"]),
-                     e["approved_by"], fmt_ts(e["approved_at"])])
+                     e["approved_by"], fmt_ts(e["approved_at"]), reversal_status(e)])
     return rows
 
 

@@ -16,6 +16,7 @@ import sqlite3
 from dataclasses import dataclass
 
 from private_ledger.controls import audit
+from private_ledger.controls.corrections import reversal_conflict
 from private_ledger.controls.ledger import _post_approved_entry, load_chart
 from private_ledger.controls.period import get_period_lock
 from private_ledger.controls.reconciliation import (
@@ -110,6 +111,9 @@ def approve(conn: sqlite3.Connection, proposal_id: int, reviewer: str, note: str
         else:
             # Never trust the stored validation: re-run it against the current chart.
             result = validate_journal_entry(parse_payload(row["payload"]), load_chart(conn), get_period_lock(conn))
+            conflict = reversal_conflict(conn, row) if result.ok else None
+            if conflict is not None:  # an entry can be reversed only once
+                result = ValidationResult(False, [conflict])
             if not result.ok or result.entry is None:
                 blocked = result
             else:

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import gradio as gr
 
-from private_ledger.controls import audit, period, reconciliation, review_queue
+from private_ledger.controls import audit, corrections, period, reconciliation, review_queue
 from private_ledger.entries import bulk_csv, form
 from private_ledger.entries import common as entries_common
 from private_ledger.entries.form import MAX_FORM_LINES
@@ -628,6 +628,20 @@ def build_app(services: Services) -> gr.Blocks:
         return [gr.Tabs(selected="journal"), gr.Tabs(selected="je_form"), msg, date,
                 str(payload.get("memo") or "")[:200], max(2, len(lines)), *rows, *_form_values(lines, _labels(cid))]
 
+    def propose_reversal(cid, entry_id, rev_date, who, reason):
+        if not cid or not entry_id:
+            return ui.banner("warning", "Open a posted entry first"), gr.skip()
+        conn = ws_of(cid).connect()
+        try:
+            pid = corrections.propose_reversal(conn, int(entry_id), rev_date or "", who, reason)
+        except corrections.CorrectionError as exc:
+            return ui.banner("warning", "Reversal not proposed", str(exc)), gr.skip()
+        finally:
+            conn.close()
+        return (ui.banner("success", f"Proposal #{pid} (reversal of journal entry #{entry_id}) is in the Review Queue",
+                          "Nothing has been posted. A reviewer approves it in the Review Queue; the original entry "
+                          f"stays unchanged.{audit_note(cid, 'proposal.queued')}"), "")
+
     def reverse_entry(cid, entry_id):
         """Prefill the voucher with the entry's lines, sides swapped. Nothing is posted until approved."""
         n = 6 + MAX_FORM_LINES + 4 * MAX_FORM_LINES
@@ -1022,8 +1036,22 @@ def build_app(services: Services) -> gr.Blocks:
                                 pj_head = H()
                                 pj_lines = gr.Dataframe(headers=q.JOURNAL_LINE_HEADERS, value=[], interactive=False,
                                                         show_label=False)
+                                with gr.Column(elem_classes="pla-decision") as pj_reverse_panel:
+                                    H('<div class="pla-section" style="margin-top:4px">Reverse this entry</div>'
+                                      '<div class="pla-help">Creates the exact opposite entry as a proposal in the '
+                                      "Review Queue. Nothing is posted until a named reviewer approves it, and the "
+                                      "original entry is never changed.</div>")
+                                    with gr.Row(elem_classes="pla-actionrow"):
+                                        rev_date = gr.DateTime(label="Reversal date", include_time=False, type="string",
+                                                               scale=1)
+                                        rev_by = gr.Textbox(label="Proposed by", placeholder="your name or initials",
+                                                            scale=1)
+                                        rev_reason = gr.Textbox(label="Reason (required)", scale=2)
+                                        rev_btn = gr.Button("Propose reversal", variant="primary", scale=1)
+                                    rev_msg = H()
                                 with gr.Row():
-                                    pj_reverse_btn = gr.Button("Prepare a reversing entry", scale=0, min_width=260)
+                                    pj_reverse_btn = gr.Button("Copy into the voucher instead (for a partial correction)",
+                                                               scale=0, min_width=380, size="sm")
                             pj_entry = gr.State(None)
                             with gr.Row():
                                 pj_export_btn = gr.Button("Export the full posted journal (CSV)", scale=0,
@@ -1284,6 +1312,9 @@ def build_app(services: Services) -> gr.Blocks:
         for box in (pj_search, pj_from, pj_to):
             box.change(journal_view, pj_inputs, pj_outputs, trigger_mode="always_last")
         pj_table.select(open_entry, [client], [pj_entry, pj_head, pj_lines, pj_detail])
+        rev_btn.click(propose_reversal, [client, pj_entry, rev_date, rev_by, rev_reason], [rev_msg, rev_reason]).then(
+            journal_view, pj_inputs, pj_outputs).then(refresh_queue, [client, status_filter, kind_filter], queue_outputs)
+        pj_table.select(lambda: (ui.today_iso(), ""), None, [rev_date, rev_msg])
         pj_reverse_btn.click(reverse_entry, [client, pj_entry],
                              [tabs, je_tabs, quick_msg, form_date, form_memo, line_count, *line_rows, *line_inputs])
         pj_export_btn.click(export_journal, [client], [pj_msg, pj_download])

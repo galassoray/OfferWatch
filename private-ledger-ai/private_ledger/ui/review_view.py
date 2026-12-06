@@ -96,7 +96,10 @@ def _citations(citations: list) -> list[str]:
     for c in citations or []:
         if not isinstance(c, dict):
             continue
-        if c.get("type") == "ledger":
+        if c.get("type") == "reversal_of":
+            out.append(f"- ↩ Reverses journal entry #{_cell(c.get('journal_entry_id'))} ({_cell(c.get('entry_date'))}, "
+                       f"\"{_cell(c.get('memo'))}\", {_cell(c.get('amount'))})")
+        elif c.get("type") == "ledger":
             out.append(f"- 📒 Ledger: journal entry {_cell(c.get('journal_entry_id'))}, {_cell(c.get('entry_date'))}, "
                        f"\"{_cell(c.get('memo'))}\", {_cell(c.get('amount'))}")
         else:
@@ -115,6 +118,13 @@ def proposal_summary_md(row: dict, chart: dict, ledger_line: dict | None = None,
     parts = [f"### Proposal {row['id']} · {kind} · {row['status']}",
              f"Proposed by {who(row['source'])} on {str(row['created_at'])[:16].replace('T', ' ')} UTC", "",
              _validation(validation, live=live_validation is not None), ""]
+    reversed_entry = next((c for c in json.loads(row.get("citations") or "[]")
+                           if isinstance(c, dict) and c.get("type") == "reversal_of"), None)
+    if reversed_entry:
+        parts += [f"> ↩ **Reversal of journal entry #{_cell(reversed_entry.get('journal_entry_id'))}** "
+                  f"({_cell(reversed_entry.get('entry_date'))}, \"{_cell(reversed_entry.get('memo'))}\", "
+                  f"{_cell(reversed_entry.get('amount'))}). Approving posts the opposite entry; the original entry "
+                  "stays exactly as it is. An entry can be reversed only once.", ""]
     if row["kind"] == "bank_match":
         parts += ["#### The match", *_match_table(payload, ledger_line, chart)]
     else:

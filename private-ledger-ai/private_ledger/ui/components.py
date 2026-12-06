@@ -24,6 +24,12 @@ def fmt_ts(iso: str | None, seconds: bool = False) -> str:
     return text[: 19 if seconds else 16] + " UTC"
 
 
+def today_iso() -> str:
+    from datetime import date
+
+    return date.today().isoformat()
+
+
 def plural(n: int, word: str, many: str | None = None) -> str:
     """plural(1, "entry", "entries") -> '1 entry'; plural(2, "match", "matches") -> '2 matches'."""
     return f"{n} {word if n == 1 else (many or word + 's')}"
