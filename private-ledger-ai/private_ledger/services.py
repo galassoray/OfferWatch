@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from private_ledger.agents import (anomaly_reviewer, document_summarizer, exception_drafter, journal_drafter,
-                                   month_end, reconciliation_matcher)
+                                   month_end, reconciliation_matcher, statement_processor)
 from private_ledger.config import Settings
 from private_ledger.ingest import pipeline
 from private_ledger.llm.ollama import OllamaClient, OllamaError
@@ -122,6 +122,16 @@ class Services:
 
     def month_end_notes(self, client_id: str, checklist) -> list[int]:
         return month_end.queue_notes_for_open_items(self.workspace(client_id), checklist, actor=self.actor)
+
+    def process_statement(self, client_id: str, document_id: int, account: str):
+        """End-to-end: check, extract and match, diagnose, draft missing entries (only when the extraction
+        is proven complete), report. Everything it produces is a proposal for human review."""
+        ws = self.workspace(client_id)
+        return statement_processor.process_statement(
+            ws, int(document_id), account,
+            reconcile=lambda d, a: self.reconcile(client_id, d, a),
+            suggest=lambda ex, a: self.suggest_exception_entries(client_id, ex, a),
+            actor=self.actor, chat_model=self.settings.chat_model)
 
     def reconcile(self, client_id: str, document_id: int, account: str) -> reconciliation_matcher.ReconResult:
         """Run the reconciliation-matcher agent. It can only queue bank_match proposals."""

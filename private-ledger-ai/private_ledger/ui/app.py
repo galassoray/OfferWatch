@@ -913,7 +913,10 @@ def build_app(services: Services) -> gr.Blocks:
         return (gr.Dropdown(choices=docs, value=docs[0][1] if docs else None),
                 gr.Dropdown(choices=accts, value=accts[0][1] if accts else None), hint)
 
-    def run_recon(cid, document_id, account, progress=gr.Progress()):
+    def process_recon(cid, document_id, account, progress=gr.Progress()):
+        return run_recon(cid, document_id, account, progress, end_to_end=True)
+
+    def run_recon(cid, document_id, account, progress=gr.Progress(), end_to_end: bool = False):
         hide = gr.Dataframe(value=[], visible=False)
         blank = ("", hide, "", hide, "", hide, "", hide, gr.DownloadButton(visible=False), [], "", gr.Column(visible=False),
                  gr.Accordion(visible=False), gr.DownloadButton(visible=False))
@@ -921,7 +924,28 @@ def build_app(services: Services) -> gr.Blocks:
             return (ui.banner("warning", "Choose a statement and a cash account first"), *blank)
         progress(0.15, desc="Reading the statement and comparing it with posted cash entries "
                             "(PDF statements are read by the local model and can take a minute)…")
-        r = services.reconcile(cid, int(document_id), account)
+        steps_html = ""
+        if end_to_end:
+            progress(0.1, desc="Processing the statement end to end: matching, diagnosing exceptions and drafting "
+                               "entries for lines missing from the books (can take a few minutes)…")
+            pr = services.process_statement(cid, int(document_id), account)
+            icon = {"done": "✅", "skipped": "⏭️", "refused": "⛔", "failed": "❌"}
+            items = [f"{icon.get(st.status, '')} {st.name}: {st.detail}" for st in pr.steps]
+            if pr.suggestions is not None:
+                for o in pr.suggestions.outcomes:
+                    if o.status in ("declined", "error"):
+                        why, _ = agent_view.explain_decline(o.message, getattr(o.result, "errors", []))
+                        items.append(f"Not drafted: {o.exception.get('date')} {o.exception.get('description', '')} "
+                                     f"{o.exception.get('amount')}. {why}")
+            kind = {"completed": "success", "refused": "warning"}.get(pr.status, "danger")
+            steps_html = ui.banner(kind, "Statement processed end to end" if pr.status == "completed" else
+                                   "The statement was not processed", pr.message + audit_note(cid, "agent.run"),
+                                   items=items)
+            if pr.recon is None or pr.status != "completed":
+                return (steps_html, *blank)
+            r = pr.recon
+        else:
+            r = services.reconcile(cid, int(document_id), account)
         trail = audit_note(cid, "agent.run")
         if r.status != "completed":
             kind = "info" if r.status == "declined" else "danger"
@@ -970,7 +994,7 @@ def build_app(services: Services) -> gr.Blocks:
         pdf = recon_report.export_pdf(ws_of(cid), r, services.actor, dl_dir)
         details.append(f"Workpaper saved in this client's folder as CSV and PDF; each file's SHA-256 is recorded in "
                        f"the audit trail.{audit_note(cid, 'reconciliation.report_saved')}")
-        msg = card + ui.banner("info", "Notes", items=details)
+        msg = steps_html + card + ui.banner("info", "Notes", items=details)
         props = [[p["proposal_id"], p["date"], p["description"], p["amount"],
                   (", ".join(f"#{e}" for e in p["journal_entry_ids"]) + f" (split: {p['split']})")
                   if p.get("split") else f"#{p['journal_entry_id']}"] for p in r.proposals]
@@ -1489,6 +1513,7 @@ def build_app(services: Services) -> gr.Blocks:
                         recon_doc = gr.Dropdown(label="Bank statement", choices=[], scale=3)
                         recon_acct = gr.Dropdown(label="Cash account", choices=[], scale=2)
                         recon_btn = gr.Button("Run matching", variant="primary", scale=1)
+                        recon_all_btn = gr.Button("Process end to end", variant="secondary", scale=1)
                     recon_msg = H(ui.empty_state("No reconciliation run yet",
                                                        "Choose a statement and a cash account, then click Run matching."))
                     with gr.Row():
@@ -1809,6 +1834,8 @@ def build_app(services: Services) -> gr.Blocks:
         rm_table.select(pick_match, None, [rm_pick, rm_panel, rm_card])
         rm_btn.click(request_unmatch, [client, rm_pick, rm_reason, rm_by], [rm_msg, rm_reason]).then(
             lambda c: q.match_rows(ws_of(c)) if c else [], [client], [rm_table]).then(
+            refresh_queue, [client, status_filter, kind_filter], queue_outputs)
+        recon_all_btn.click(process_recon, [client, recon_doc, recon_acct], recon_clear).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)
         recon_btn.click(run_recon, [client, recon_doc, recon_acct], recon_clear).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)

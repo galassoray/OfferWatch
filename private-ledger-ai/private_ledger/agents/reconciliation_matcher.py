@@ -125,6 +125,7 @@ class ReconResult:
     period_start: str = ""
     period_end: str = ""
     undone: int = 0                              # earlier matches on this statement undone through the queue
+    complete_verified: bool = False              # every statement line was read and proven (CSV, or balances agree)
 
 
 def _money(cents: int) -> str:
@@ -472,6 +473,9 @@ def _run(ws: Workspace, document_id: int, account: str, complete: CompleteFn) ->
                              f"{_money(diff)}; check the statement.")
     else:
         lines, problems, completeness, balances = llm_statement_lines(sources, complete)
+    complete_verified = not problems and (
+        ("every row was read deterministically" in completeness and "WARNING" not in completeness)
+        or "Extraction looks complete" in completeness)
     if not lines and not problems:
         return ReconResult("declined", f"No transaction lines were found in '{doc['original_name']}'.",
                            completeness=completeness)
@@ -614,7 +618,7 @@ def _run(ws: Workspace, document_id: int, account: str, complete: CompleteFn) ->
     return ReconResult("completed", msg, proposals, exceptions, outstanding, claimed, len(lines), completeness, book,
                        already, document_name=doc["original_name"], statement_opening_cents=balances[0],
                        statement_closing_cents=balances[1], period_start=first_day or "", period_end=last_day or "",
-                       undone=undone)
+                       undone=undone, complete_verified=complete_verified)
 
 
 def _record_run(ws: Workspace, actor: str, document_id: int, account: str, result: ReconResult, chat_model: str) -> None:
@@ -634,6 +638,7 @@ def _record_run(ws: Workspace, actor: str, document_id: int, account: str, resul
                 "exceptions": result.exceptions[:100],
                 "outstanding": result.outstanding[:100],
                 "completeness": result.completeness,
+                "complete_verified": result.complete_verified,
                 "period_start": result.period_start, "period_end": result.period_end,
                 "statement_closing_cents": result.statement_closing_cents,
                 "book_balance_cents": result.book_balance_cents,

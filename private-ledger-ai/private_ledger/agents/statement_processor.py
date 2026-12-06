@@ -1,0 +1,165 @@
+"""Statement processor: "Process this bank statement end-to-end" in one user-triggered run.
+
+Steps, each through an existing propose-only agent:
+
+1. **Check the document** - it must be an indexed document of this client that reads like a bank
+   statement (deterministic keyword check; a CSV with a balance column qualifies). Anything else
+   is refused before any model call.
+2. **Extract and match** - the reconciliation matcher reads every line (CSV in code; PDF by the local
+   model, every line verified against the cited text), matches one-to-one and unique splits in
+   code, and queues ``bank_match`` / ``bank_match_group`` proposals.
+3. **Diagnose** - every unmatched line is explained from the books (wrong side, timing, other
+   account, possible duplicate charge, transposed digits, ambiguous, unverifiable, or missing).
+4. **Draft entries** - ONLY if step 2 proved the extraction complete (CSV read in code, or a PDF
+   whose opening balance + lines = closing balance): the exception drafter queues one journal
+   proposal per line that is missing from the books, each through the journal drafter's checks
+   (validator, evidence, duplicates, statement-line rule). Otherwise drafting is skipped and the
+   reason is reported: a misread PDF must never become booked entries.
+5. **Report** - what was proposed, what was skipped and why, and what to do next.
+
+What it refuses to do (by construction, and proven by tests):
+* approve, reject, post, record or undo a match, lock a period, or change any posted record: it
+  only calls agents that enqueue, and it receives no writer;
+* propose a match for an entry it drafted in the same run (that entry is not posted yet): after the
+  reviewer approves the entries, running it again proposes those matches;
+* draft for an exception that points at an existing entry, or for an unverifiable or ambiguous line;
+* draft at all when the statement extraction is not proven complete;
+* draft more than ``exception_drafter.MAX_LINES`` lines in one run.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from private_ledger.agents.document_summarizer import keyword_type
+from private_ledger.controls import audit
+from private_ledger.db import transaction
+from private_ledger.rag.answer import document_sources
+from private_ledger.workspaces import Workspace
+
+AGENT_NAME = "statement-processor"
+STATEMENT_TYPES = {"bank_statement", "credit_card_statement"}
+
+
+@dataclass
+class Step:
+    name: str
+    status: str            # done | skipped | refused | failed
+    detail: str
+
+
+@dataclass
+class ProcessResult:
+    status: str            # completed | refused | error
+    message: str
+    steps: list[Step] = field(default_factory=list)
+    recon: object = None                    # ReconResult
+    suggestions: object = None              # exception_drafter.SuggestResult
+    match_proposal_ids: list[int] = field(default_factory=list)
+    entry_proposal_ids: list[int] = field(default_factory=list)
+
+    @property
+    def proposal_ids(self) -> list[int]:
+        return self.match_proposal_ids + self.entry_proposal_ids
+
+
+def check_statement(ws: Workspace, document_id: int) -> tuple[bool, str]:
+    """Deterministic: is this an indexed document of this client that reads like a bank statement?"""
+    sources = document_sources(ws, int(document_id))
+    if not sources:
+        return False, "the document is not an indexed document of this client"
+    text = "\n".join(s.text for s in sources[:6])
+    is_csv_balance = sources[0].text.startswith("Columns: ") and "balance" in sources[0].text[:300].lower()
+    kind = keyword_type(text, is_csv_balance)
+    if kind in STATEMENT_TYPES:
+        return True, f"'{sources[0].document}' reads like a {kind.replace('_', ' ')}"
+    if kind is None and sources[0].text.startswith("Columns: "):
+        return True, f"'{sources[0].document}' is a CSV export; it will be read as a statement"
+    found = f"it reads like {kind.replace('_', ' ')}" if kind else "it shows no statement markers (period, balances)"
+    return False, f"'{sources[0].document}' does not look like a bank statement: {found}"
+
+
+def process_statement(ws: Workspace, document_id: int, account: str, *, reconcile: Callable, suggest: Callable,
+                      actor: str, chat_model: str) -> ProcessResult:
+    """``reconcile(document_id, account) -> ReconResult``; ``suggest(exceptions, account) -> SuggestResult``."""
+    res = ProcessResult("completed", "")
+    try:
+        ok, why = check_statement(ws, document_id)
+        res.steps.append(Step("Check the document", "done" if ok else "refused", why))
+        if not ok:
+            res.status, res.message = "refused", f"Not processed: {why}."
+            return _finish(ws, actor, document_id, account, res, chat_model)
+
+        r = reconcile(document_id, account)
+        res.recon = r
+        if r.status != "completed":
+            res.steps.append(Step("Extract and match", "failed" if r.status == "error" else "refused", r.message))
+            res.status, res.message = ("error" if r.status == "error" else "refused"), r.message
+            return _finish(ws, actor, document_id, account, res, chat_model)
+        res.match_proposal_ids = sorted({p["proposal_id"] for p in r.proposals})
+        n_split = len({p["proposal_id"] for p in r.proposals if p.get("split")})
+        res.steps.append(Step("Extract and match", "done",
+                              f"{r.statement_lines} statement line(s) read; {len(res.match_proposal_ids)} match "
+                              f"proposal(s) queued ({n_split} split); {r.already_claimed} already matched or waiting. "
+                              f"{r.completeness}"))
+
+        cats: dict[str, int] = {}
+        for e in r.exceptions:
+            cats[e.get("category", "other")] = cats.get(e.get("category", "other"), 0) + 1
+        missing = cats.get("not_in_books", 0)
+        res.steps.append(Step("Diagnose exceptions", "done",
+                              f"{len(r.exceptions)} exception(s): " + (", ".join(f"{n} {c.replace('_', ' ')}"
+                                                                                for c, n in sorted(cats.items()))
+                                                                      or "none") + "."))
+
+        if not missing:
+            res.steps.append(Step("Draft missing entries", "skipped", "No statement line is missing from the books."))
+        elif not r.complete_verified:
+            res.steps.append(Step("Draft missing entries", "refused",
+                                  "The statement extraction is not proven complete (" + r.completeness + "). Entries "
+                                  "are only drafted from a statement read in full; use the exceptions table to draft "
+                                  "them one by one after checking the statement."))
+        else:
+            out = suggest(r.exceptions, account)
+            res.suggestions = out
+            res.entry_proposal_ids = out.proposal_ids
+            declined = [o for o in out.outcomes if o.status in ("declined", "error")]
+            res.steps.append(Step("Draft missing entries", "done",
+                                  f"{len(res.entry_proposal_ids)} journal proposal(s) queued for {missing} missing "
+                                  f"line(s)" + (f"; {len(declined)} not drafted (see the list)" if declined else "")
+                                  + ". Lines pointing at existing entries were not drafted, so nothing is counted twice."))
+        nxt = []
+        if res.match_proposal_ids:
+            nxt.append("approve or reject the match proposals")
+        if res.entry_proposal_ids:
+            nxt.append("approve or reject the drafted entries, then run this again so the new entries are matched")
+        other = len(r.exceptions) - missing
+        if other:
+            nxt.append(f"correct the {other} exception(s) that point at existing entries")
+        res.steps.append(Step("Next steps", "done", ("In the Review Queue: " + "; ".join(nxt) + ".") if nxt else
+                              "Nothing is waiting: the statement is fully matched."))
+        res.message = (f"Processed '{r.document_name}': {len(res.match_proposal_ids)} match proposal(s) and "
+                       f"{len(res.entry_proposal_ids)} journal proposal(s) queued for review. Nothing was approved, "
+                       "posted or matched.")
+    except Exception as exc:
+        res.status, res.message = "error", f"Processing failed: {exc}"
+        res.steps.append(Step("Stopped", "failed", str(exc)))
+    return _finish(ws, actor, document_id, account, res, chat_model)
+
+
+def _finish(ws, actor, document_id, account, res: ProcessResult, chat_model) -> ProcessResult:
+    conn = ws.connect()
+    try:
+        with transaction(conn):
+            audit.record(conn, actor, "agent.run", f"agent:{AGENT_NAME}", {
+                "instruction": f"Process statement document #{document_id} end-to-end against account {account}",
+                "outcome": {"completed": "proposed" if res.proposal_ids else "completed"}.get(res.status, res.status),
+                "message": res.message[:500], "proposal_ids": res.proposal_ids,
+                "match_proposal_ids": res.match_proposal_ids, "entry_proposal_ids": res.entry_proposal_ids,
+                "sources": [f"document:{document_id}"], "document_id": document_id, "exceptions": [],
+                "steps": [{"name": s.name, "status": s.status, "detail": s.detail[:300]} for s in res.steps],
+                "chat_model": chat_model})
+    finally:
+        conn.close()
+    return res
