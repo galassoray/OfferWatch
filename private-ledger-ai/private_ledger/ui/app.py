@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 import gradio as gr
@@ -194,7 +195,7 @@ def build_app(services: Services) -> gr.Blocks:
 
     def gates(cid):
         has = bool(cid)
-        return [gr.HTML(visible=not has) for _ in range(6)] + [gr.Column(visible=has) for _ in range(6)]
+        return [gr.HTML(visible=not has) for _ in range(7)] + [gr.Column(visible=has) for _ in range(7)]
 
     # ================================================================ documents
     def docs_view(cid):
@@ -450,6 +451,85 @@ def build_app(services: Services) -> gr.Blocks:
                                                          "Index it first (Maintenance below).")
         return (doc_id, name), gr.Row(visible=True), f'<div class="pla-help">Selected: <b>{ui.esc(name)}</b></div>'
 
+    def summary_card(cid, doc_id):
+        from private_ledger.agents.document_summarizer import TYPE_LABELS, latest_summaries
+        sm = latest_summaries(ws_of(cid)).get(doc_id) if cid and doc_id else None
+        if not sm:
+            return ""
+        facts = [f"{f['label']}: {f['value']} ({f['locator']})" for f in sm.get("facts", [])]
+        return ui.banner("info", f"{TYPE_LABELS.get(sm.get('doc_type'), sm.get('doc_type'))} · type "
+                         f"{sm.get('type_check', '')}", f"{sm.get('summary', '')} (summarized {ui.fmt_ts(sm['ts'])}; "
+                         "every fact below was found in the document text)", items=facts or None)
+
+    def summarize_doc(cid, pick, progress=gr.Progress()):
+        if not cid or not pick:
+            return ui.banner("warning", "Click a document in the list first"), gr.skip()
+        progress(0.2, desc="Reading the document with the local model…")
+        r = services.summarize_document(cid, pick[0])
+        if r.status == "summarized":
+            return summary_card(cid, pick[0]) + ui.banner("success", r.message, "Saved as an audit note."
+                                                          + audit_note(cid, "document.summarized")), q.doc_rows(ws_of(cid))
+        kind = "danger" if r.status == "error" else "info"
+        return ui.banner(kind, "No summary saved", r.message + " Nothing was stored.") , gr.skip()
+
+    def build_month_end(cid, month, progress=gr.Progress()):
+        if not cid:
+            return "", gr.Dataframe(visible=False), None, "", gr.DownloadButton(visible=False)
+        if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", (month or "").strip()):
+            return (ui.banner("warning", "Enter the month as YYYY-MM, e.g. 2026-03"), gr.Dataframe(visible=False), None,
+                    "", gr.DownloadButton(visible=False))
+        cl = services.month_end_checklist(cid, month.strip())
+        icon = {"done": "✅ Done", "open": "⬜ Open", "attention": "⚠️ Needs attention"}
+        where = {"review": "Review Queue", "recon": "Bank Reconciliation", "audit": "Audit & Controls",
+                 "docs": "Documents", "journal": "Journal Entries"}
+        rows = [[icon[i.status], i.title, i.detail, where.get(i.where, "")] for i in cl.items]
+        n_att, n_open = len(cl.by_status("attention")), len(cl.by_status("open"))
+        kind = "warning" if n_att else "info" if n_open else "success"
+        head = ui.banner(kind, f"{cl.month}: {len(cl.by_status('done'))} done · {n_open} open · {n_att} need attention",
+                         "Built from the books as they are now (read-only)." + audit_note(cid, "agent.run"))
+        return head, gr.Dataframe(value=rows, visible=True), cl, "", gr.DownloadButton(visible=False)
+
+    def export_month_end(cid, cl):
+        if not cid or cl is None:
+            return ui.banner("warning", "Build the checklist first"), gr.DownloadButton(visible=False)
+        from private_ledger.reports import month_end as month_end_report
+        out = month_end_report.export_csv(ws_of(cid), cl, services.actor, services.settings.upload_tmp_dir / "reports",
+                                          audit.utc_now())
+        return (ui.banner("success", "Checklist exported", f"Saved as {out.saved.name}; SHA-256 {out.sha256[:16]}… "
+                          f"recorded in audit event #{out.audit_seq}."), gr.DownloadButton(value=str(out.download),
+                                                                                         visible=True))
+
+    def month_end_notes(cid, cl):
+        if not cid or cl is None:
+            return ui.banner("warning", "Build the checklist first")
+        if not cl.by_status("attention"):
+            return ui.banner("info", "Nothing needs attention", "No review notes were raised.")
+        ids = services.month_end_notes(cid, cl)
+        if not ids:
+            return ui.banner("info", "Already raised", "Every item needing attention already has a review note.")
+        return ui.banner("success", f"{ui.plural(len(ids), 'review note')} raised in the Review Queue",
+                         "Acknowledge or dismiss each one there. Nothing in the books changed."
+                         + audit_note(cid, "agent.run"))
+
+    def review_books(cid, date_from, date_to, progress=gr.Progress()):
+        if not cid:
+            return ui.banner("warning", "Select a client first"), gr.Dataframe(visible=False)
+        f = str(date_from)[:10] if date_from else None
+        t = str(date_to)[:10] if date_to else None
+        r = services.review_anomalies(cid, f, t)
+        if r.status == "error":
+            return ui.banner("danger", "The review failed", r.message), gr.Dataframe(visible=False)
+        sev = {"high": "🔴 High", "medium": "🟡 Medium", "low": "⚪ Low"}
+        rows = [[sev[x.severity], x.title, ", ".join(f"#{e}" for e in x.entry_ids),
+                 (f"Review note #{x.proposal_id}" + (f"; reversal #{x.correction_id}" if x.correction_id else "")
+                  if x.status == "queued" else "Already raised"), x.suggested_action] for x in r.findings]
+        if not rows:
+            return (ui.banner("success", "No findings", "Every rule passed for these dates." + audit_note(cid, "agent.run")),
+                    gr.Dataframe(visible=False))
+        return (ui.banner("warning" if r.proposal_ids else "info", r.message,
+                          "Open the Review Queue (type: Review notes) to acknowledge or dismiss each finding."
+                          + audit_note(cid, "agent.run")), gr.Dataframe(value=rows, visible=True))
+
     def doc_to_drafter(cid, pick):
         if not cid or not pick:
             return gr.skip(), gr.skip(), gr.skip(), gr.skip(), gr.skip(), gr.skip(), gr.skip()
@@ -569,6 +649,10 @@ def build_app(services: Services) -> gr.Blocks:
             return ui.banner("success", f"Proposal #{d.proposal_id} approved: split match #{d.group_id} recorded",
                              "The statement and ledger lines are now linked; both sides total the same. No journal "
                              f"entry was created or changed. Approved by {who}.")
+        if d.status == "approved" and d.note_acknowledged:
+            return ui.banner("success", f"Review note #{d.proposal_id} acknowledged",
+                             f"Recorded with your name ({who}). The books did not change; make any correction as a "
+                             "separate proposal.")
         if d.status == "approved" and d.void_id:
             return ui.banner("success", f"Proposal #{d.proposal_id} approved: the match was undone",
                              "Its lines are open for matching again. The match stays in the history with the reason "
@@ -1171,8 +1255,10 @@ def build_app(services: Services) -> gr.Blocks:
                                               show_label=False, visible=False)
                     with gr.Row(visible=False, elem_classes="pla-actionrow") as doc_actions:
                         doc_pick_msg = H()
+                        doc_sum_btn = gr.Button("Summarize and classify", scale=0, min_width=220)
                         doc_draft_btn = gr.Button("Draft entries from this document", variant="secondary", scale=0,
                                                   min_width=300)
+                    doc_card = H()
                     doc_pick = gr.State(None)
                     with gr.Accordion("Maintenance", open=False):
                         H('<div class="pla-help">Use these only if documents show "Waiting for AI" or you '
@@ -1454,6 +1540,45 @@ def build_app(services: Services) -> gr.Blocks:
                         rm_msg = H()
                         rm_pick = gr.State(None)
 
+            # ---------------------------------------------------------------- Close & Review
+            with gr.Tab("Close & Review", id="close") as close_tab:
+                cl_gate = H(NO_CLIENT)
+                with gr.Column(visible=False) as cl_body:
+                    H(ui.page_title("Close & Review", "The month-end checklist and an automatic review of the books. "
+                                    "These agents only list items or raise review notes in the Review Queue; nothing "
+                                    "in the books changes until a named reviewer acts."))
+                    with gr.Tabs():
+                        with gr.Tab("Month-end checklist"):
+                            with gr.Row(equal_height=True):
+                                me_month = gr.Textbox(label="Month (YYYY-MM)", value=ui.last_month(), scale=1)
+                                me_btn = gr.Button("Build checklist", variant="primary", scale=1)
+                                me_export = gr.Button("Export CSV", scale=1)
+                                me_notes_btn = gr.Button("Raise review notes for items needing attention", scale=2)
+                            me_summary = H()
+                            me_table = gr.Dataframe(headers=["Status", "Item", "Detail", "Where to fix it"], value=[],
+                                                    interactive=False, wrap=True, show_label=False, visible=False,
+                                                    column_widths=["14%", "26%", "46%", "14%"])
+                            me_msg = H()
+                            me_dl = gr.DownloadButton("Download checklist (CSV)", visible=False)
+                            me_state = gr.State(None)
+                        with gr.Tab("Anomaly review"):
+                            H('<div class="pla-help">Checks posted entries and documents with fixed rules: duplicate '
+                              "entries, postings into a period that had been closed, negative cash at a month end, "
+                              "uncategorized/suspense postings, large manual entries without a document, round "
+                              "amounts, revenue debited or expenses credited, future dates, and documents nothing "
+                              "cites. Each finding becomes a <b>review note</b> in the Review Queue (acknowledge or "
+                              "dismiss it); an exact duplicate also gets a proposed reversal. Findings already raised "
+                              "are not repeated. No AI model is used, so the same books give the same findings.</div>")
+                            with gr.Row(equal_height=True):
+                                an_from = gr.DateTime(label="From (optional)", include_time=False, type="string")
+                                an_to = gr.DateTime(label="To (optional)", include_time=False, type="string")
+                                an_btn = gr.Button("Review the books", variant="primary")
+                            an_msg = H()
+                            an_table = gr.Dataframe(headers=["Severity", "Finding", "Entries", "Review Queue",
+                                                             "Suggested action"], value=[], interactive=False,
+                                                    wrap=True, show_label=False, visible=False,
+                                                    column_widths=["9%", "34%", "10%", "17%", "30%"])
+
             # ---------------------------------------------------------------- Audit & Controls
             with gr.Tab("Audit & Controls", id="audit") as audit_tab:
                 au_gate = H(NO_CLIENT)
@@ -1468,6 +1593,13 @@ def build_app(services: Services) -> gr.Blocks:
                             verify_msg = H()
                             audit_table = gr.Dataframe(headers=q.AUDIT_HEADERS, value=[], interactive=False,
                                                        wrap=True, show_label=False)
+                        with gr.Tab("Agent activity"):
+                            H('<div class="pla-help">Every AI agent run in this workspace, newest first: what it was '
+                              "asked, what it read, what it proposed, or why it declined. Agents can only propose; "
+                              "the Review Queue shows what was decided.</div>")
+                            agent_table = gr.Dataframe(headers=q.AGENT_HEADERS, value=[], interactive=False, wrap=True,
+                                                       show_label=False,
+                                                       column_widths=["11%", "12%", "9%", "24%", "10%", "10%", "24%"])
                         with gr.Tab("Period lock"):
                             lock_status = H()
                             with gr.Row():
@@ -1538,8 +1670,8 @@ def build_app(services: Services) -> gr.Blocks:
 
         refresh_queue = lambda c, st, k: queue_view(c, st, k)  # noqa: E731
         home_outputs = [home_title, home_kpis, next_html, next_btn, next_target, activity, welcome_col, dash_col]
-        gate_outputs = [docs_gate, ask_gate, je_gate, rq_gate, rc_gate, au_gate,
-                        docs_body, ask_body, je_body, rq_body, rc_body, au_body]
+        gate_outputs = [docs_gate, ask_gate, je_gate, rq_gate, rc_gate, au_gate, cl_gate,
+                        docs_body, ask_body, je_body, rq_body, rc_body, au_body, cl_body]
         queue_outputs = [workload, queue_table, queue_empty, review_tab, batch_select, batch_acc]
         recon_clear = [recon_msg, m_title, m_table, e_title, e_table, o_title, o_table, m_none, p_table, recon_dl,
                        exc_state, acct_state, exc_panel, p_acc, recon_pdf]
@@ -1692,7 +1824,21 @@ def build_app(services: Services) -> gr.Blocks:
         agent_clear_ctx.click(lambda: (None, "", gr.Button(visible=False)), None, [agent_line, agent_ctx, agent_clear_ctx])
         agent_doc.change(lambda d, line: (None, "", gr.Button(visible=False)) if d else (gr.skip(),) * 3,
                          [agent_doc, agent_line], [agent_line, agent_ctx, agent_clear_ctx])
-        docs_table.select(pick_document, None, [doc_pick, doc_actions, doc_pick_msg])
+        docs_table.select(pick_document, None, [doc_pick, doc_actions, doc_pick_msg]).then(
+            lambda c, pk: summary_card(c, pk[0] if pk else None), [client, doc_pick], [doc_card])
+        doc_sum_btn.click(summarize_doc, [client, doc_pick], [doc_card, docs_table])
+        me_btn.click(build_month_end, [client, me_month], [me_summary, me_table, me_state, me_msg, me_dl])
+        me_export.click(export_month_end, [client, me_state], [me_msg, me_dl])
+        me_notes_btn.click(month_end_notes, [client, me_state], [me_msg]).then(
+            refresh_queue, [client, status_filter, kind_filter], queue_outputs)
+        an_btn.click(review_books, [client, an_from, an_to], [an_msg, an_table]).then(
+            refresh_queue, [client, status_filter, kind_filter], queue_outputs)
+        close_tab.select(lambda c, m: build_month_end(c, m), [client, me_month],
+                         [me_summary, me_table, me_state, me_msg, me_dl])
+        client.change(lambda: ("", gr.Dataframe(visible=False), None, "", gr.DownloadButton(visible=False), "",
+                               gr.Dataframe(visible=False), ""), None,
+                      [me_summary, me_table, me_state, me_msg, me_dl, an_msg, an_table, doc_card])
+        audit_tab.select(lambda c: q.agent_activity_rows(ws_of(c)) if c else [], [client], [agent_table])
         doc_draft_btn.click(doc_to_drafter, [client, doc_pick],
                             [tabs, je_tabs, agent_doc, agent_task, agent_line, agent_ctx, agent_clear_ctx])
         client.change(lambda c: (drafter_docs(c), None, "", gr.Button(visible=False), None, gr.Row(visible=False)),

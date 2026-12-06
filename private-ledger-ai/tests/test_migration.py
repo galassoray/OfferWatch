@@ -50,7 +50,7 @@ def v1_workspace(settings):
 def test_v1_database_is_backed_up_and_migrated(v1_workspace):
     ws, posted, pending, v1_triggers = v1_workspace
     conn = ws.connect()  # triggers the migration
-    assert db.schema_version(conn) == db.SCHEMA_VERSION == 5
+    assert db.schema_version(conn) == db.SCHEMA_VERSION == 6
     backups = list(ws.root.glob("client.sqlite3.v1-backup-*"))
     assert len(backups) == 1
     with sqlite3.connect(backups[0]) as b:

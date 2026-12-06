@@ -24,6 +24,13 @@ def fmt_ts(iso: str | None, seconds: bool = False) -> str:
     return text[: 19 if seconds else 16] + " UTC"
 
 
+def last_month(today: str | None = None) -> str:
+    """'YYYY-MM' of the month before today (the month usually being closed)."""
+    from datetime import date, timedelta
+    t = date.fromisoformat(today) if today else date.today()
+    return (t.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+
+
 def today_iso() -> str:
     from datetime import date
 
@@ -183,7 +190,8 @@ def describe_event(action: str, target: str, details_json: str) -> str:
         return "Answered a question from the documents"
     if action == "proposal.queued":
         what = {"bank_match": "bank match", "bank_match_group": "split bank match",
-                "bank_unmatch": "request to undo a bank match"}.get(d.get("kind"), "journal entry")
+                "bank_unmatch": "request to undo a bank match", "review_note": "review note"}.get(d.get("kind"),
+                                                                                         "journal entry")
         return f"Proposal #{num} ({what}) added to the review queue"
     if action == "proposal.approved":
         return f"Approved proposal #{num}"
@@ -229,9 +237,19 @@ def describe_event(action: str, target: str, details_json: str) -> str:
         if d.get("proposal_id"):
             return f"AI agent {agent} drafted proposal #{d['proposal_id']} for review ({outcome})"
         if "proposal_ids" in d:
-            return (f"AI agent {agent} ran ({outcome}): {plural(len(d.get('proposal_ids') or []), 'match proposal')} "
-                    f"queued, {plural(len(d.get('exceptions') or []), 'exception')}")
+            n = len(d.get("proposal_ids") or [])
+            if agent == "reconciliation-matcher":
+                return (f"AI agent {agent} ran ({outcome}): {plural(n, 'match proposal')} queued, "
+                        f"{plural(len(d.get('exceptions') or []), 'exception')}")
+            return f"AI agent {agent} ran ({outcome}): {plural(n, 'proposal')} queued"
         return f"AI agent {agent} ran ({outcome}); nothing was queued"
+    if action == "document.summarized":
+        return f"Summarized document {num} as {str(d.get('doc_type', '?')).replace('_', ' ')} (verified citations)"
+    if action == "month_end.exported":
+        return (f"Exported the {d.get('month', '')} month-end checklist ({d.get('attention', 0)} need attention, "
+                f"checksum {str(d.get('sha256', ''))[:12]})")
+    if action == "review_note.acknowledged":
+        return f"Acknowledged review note #{num} ({d.get('severity', '?')}): {d.get('title', '')}"
     if action == "audit.anchored":
         return (f"Recorded an audit checkpoint for client {num}: event #{d.get('seq', '?')}"
                 + (f" ({d['reason']})" if d.get("reason") else ""))

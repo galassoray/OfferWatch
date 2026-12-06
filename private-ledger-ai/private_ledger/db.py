@@ -21,17 +21,18 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 # The proposals table and its triggers are shared by fresh databases and the
 # v1 -> v2 migration so the trigger text is identical in both.
 # v2 change: kind also allows 'bank_match' (reconciliation proposals).
 # v5 change: kind also allows 'bank_match_group' (split matches) and 'bank_unmatch'.
+# v6 change: kind also allows 'review_note' (a finding for a reviewer; never changes the books).
 PROPOSALS_TABLE = """CREATE TABLE IF NOT EXISTS proposals (
     id            INTEGER PRIMARY KEY,
     created_at    TEXT NOT NULL,
     source        TEXT NOT NULL,      -- 'agent:<name>' or 'user:<name>'
-    kind          TEXT NOT NULL CHECK (kind IN ('journal_entry','bank_match','bank_match_group','bank_unmatch')),
+    kind          TEXT NOT NULL CHECK (kind IN ('journal_entry','bank_match','bank_match_group','bank_unmatch','review_note')),
     payload       TEXT NOT NULL,      -- JSON, exactly as proposed (immutable)
     rationale     TEXT NOT NULL DEFAULT '',
     citations     TEXT NOT NULL DEFAULT '[]',
@@ -467,7 +468,16 @@ def _v4_to_v5(conn: sqlite3.Connection) -> None:
         conn.execute(stmt)
 
 
-_STEPS = {1: _v1_to_v2, 2: _v2_to_v3, 3: _v3_to_v4, 4: _v4_to_v5}
+def _v5_to_v6(conn: sqlite3.Connection) -> None:
+    """Allow the 'review_note' kind. Only the proposals CHECK changes (same rebuild as v5); no table
+    or trigger is added or relaxed: posting and matching triggers already require their own kinds."""
+    before = conn.execute("SELECT COUNT(*) FROM proposals").fetchone()[0]
+    _rebuild_proposals(conn)
+    if conn.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] != before:
+        raise RuntimeError("proposal count changed during the v6 rebuild")
+
+
+_STEPS = {1: _v1_to_v2, 2: _v2_to_v3, 3: _v3_to_v4, 4: _v4_to_v5, 5: _v5_to_v6}
 
 
 def migrate_client_db(path: Path, actor: str = "system") -> Path | None:

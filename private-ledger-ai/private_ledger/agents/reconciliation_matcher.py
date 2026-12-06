@@ -421,6 +421,7 @@ def find_split_matches(lines: list[StatementLine], ledger: list[CashLine], windo
 
 def _exception_row(ln: StatementLine, reason: str) -> dict:
     return {"date": ln.date, "description": ln.description, "amount": _money(ln.cents), "reason": reason,
+            "line_ref": ln.line_ref,
             "locator": ln.line_ref if ln.line_ref.startswith("row") else ln.source.label,
             "document": ln.source.document, "chunk_id": ln.source.chunk_id}
 
@@ -621,6 +622,8 @@ def _record_run(ws: Workspace, actor: str, document_id: int, account: str, resul
     try:
         with transaction(conn):
             audit.record(conn, actor, "agent.run", f"agent:{AGENT_NAME}", {
+                "instruction": f"Match statement '{result.document_name or document_id}' against account {account}",
+                "source_labels": [result.document_name] if result.document_name else [],
                 "document_id": document_id,
                 "account": account,
                 "outcome": result.status,
@@ -630,6 +633,9 @@ def _record_run(ws: Workspace, actor: str, document_id: int, account: str, resul
                 "exceptions": result.exceptions[:100],
                 "outstanding": result.outstanding[:100],
                 "completeness": result.completeness,
+                "period_start": result.period_start, "period_end": result.period_end,
+                "statement_closing_cents": result.statement_closing_cents,
+                "book_balance_cents": result.book_balance_cents,
                 "chat_model": chat_model,
             })
     finally:

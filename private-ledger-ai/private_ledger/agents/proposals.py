@@ -68,3 +68,21 @@ def submit_bank_match_proposal(
         )
     finally:
         conn.close()
+
+
+def submit_review_note(
+    ws: Workspace,
+    agent_name: str,
+    payload: dict,
+    rationale: str,
+    citations: list[dict] | None = None,
+) -> int:
+    """Queue a finding for a reviewer to acknowledge or dismiss. It never changes the books."""
+    if not AGENT_NAME_RE.fullmatch(agent_name):
+        raise ValueError("agent_name must be lowercase letters, digits, '-' or '_'")
+    conn = ws.connect()
+    try:
+        return review_queue.enqueue(conn, source=f"agent:{agent_name}", kind="review_note", payload=payload,
+                                    rationale=rationale, citations=citations or [])
+    finally:
+        conn.close()

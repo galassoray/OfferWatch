@@ -404,7 +404,7 @@ def test_v4_database_upgrades_to_v5_keeping_every_proposal_and_trigger(settings)
     conn.close()
 
     conn = ws.connect()
-    assert db.schema_version(conn) == db.SCHEMA_VERSION == 5
+    assert db.schema_version(conn) == db.SCHEMA_VERSION == 6
     assert [tuple(r) for r in conn.execute("SELECT * FROM proposals ORDER BY id")] == rows
     after = norm(conn)
     assert {k: after[k] for k in before} == before

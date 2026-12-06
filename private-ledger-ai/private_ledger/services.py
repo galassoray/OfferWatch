@@ -9,7 +9,8 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from private_ledger.agents import exception_drafter, journal_drafter, reconciliation_matcher
+from private_ledger.agents import (anomaly_reviewer, document_summarizer, exception_drafter, journal_drafter,
+                                   month_end, reconciliation_matcher)
 from private_ledger.config import Settings
 from private_ledger.ingest import pipeline
 from private_ledger.llm.ollama import OllamaClient, OllamaError
@@ -104,6 +105,23 @@ class Services:
 
         return exception_drafter.suggest_entries_for_exceptions(ws, exceptions, account, draft=draft, actor=self.actor,
                                                                 chat_model=self.settings.chat_model)
+
+    def review_anomalies(self, client_id: str, date_from: str | None = None, date_to: str | None = None):
+        """Run the anomaly reviewer. It only queues review notes (and reversals of exact duplicates)."""
+        return anomaly_reviewer.run_anomaly_review(self.workspace(client_id), actor=self.actor,
+                                                   date_from=date_from, date_to=date_to)
+
+    def summarize_document(self, client_id: str, document_id: int):
+        """Summarize and classify one document (verified citations and facts; audit note only)."""
+        return document_summarizer.run_document_summarizer(self.workspace(client_id), int(document_id),
+                                                           complete=self._complete_fn,
+                                                           chat_model=self.settings.chat_model, actor=self.actor)
+
+    def month_end_checklist(self, client_id: str, month: str):
+        return month_end.run_month_end(self.workspace(client_id), month, actor=self.actor)
+
+    def month_end_notes(self, client_id: str, checklist) -> list[int]:
+        return month_end.queue_notes_for_open_items(self.workspace(client_id), checklist, actor=self.actor)
 
     def reconcile(self, client_id: str, document_id: int, account: str) -> reconciliation_matcher.ReconResult:
         """Run the reconciliation-matcher agent. It can only queue bank_match proposals."""

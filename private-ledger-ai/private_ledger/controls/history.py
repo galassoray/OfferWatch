@@ -135,3 +135,76 @@ def find_duplicates(conn: sqlite3.Connection, entry: ValidatedEntry, window_days
                     "description": e.describe()})
     order = {DUPLICATE: 0, LIKELY: 1, POSSIBLE: 2}
     return sorted(out, key=lambda d: (order[d["level"]], d["ref"]))
+
+
+# ----------------------------------------------------------------- for the anomaly scan
+def posted_entry_details(conn: sqlite3.Connection, date_from: str | None = None,
+                         date_to: str | None = None) -> list[dict]:
+    """Posted entries with their lines (account name and type), approval and source proposal."""
+    accounts = {r["code"]: (r["name"], r["type"]) for r in conn.execute("SELECT code, name, type FROM accounts")}
+    out: dict[int, dict] = {}
+    for r in conn.execute(
+            "SELECT e.id, e.entry_date, e.memo, e.posted_by, e.posted_at, e.proposal_id, p.source, p.citations, "
+            "l.account_code, l.debit_cents, l.credit_cents FROM journal_entries e "
+            "JOIN proposals p ON p.id = e.proposal_id JOIN journal_lines l ON l.entry_id = e.id "
+            "WHERE e.status = 'posted' AND (:f IS NULL OR e.entry_date >= :f) AND (:t IS NULL OR e.entry_date <= :t) "
+            "ORDER BY e.entry_date, e.id, l.line_no", {"f": date_from, "t": date_to}):
+        e = out.get(r["id"])
+        if e is None:
+            try:
+                cites = json.loads(r["citations"] or "[]")
+            except ValueError:
+                cites = []
+            e = out[r["id"]] = {"id": r["id"], "date": r["entry_date"], "memo": r["memo"], "posted_by": r["posted_by"],
+                                "posted_at": r["posted_at"], "proposal_id": r["proposal_id"], "source": r["source"],
+                                "citations": cites if isinstance(cites, list) else [], "lines": []}
+        name, typ = accounts.get(r["account_code"], ("", ""))
+        e["lines"].append({"account": r["account_code"], "name": name, "type": typ,
+                           "debit_cents": r["debit_cents"], "credit_cents": r["credit_cents"]})
+    for e in out.values():
+        e["total_cents"] = sum(ln["debit_cents"] for ln in e["lines"])
+    return list(out.values())
+
+
+def lock_history(conn: sqlite3.Connection) -> list[tuple[str, str | None]]:
+    """(time, lock date or None when cleared) for every period-lock change, oldest first."""
+    out = []
+    for r in conn.execute("SELECT ts, details FROM audit_log WHERE action = 'period_lock.changed' ORDER BY seq"):
+        try:
+            out.append((r["ts"], json.loads(r["details"]).get("to")))
+        except ValueError:
+            continue
+    return out
+
+
+def document_usage(conn: sqlite3.Connection) -> list[dict]:
+    """Every document with its status and how many proposals cite one of its sections."""
+    chunk_doc = {r["id"]: r["document_id"] for r in conn.execute("SELECT id, document_id FROM chunks")}
+    cited: dict[int, int] = {}
+    for r in conn.execute("SELECT citations FROM proposals"):
+        try:
+            cites = json.loads(r["citations"] or "[]")
+        except ValueError:
+            continue
+        docs = {chunk_doc.get(c.get("chunk_id")) for c in cites if isinstance(c, dict)}
+        for d in docs - {None}:
+            cited[d] = cited.get(d, 0) + 1
+    return [{"id": r["id"], "name": r["original_name"], "status": r["status"], "uploaded_at": r["uploaded_at"],
+             "cited_by": cited.get(r["id"], 0)}
+            for r in conn.execute("SELECT id, original_name, status, uploaded_at FROM documents ORDER BY id")]
+
+
+def reversal_pairs(conn: sqlite3.Connection) -> set[frozenset]:
+    """{original, reversal} entry pairs (so a reversal is never flagged as a duplicate or oddity)."""
+    by_proposal = {r["proposal_id"]: r["id"] for r in
+                   conn.execute("SELECT id, proposal_id FROM journal_entries WHERE status = 'posted'")}
+    pairs = set()
+    for r in conn.execute("SELECT id, citations FROM proposals WHERE kind = 'journal_entry' AND status = 'approved'"):
+        try:
+            cites = json.loads(r["citations"] or "[]")
+        except ValueError:
+            continue
+        for c in cites if isinstance(cites, list) else []:
+            if isinstance(c, dict) and c.get("type") == "reversal_of" and by_proposal.get(r["id"]):
+                pairs.add(frozenset({c.get("journal_entry_id"), by_proposal[r["id"]]}))
+    return pairs

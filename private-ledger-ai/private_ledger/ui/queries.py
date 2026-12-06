@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from private_ledger.controls import audit, corrections, ledger, review_queue
 from private_ledger.controls.period import get_period_lock
 from private_ledger.controls.reconciliation import recorded_matches, pending_unmatch, validate_bank_proposal
+from private_ledger.controls.review_notes import note_context, validate_review_note
 from private_ledger.controls.validation import validate_journal_entry
 from private_ledger.ingest.pipeline import list_documents
 from private_ledger.ui.components import actor_label, describe_event, fmt_ts, money
@@ -15,13 +16,22 @@ from private_ledger.workspaces import Workspace
 
 STATUS_FILTERS = {"Pending": "pending", "Approved": "approved", "Rejected": "rejected", "All": None}
 KIND_FILTERS = {"All types": None, "Journal entries": ("journal_entry",),
-                "Bank matches": ("bank_match", "bank_match_group"), "Undo match": ("bank_unmatch",)}
+                "Bank matches": ("bank_match", "bank_match_group"), "Undo match": ("bank_unmatch",),
+                "Review notes": ("review_note",)}
 BANK_KINDS = review_queue.BANK_KINDS
 KIND_LABELS = {"journal_entry": "Journal entry", "bank_match": "Bank match", "bank_match_group": "Split match",
-               "bank_unmatch": "Undo match"}
+               "bank_unmatch": "Undo match", "review_note": "Review note"}
 QUEUE_HEADERS = ["#", "Proposed", "From", "Type", "Status", "Validation", "Date", "Description", "Amount"]
 QUEUE_WIDTHS = ["4%", "13%", "15%", "9%", "7%", "8%", "8%", "28%", "8%"]
-DOC_HEADERS = ["#", "File", "Type", "Pages / rows", "Searchable sections", "Status", "Uploaded", "By", "Notes"]
+DOC_HEADERS = ["#", "File", "Type", "Pages / rows", "Searchable sections", "Status", "Uploaded", "By", "Notes",
+               "Document type (AI)"]
+AGENT_HEADERS = ["When", "Agent", "Requested by", "What it was asked", "Outcome", "Proposals", "Evidence / sources"]
+AGENT_NAMES = {"journal-drafter": "Journal drafter", "reconciliation-matcher": "Reconciliation matcher",
+               "exception-drafter": "Exception drafter", "anomaly-reviewer": "Anomaly reviewer",
+               "document-summarizer": "Document summarizer", "month-end-checklist": "Month-end checklist",
+               "statement-processor": "Statement processor"}
+OUTCOME_WORDS = {"proposed": "Proposed for review", "completed": "Completed", "declined": "Declined",
+                 "error": "Failed", "summarized": "Summarized"}
 AUDIT_HEADERS = ["#", "Time", "Who", "What happened", "Event", "Details"]
 TB_HEADERS = ["Account code", "Account name", "Type", "Debit balance", "Credit balance"]
 TB_PERIODS = ["All dates", "As of today", "End of last month", "This month", "Last month", "This quarter",
@@ -105,6 +115,8 @@ def queue_rows(ws: Workspace, status_label: str = "Pending", kind_label: str = "
             payload = json.loads(r["payload"])
             if r["kind"] in BANK_KINDS:
                 live[r["id"]] = validate_bank_proposal(conn, r["kind"], payload).ok
+            elif r["kind"] == "review_note":
+                live[r["id"]] = validate_review_note(payload, note_context(conn, payload)).ok
             else:
                 live[r["id"]] = validate_journal_entry(payload, chart, lock).ok
     finally:
@@ -136,6 +148,12 @@ def queue_rows(ws: Workspace, status_label: str = "Pending", kind_label: str = "
                         f"{desc} ↔ journal entr{'y' if len(entries) == 1 else 'ies'} "
                         + ", ".join(f"#{e}" for e in entries), money(total)])
             continue
+        if r["kind"] == "review_note":
+            refs = ", ".join(f"#{e}" for e in payload.get("entry_ids") or [])
+            out.append([r["id"], fmt_ts(r["created_at"]), actor_label(r["source"]), "Review note", r["status"], checks,
+                        payload.get("period", ""), f"[{payload.get('severity', '?')}] {payload.get('title', '')}"
+                        + (f" (entries {refs})" if refs else ""), ""])
+            continue
         if r["kind"] == "bank_unmatch":
             what = (f"match #{payload.get('bank_match_id')}" if payload.get("bank_match_id") is not None
                     else f"split match #{payload.get('group_id')}")
@@ -149,10 +167,48 @@ def queue_rows(ws: Workspace, status_label: str = "Pending", kind_label: str = "
 
 
 def doc_rows(ws: Workspace) -> list[list]:
+    from private_ledger.agents.document_summarizer import TYPE_LABELS, latest_summaries
+
     status_words = {"indexed": "Ready", "parsed": "Waiting for AI", "failed": "Could not read", "received": "Received"}
+    summaries = latest_summaries(ws)
+
+    def kind(doc_id):
+        sm = summaries.get(doc_id)
+        if not sm:
+            return ""
+        label = TYPE_LABELS.get(sm.get("doc_type"), sm.get("doc_type", ""))
+        return label + (" (uncertain)" if str(sm.get("type_check", "")).startswith("uncertain") else "")
+
     return [[d["id"], d["original_name"], d["kind"].upper(), d["units"] or "", d["chunks"],
              status_words.get(d["status"], d["status"]), fmt_ts(d["uploaded_at"]), d["uploaded_by"],
-             d["error"] or d["warnings"] or ""] for d in list_documents(ws)]
+             d["error"] or d["warnings"] or "", kind(d["id"])] for d in list_documents(ws)]
+
+
+def agent_activity_rows(ws: Workspace, limit: int = 200) -> list[list]:
+    """Every agent run, newest first, in plain words (read-only, from the audit trail)."""
+    conn = ws.connect()
+    try:
+        rows = conn.execute("SELECT ts, actor, target, details FROM audit_log WHERE action = 'agent.run' "
+                            "ORDER BY seq DESC LIMIT ?", (limit,)).fetchall()
+    finally:
+        conn.close()
+    out = []
+    for r in rows:
+        try:
+            d = json.loads(r["details"])
+        except ValueError:
+            d = {}
+        agent = r["target"].partition(":")[2]
+        ids = d.get("proposal_ids") or ([d["proposal_id"]] if d.get("proposal_id") else [])
+        evidence = {"strong": "Strong citations", "moderate": "Moderate evidence"}.get(d.get("evidence") or "", "")
+        sources = d.get("source_labels") or ([f"document #{d['document_id']}"] if d.get("document_id") else [])
+        detail = "; ".join(x for x in [evidence, ", ".join(sources[:3]) + (" …" if len(sources) > 3 else "")] if x)
+        if d.get("outcome") in ("declined", "error"):
+            detail = (d.get("message") or "")[:200]
+        out.append([fmt_ts(r["ts"]), AGENT_NAMES.get(agent, agent), actor_label(r["actor"]),
+                    (d.get("instruction") or "")[:160], OUTCOME_WORDS.get(d.get("outcome"), d.get("outcome", "")),
+                    ", ".join(f"#{i}" for i in ids[:12]) + (" …" if len(ids) > 12 else ""), detail])
+    return out
 
 
 def audit_rows(ws: Workspace, limit: int = 300) -> list[list]:
@@ -296,6 +352,8 @@ def live_validation(ws: Workspace, row) -> dict:
     try:
         if row["kind"] in BANK_KINDS:
             res = validate_bank_proposal(conn, row["kind"], payload)
+        elif row["kind"] == "review_note":
+            res = validate_review_note(payload, note_context(conn, payload))
         else:
             res = validate_journal_entry(payload, ledger.load_chart(conn), get_period_lock(conn))
     finally:

@@ -159,7 +159,7 @@ def _citations(citations: list) -> list[str]:
 
 
 KIND_LABELS = {"journal_entry": "Journal entry", "bank_match": "Bank match", "bank_match_group": "Split match",
-               "bank_unmatch": "Undo a match"}
+               "bank_unmatch": "Undo a match", "review_note": "Review note"}
 
 
 def proposal_summary_md(row: dict, chart: dict, ledger_line: dict | None = None,
@@ -184,6 +184,18 @@ def proposal_summary_md(row: dict, chart: dict, ledger_line: dict | None = None,
         parts += ["#### The match", *_match_table(payload, ledger_line or context.get("ledger_line"), chart)]
     elif row["kind"] == "bank_match_group":
         parts += ["#### The split match", *_group_table(payload, context.get("ledger_lines") or [], chart)]
+    elif row["kind"] == "review_note":
+        sev = {"high": "🔴 High", "medium": "🟡 Medium", "low": "⚪ Low"}.get(payload.get("severity"), "?")
+        refs = ", ".join(f"#{e}" for e in payload.get("entry_ids") or [])
+        parts += ["#### The finding", f"**{_cell(payload.get('title'))}** · severity {sev}"
+                  + (f" · period {_cell(payload.get('period'))}" if payload.get("period") else ""), "",
+                  f"> {_cell(payload.get('finding'))}", ""]
+        if refs:
+            parts.append(f"Journal entries concerned: {refs} (open them under Journal Entries → Posted journal).")
+        if payload.get("suggested_action"):
+            parts.append(f"**Suggested action:** {_cell(payload.get('suggested_action'))}")
+        parts += ["", "**Approve = acknowledge** (you reviewed it); **Reject = dismiss** (not an issue). Either way "
+                  "the books do not change: any correction is a separate proposal with its own approval."]
     elif row["kind"] == "bank_unmatch":
         parts += ["#### Undo a recorded match", *_unmatch_block(payload, context.get("match"))]
     else:

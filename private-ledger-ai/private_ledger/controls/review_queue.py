@@ -19,6 +19,7 @@ from private_ledger.controls import audit
 from private_ledger.controls.corrections import reversal_conflict
 from private_ledger.controls.ledger import _post_approved_entry, load_chart
 from private_ledger.controls.period import get_period_lock
+from private_ledger.controls.review_notes import note_context, validate_review_note
 from private_ledger.controls.reconciliation import (
     MatchValidation,
     _record_approved_group,
@@ -30,7 +31,7 @@ from private_ledger.controls.validation import ValidationResult, parse_payload, 
 from private_ledger.db import transaction
 
 BANK_KINDS = {"bank_match", "bank_match_group", "bank_unmatch"}
-KINDS = {"journal_entry"} | BANK_KINDS
+KINDS = {"journal_entry", "review_note"} | BANK_KINDS
 
 
 class ReviewError(RuntimeError):
@@ -46,6 +47,7 @@ class Decision:
     bank_match_id: int | None = None
     group_id: int | None = None          # split match recorded
     void_id: int | None = None           # match undone
+    note_acknowledged: bool = False      # review note acknowledged (changes nothing in the books)
 
     def outcome(self) -> str:
         """Plain-English result of an approval."""
@@ -57,6 +59,8 @@ class Decision:
             return f"split match #{self.group_id} recorded"
         if self.void_id:
             return "match undone (kept in the history)"
+        if self.note_acknowledged:
+            return "review note acknowledged (the books are unchanged)"
         return self.status
 
 
@@ -85,6 +89,9 @@ def enqueue(
     with transaction(conn):
         if kind in BANK_KINDS:
             result = validate_bank_proposal(conn, kind, parse_payload(payload_json))
+        elif kind == "review_note":
+            parsed = parse_payload(payload_json)
+            result = validate_review_note(parsed, note_context(conn, parsed))
         else:
             result = validate_journal_entry(parse_payload(payload_json), load_chart(conn), get_period_lock(conn))
         now = audit.utc_now()
@@ -123,6 +130,21 @@ def approve(conn: sqlite3.Connection, proposal_id: int, reviewer: str, note: str
             if decision.status == "approved":
                 return decision
             blocked = decision.validation
+        elif row["kind"] == "review_note":
+            payload = parse_payload(row["payload"])
+            result = validate_review_note(payload, note_context(conn, payload))
+            if result.ok:
+                now = audit.utc_now()
+                conn.execute(
+                    "UPDATE proposals SET status = 'approved', decided_by = ?, decided_at = ?, decision_note = ?, "
+                    "validation = ? WHERE id = ?", (reviewer, now, note, result.to_json(), proposal_id))
+                audit.record(conn, reviewer, "proposal.approved", f"proposal:{proposal_id}",
+                             {"note": note, "kind": "review_note"})
+                audit.record(conn, reviewer, "review_note.acknowledged", f"proposal:{proposal_id}",
+                             {"title": result.note["title"], "severity": result.note["severity"],
+                              "rule": result.note.get("rule", ""), "note": note})
+                return Decision(proposal_id, "approved", None, result, note_acknowledged=True)
+            blocked = result
         else:
             # Never trust the stored validation: re-run it against the current chart.
             result = validate_journal_entry(parse_payload(row["payload"]), load_chart(conn), get_period_lock(conn))
