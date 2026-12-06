@@ -104,6 +104,15 @@ CSS = (
 body, .gradio-container { font-size: 15px; }
 footer { display: none !important; }
 
+/* ---------- agent results ---------- */
+.pla-draft { border: 1px solid var(--pla-border); border-radius: 10px; padding: 10px 14px; margin: 8px 0;
+  background: var(--pla-surface, transparent); }
+.pla-draft ul { margin: 6px 0 0 18px; padding: 0; font-size: 13.5px; }
+.pla-ev { display: inline-block; margin-left: 8px; padding: 1px 9px; border-radius: 999px; font-size: 12px;
+  font-weight: 600; border: 1px solid currentColor; }
+.pla-ev-good { color: #15803d; } .pla-ev-attn { color: #b45309; } .pla-ev-bad { color: #b91c1c; }
+.dark .pla-ev-good { color: #4ade80; } .dark .pla-ev-attn { color: #fbbf24; } .dark .pla-ev-bad { color: #f87171; }
+
 /* ---------- header (sticky) ----------
    Gradio gives .gradio-container overflow:hidden, which makes it the scroll container for
    position:sticky (so the header never stuck). overflow:clip clips the same way without

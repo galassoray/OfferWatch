@@ -81,12 +81,15 @@ class Services:
         )
 
     # ---------------------------------------------------------------- agents
-    def draft_entry(self, client_id: str, instruction: str) -> journal_drafter.AgentResult:
-        """Run the journal-drafter agent. It can only queue a proposal for human review."""
+    def draft_entry(self, client_id: str, instruction: str, *, document_id: int | None = None,
+                    statement_line: dict | None = None) -> journal_drafter.AgentResult:
+        """Run the journal-drafter agent (search, one document, or one statement line). It can only
+        queue proposals for human review."""
         ws = self.workspace(client_id)
         return journal_drafter.run_journal_drafter(
             ws, instruction, store=self.store(ws), embedder=self.embedder, complete=self._complete_fn,
             chat_model=self.settings.chat_model, k=self.settings.top_k, actor=self.actor,
+            document_id=document_id, statement_line=statement_line,
         )
 
     def reconcile(self, client_id: str, document_id: int, account: str) -> reconciliation_matcher.ReconResult:

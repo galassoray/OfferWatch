@@ -175,3 +175,27 @@ def document_sources(ws: Workspace, document_id: int) -> list[Source]:
     finally:
         conn.close()
     return [Source(f"S{i}", r["id"], r["original_name"], r["label"], 1.0, r["text"]) for i, r in enumerate(rows, 1)]
+
+
+def chunk_sources(ws: Workspace, chunk_ids: list[str], start: int = 1) -> list[Source]:
+    """Specific chunks of THIS client's indexed documents, in the given order, tagged S<start>...
+
+    Ids that are not chunks of this client's database are ignored (workspace isolation).
+    """
+    ids = [c for c in dict.fromkeys(chunk_ids) if c]
+    if not ids:
+        return []
+    conn = ws.connect()
+    try:
+        marks = ",".join("?" * len(ids))
+        rows = {r["id"]: r for r in conn.execute(
+            f"SELECT c.id, c.label, c.text, d.original_name FROM chunks c JOIN documents d ON d.id = c.document_id "
+            f"WHERE c.id IN ({marks}) AND d.status = 'indexed'", ids)}
+    finally:
+        conn.close()
+    out = []
+    for cid in ids:
+        r = rows.get(cid)
+        if r is not None:
+            out.append(Source(f"S{start + len(out)}", r["id"], r["original_name"], r["label"], 1.0, r["text"]))
+    return out

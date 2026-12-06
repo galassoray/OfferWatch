@@ -146,8 +146,8 @@ def _citations(citations: list) -> list[str]:
         if c.get("type") == "reversal_of":
             out.append(f"- ↩ Reverses journal entry #{_cell(c.get('journal_entry_id'))} ({_cell(c.get('entry_date'))}, "
                        f"\"{_cell(c.get('memo'))}\", {_cell(c.get('amount'))})")
-        elif c.get("type") == "match":
-            continue                      # shown in the "Undo match" section
+        elif c.get("type") in ("match", "evidence"):
+            continue                      # shown in their own sections
         elif c.get("type") == "ledger":
             out.append(f"- 📒 Ledger: journal entry {_cell(c.get('journal_entry_id'))}, {_cell(c.get('entry_date'))}, "
                        f"\"{_cell(c.get('memo'))}\", {_cell(c.get('amount'))}")
@@ -190,7 +190,14 @@ def proposal_summary_md(row: dict, chart: dict, ledger_line: dict | None = None,
         parts += ["#### The entry", *_journal_table(payload, chart)]
     if (row.get("rationale") or "").strip():
         parts += ["", "#### Why", f"> {_cell(row['rationale'])}"]
-    cites = _citations(json.loads(row.get("citations") or "[]"))
+    all_cites = json.loads(row.get("citations") or "[]")
+    check = next((c for c in all_cites if isinstance(c, dict) and c.get("type") == "evidence"), None)
+    if check:
+        icon = {"strong": "🟢", "moderate": "🟡", "weak": "🔴"}.get(check.get("strength"), "⚪")
+        parts += ["", "#### Evidence check (done in code before queuing)",
+                  f"{icon} **{_cell(check.get('label') or check.get('strength'))}**",
+                  *[f"- {_cell(n)}" for n in check.get("notes") or []]]
+    cites = _citations(all_cites)
     if cites:
         parts += ["", "#### Evidence", *cites]
     if row["status"] != "pending":

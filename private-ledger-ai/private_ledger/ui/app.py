@@ -26,6 +26,7 @@ from private_ledger.reports import reconciliation as recon_report
 from private_ledger.reports import trial_balance as tb_report
 from private_ledger import practice
 from private_ledger.services import Services
+from private_ledger.ui import agent_view
 from private_ledger.ui import components as ui
 from private_ledger.ui import queries as q
 from private_ledger.ui.review_view import proposal_summary_md
@@ -417,24 +418,44 @@ def build_app(services: Services) -> gr.Blocks:
                          "JSON proposals are queued even when invalid; the reviewer sees the problems."), new_id
 
     # ================================================================ journal entries: AI and bulk
-    def draft_with_agent(cid, instruction, progress=gr.Progress()):
+    def draft_with_agent(cid, instruction, doc, line, progress=gr.Progress()):
         if not cid:
             return ui.banner("warning", "Select a client first"), gr.skip(), gr.Button(visible=False)
-        progress(0.15, desc="Searching this client's documents and drafting with the local model "
+        progress(0.15, desc="Reading this client's documents and books and drafting with the local model "
                             "(can take a minute on a laptop)…")
-        result = services.draft_entry(cid, instruction or "")
-        trail = audit_note(cid, "agent.run")
+        result = services.draft_entry(cid, instruction or "", document_id=int(doc) if doc else None,
+                                      statement_line=line or None)
+        html = agent_view.drafter_result_html(result, audit_note(cid, "agent.run"))
         if result.status == "proposed":
-            cites = [f"{c['document']} ({c['locator']})" for c in result.citations]
-            return (ui.banner("success", f"Proposal #{result.proposal_id} drafted and added to the Review Queue",
-                              "Nothing has been posted. Check the evidence before approving." + trail,
-                              items=[f"Evidence: {c}" for c in cites]),
-                    result.proposal_id, gr.Button(visible=True))
-        kind = "info" if result.status == "declined" else "danger"
-        title = "The AI did not propose an entry" if result.status == "declined" else "The AI drafter failed"
-        return (ui.banner(kind, title, result.message + trail,
-                          items=entries_common.describe_errors(result.errors) if result.errors else None),
-                gr.skip(), gr.Button(visible=False))
+            return html, result.proposal_id, gr.Button(visible=True)
+        return html, gr.skip(), gr.Button(visible=False)
+
+    def drafter_docs(cid):
+        docs = [(f"{d['original_name']}", str(d["id"])) for d in q.list_documents(ws_of(cid))
+                if d["status"] == "indexed"] if cid else []
+        return gr.Dropdown(choices=[("Search all of this client's documents", "")] + docs)
+
+    def pick_document(evt: gr.SelectData):
+        row = evt.row_value or []
+        try:
+            doc_id, name, status = int(row[0]), row[1], row[5]
+        except (IndexError, TypeError, ValueError):
+            return gr.skip(), gr.skip(), gr.skip()
+        if status != "Ready":
+            return None, gr.Row(visible=True), ui.banner("info", f"{name} is not searchable yet",
+                                                         "Index it first (Maintenance below).")
+        return (doc_id, name), gr.Row(visible=True), f'<div class="pla-help">Selected: <b>{ui.esc(name)}</b></div>'
+
+    def doc_to_drafter(cid, pick):
+        if not cid or not pick:
+            return gr.skip(), gr.skip(), gr.skip(), gr.skip(), gr.skip(), gr.skip(), gr.skip()
+        doc_id, name = pick
+        dd = drafter_docs(cid)
+        return (gr.Tabs(selected="journal"), gr.Tabs(selected="je_ai"),
+                gr.Dropdown(choices=dd.choices, value=str(doc_id)), "", None,
+                ui.banner("info", f"Reading from {name}", "Click Draft proposals. Add an instruction to focus the "
+                          "AI on one transaction, or leave it empty to draft every entry the document supports."),
+                gr.Button(visible=False))
 
     def upload_bulk(cid, file, progress=gr.Progress()):
         if not cid:
@@ -914,11 +935,17 @@ def build_app(services: Services) -> gr.Blocks:
         return [gr.Tabs(selected="journal"), gr.Tabs(selected="je_form"), msg, e.get("date"), desc, 2, *rows,
                 *_form_values(lines, {})]
 
-    def exception_to_ai(e):
+    def exception_to_ai(e, account):
         if not e:
-            return gr.skip(), gr.skip(), gr.skip()
-        text = f"Record the bank statement line dated {e['date']}: '{e['description']}' for {e['amount']}"
-        return gr.Tabs(selected="journal"), gr.Tabs(selected="je_ai"), text
+            return [gr.skip()] * 7
+        line = {"date": e.get("date"), "description": e.get("description", ""), "amount": e.get("amount"),
+                "chunk_id": e.get("chunk_id"), "account": account, "document": e.get("document", "")}
+        ctx = ui.banner("info", f"Statement line: {e.get('date')} · {e.get('description', '')} · {e.get('amount')}",
+                        f"From {e.get('document', 'the statement')}. The AI must record this line on account {account} "
+                        "with the same amount and direction and cite the statement; it chooses the other account "
+                        "from the chart, this client's past entries and other documents. Add an instruction if you "
+                        "know what it was (e.g. 'customer refund').")
+        return (gr.Tabs(selected="journal"), gr.Tabs(selected="je_ai"), "", line, ctx, gr.Button(visible=True), "")
 
     # ================================================================ audit & controls
     def verify(cid):
@@ -1101,6 +1128,11 @@ def build_app(services: Services) -> gr.Blocks:
                     docs_empty = H()
                     docs_table = gr.Dataframe(headers=q.DOC_HEADERS, value=[], interactive=False, wrap=True,
                                               show_label=False, visible=False)
+                    with gr.Row(visible=False, elem_classes="pla-actionrow") as doc_actions:
+                        doc_pick_msg = H()
+                        doc_draft_btn = gr.Button("Draft entries from this document", variant="secondary", scale=0,
+                                                  min_width=300)
+                    doc_pick = gr.State(None)
                     with gr.Accordion("Maintenance", open=False):
                         H('<div class="pla-help">Use these only if documents show "Waiting for AI" or you '
                                 "changed the search model (PLA_EMBED_MODEL).</div>")
@@ -1184,12 +1216,23 @@ def build_app(services: Services) -> gr.Blocks:
                                 manual_btn = gr.Button("Add JSON proposal to the queue", size="sm")
                                 manual_msg = H()
                         with gr.Tab("Draft with AI", id="je_ai"):
-                            H('<div class="pla-help">Describe the transaction. The local AI reads this '
-                                    "client's documents, drafts one entry with a rationale and citations, and adds "
-                                    "it to the Review Queue. It cannot approve or post.</div>")
-                            agent_task = gr.Textbox(label="What should be recorded?", lines=2,
+                            H('<div class="pla-help">The local AI reads this client\'s documents and books and '
+                              "drafts balanced entries (as many lines as each transaction needs) with a rationale and "
+                              "citations. Before anything is queued, code checks every draft: the accounting rules, "
+                              "that every amount appears in the cited document, and that the entry is not already in "
+                              "the books. Weak or duplicate drafts are declined, never queued. It cannot approve or "
+                              "post.</div>")
+                            agent_ctx = H()
+                            with gr.Row(equal_height=True):
+                                agent_doc = gr.Dropdown(label="Read from", choices=[("Search all of this client's "
+                                                        "documents", "")], value="", scale=2)
+                                agent_clear_ctx = gr.Button("Clear statement line", visible=False, scale=0,
+                                                            min_width=200)
+                            agent_task = gr.Textbox(label="What should be recorded? (optional when you read from one "
+                                                          "document or a statement line)", lines=2,
                                                     placeholder="e.g. Record the March bank service fee from the statement")
-                            agent_btn = gr.Button("Draft proposal", variant="primary")
+                            agent_btn = gr.Button("Draft proposals", variant="primary")
+                            agent_line = gr.State(None)
                             agent_msg = H()
                             with gr.Row():
                                 agent_goto = gr.Button("Open Review Queue →", visible=False, scale=0, min_width=240)
@@ -1527,12 +1570,14 @@ def build_app(services: Services) -> gr.Blocks:
         form_clear.click(clear_form, None, [*form_outputs, form_msg, quick_msg])
         manual_btn.click(propose_json, [client, manual_json, manual_by], [manual_msg, pid]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)
-        agent_btn.click(draft_with_agent, [client, agent_task], [agent_msg, pid, agent_goto]).then(
+        agent_btn.click(draft_with_agent, [client, agent_task, agent_doc, agent_line], [agent_msg, pid, agent_goto]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)
         bulk_btn.click(upload_bulk, [client, bulk_file], [bulk_msg, bulk_table, bulk_file, bulk_goto]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)
         journal_tab.select(lambda c: (lock_banner(c, "Entries"), *entry_accounts(c)), [client],
                            [je_lock, *line_inputs[0::4]])
+        journal_tab.select(lambda c, cur: gr.Dropdown(choices=drafter_docs(c).choices, value=cur), [client, agent_doc],
+                           [agent_doc])
         for goto in (form_goto, agent_goto, bulk_goto):
             goto.click(lambda: gr.Tabs(selected="review"), None, [tabs])
 
@@ -1594,7 +1639,16 @@ def build_app(services: Services) -> gr.Blocks:
         picked_exc.change(exception_card, [picked_exc], [exc_card])
         exc_form_btn.click(exception_to_form, [client, picked_exc, acct_state],
                            [tabs, je_tabs, quick_msg, form_date, form_memo, line_count, *line_rows, *line_inputs])
-        exc_ai_btn.click(exception_to_ai, [picked_exc], [tabs, je_tabs, agent_task])
+        exc_ai_btn.click(exception_to_ai, [picked_exc, acct_state],
+                         [tabs, je_tabs, agent_task, agent_line, agent_ctx, agent_clear_ctx, agent_doc])
+        agent_clear_ctx.click(lambda: (None, "", gr.Button(visible=False)), None, [agent_line, agent_ctx, agent_clear_ctx])
+        agent_doc.change(lambda d, line: (None, "", gr.Button(visible=False)) if d else (gr.skip(),) * 3,
+                         [agent_doc, agent_line], [agent_line, agent_ctx, agent_clear_ctx])
+        docs_table.select(pick_document, None, [doc_pick, doc_actions, doc_pick_msg])
+        doc_draft_btn.click(doc_to_drafter, [client, doc_pick],
+                            [tabs, je_tabs, agent_doc, agent_task, agent_line, agent_ctx, agent_clear_ctx])
+        client.change(lambda c: (drafter_docs(c), None, "", gr.Button(visible=False), None, gr.Row(visible=False)),
+                      [client], [agent_doc, agent_line, agent_ctx, agent_clear_ctx, doc_pick, doc_actions])
 
         # audit & controls
         verify_btn.click(verify, [client], [verify_msg])
