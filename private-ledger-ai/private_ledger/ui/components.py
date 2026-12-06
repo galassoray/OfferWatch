@@ -208,6 +208,9 @@ def describe_event(action: str, target: str, details_json: str) -> str:
                 f"{len(d.get('blocked') or {})} blocked, {len(d.get('skipped') or {})} skipped")
     if action == "ledger.exported":
         return f"Exported the posted journal ({plural(d.get('entries', 0), 'entry', 'entries')})"
+    if action == "accounts.imported":
+        return (f"Imported the chart of accounts from {target.partition(':')[2]}: {len(d.get('added') or [])} added, "
+                f"{len(d.get('updated') or [])} updated, {len(d.get('rejected') or [])} not applied")
     if action == "agent.run":
         agent = (target or "").partition(":")[2]
         return f"AI agent {agent} ran ({d.get('outcome', '?')})"

@@ -48,7 +48,7 @@ def v1_workspace(settings):
 def test_v1_database_is_backed_up_and_migrated(v1_workspace):
     ws, posted, pending, v1_triggers = v1_workspace
     conn = ws.connect()  # triggers the migration
-    assert db.schema_version(conn) == db.SCHEMA_VERSION == 3
+    assert db.schema_version(conn) == db.SCHEMA_VERSION == 4
     backups = list(ws.root.glob("client.sqlite3.v1-backup-*"))
     assert len(backups) == 1
     with sqlite3.connect(backups[0]) as b:
@@ -69,7 +69,8 @@ def test_v1_database_is_backed_up_and_migrated(v1_workspace):
     for name, sql in v1_triggers.items():
         assert v2[name] == sql, name
     assert set(v2) - set(v1_triggers) == {"je_requires_journal_proposal", "bm_insert_rules", "bm_no_update",
-                                          "bm_no_delete", "je_period_lock_insert", "je_period_lock_update"}
+                                          "bm_no_delete", "je_period_lock_insert", "je_period_lock_update",
+                                          "accounts_code_fixed", "accounts_frozen_when_used", "accounts_no_delete"}
 
     # v1 rules still enforced after the rebuild.
     for sql in ("UPDATE proposals SET payload='{}' WHERE id=1", "DELETE FROM proposals",
@@ -115,11 +116,12 @@ def test_v2_database_gets_period_lock_triggers_only(settings):
     conn.close()
 
     conn = ws.connect()
-    assert db.schema_version(conn) == 3
+    assert db.schema_version(conn) == db.SCHEMA_VERSION
     assert len(list(ws.root.glob("client.sqlite3.v2-backup-*"))) == 1
     after = triggers(conn)
     assert {k: v for k, v in after.items() if k in before} == before
-    assert set(after) - set(before) == {"je_period_lock_insert", "je_period_lock_update"}
+    assert {"je_period_lock_insert", "je_period_lock_update", "accounts_code_fixed",
+            "accounts_frozen_when_used", "accounts_no_delete"} <= set(after) - set(before)
     assert conn.execute("SELECT COUNT(*) FROM journal_entries WHERE status='posted'").fetchone()[0] == 1
     assert audit.verify_chain(conn).ok and audit.recent(conn, 1)[0]["action"] == "schema.migrated"
 

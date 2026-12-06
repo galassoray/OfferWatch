@@ -15,8 +15,8 @@ from pathlib import Path
 
 import gradio as gr
 
-from private_ledger.controls import audit, corrections, period, reconciliation, review_queue
-from private_ledger.entries import bulk_csv, form
+from private_ledger.controls import audit, chart, corrections, period, reconciliation, review_queue
+from private_ledger.entries import bulk_csv, chart_file, form
 from private_ledger.entries import common as entries_common
 from private_ledger.entries.form import MAX_FORM_LINES
 from private_ledger.entries.quick_text import QuickEntryError, parse_quick_entry
@@ -810,6 +810,47 @@ def build_app(services: Services) -> gr.Blocks:
                          f"{chk.reason}. The database was changed outside the app. Stop and investigate; restore "
                          "from a backup if needed.")
 
+    def coa_view(cid):
+        if not cid:
+            return []
+        conn = ws_of(cid).connect()
+        try:
+            return [[r["code"], r["name"], r["type"], "yes" if r["active"] else "no", "yes" if r["used"] else ""]
+                    for r in chart.chart_rows(conn)]
+        finally:
+            conn.close()
+
+    def import_coa(cid, file, who, progress=gr.Progress()):
+        hidden = gr.Dataframe(value=[], visible=False)
+        if not cid:
+            return ui.banner("warning", "Select a client first"), hidden, gr.skip(), gr.skip()
+        if not file:
+            return ui.banner("warning", "No file chosen", "Drop a CSV or Excel file on the area above."), hidden, \
+                gr.skip(), gr.skip()
+        path = Path(file if isinstance(file, str) else file.name)
+        progress(0.3, desc=f"Checking every account in {path.name}…")
+        try:
+            rows, digest = chart_file.read_chart_file(path)
+            conn = ws_of(cid).connect()
+            try:
+                result = chart.import_chart(conn, rows, who, path.name, digest)
+            finally:
+                conn.close()
+        except chart.ChartImportError as exc:
+            return ui.banner("danger", "Chart of accounts not imported", str(exc)), hidden, gr.skip(), gr.skip()
+        finally:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        rej = [[r, c, why] for r, c, why in result.rejected]
+        kind = "success" if not rej else "warning"
+        msg = ui.banner(kind, f"Chart of accounts: {len(result.added)} added · {len(result.updated)} updated · "
+                        f"{len(result.unchanged)} unchanged · {len(rej)} not applied",
+                        ("Rows not applied are listed below. " if rej else "")
+                        + f"Imported by {who.strip()}.{audit_note(cid, 'accounts.imported')}")
+        return msg, gr.Dataframe(value=rej, visible=bool(rej)), coa_view(cid), None
+
     def lock_panel(cid):
         if not cid:
             return ""
@@ -1174,6 +1215,27 @@ def build_app(services: Services) -> gr.Blocks:
                                 lock_set_btn = gr.Button("Set lock date", variant="primary", scale=3)
                                 lock_clear_btn = gr.Button("Clear lock", variant="stop", scale=1)
                             lock_msg = H()
+                        with gr.Tab("Chart of accounts"):
+                            H('<div class="pla-help">Add accounts or update them from a CSV or Excel file (columns '
+                              "<code>code, name, type</code>, optional <code>active</code>). <b>Rule:</b> once an "
+                              "account has journal lines, its name and type are fixed (it can still be deactivated); "
+                              "codes are never renamed and accounts are never deleted. Rows that break a rule are "
+                              "listed and not applied.</div>")
+                            coa_table = gr.Dataframe(headers=["Code", "Name", "Type", "Active", "Has postings"],
+                                                     value=[], interactive=False, show_label=False, max_height=360)
+                            coa_file = gr.File(label="Drop a chart of accounts (CSV or Excel), or click to choose",
+                                               file_types=[".csv", ".xlsx"], file_count="single", height=120)
+                            with gr.Row(elem_classes="pla-actionrow"):
+                                coa_by = gr.Textbox(label="Imported by (your name or initials)", scale=2)
+                                coa_btn = gr.Button("Check and import", variant="primary", scale=1)
+                                gr.DownloadButton("CSV template", value=str(chart_file.TEMPLATE_PATH), size="sm",
+                                                  scale=0, min_width=140)
+                                gr.DownloadButton("Excel template", value=str(chart_file.TEMPLATE_PATH.with_suffix(
+                                    ".xlsx")), size="sm", scale=0, min_width=140)
+                            coa_msg = H()
+                            coa_rejected = gr.Dataframe(headers=["Row", "Code", "Why it was not applied"], value=[],
+                                                        interactive=False, wrap=True, visible=False,
+                                                        label="Rows not applied")
                         with gr.Tab("Trial balance"):
                             H('<div class="pla-help">Posted entries only. Accounts without activity are '
                                     "hidden.</div>")
@@ -1338,6 +1400,11 @@ def build_app(services: Services) -> gr.Blocks:
         audit_tab.select(lambda c: (q.audit_rows(ws_of(c)) if c else [], lock_panel(c),
                                     q.trial_balance_rows(ws_of(c)) if c else []),
                          [client], [audit_table, lock_status, tb_table])
+        coa_btn.click(import_coa, [client, coa_file, coa_by], [coa_msg, coa_rejected, coa_table, coa_file]).then(
+            entry_accounts, [client], line_inputs[0::4])
+        audit_tab.select(coa_view, [client], [coa_table])
+        client.change(lambda c: (coa_view(c), "", gr.Dataframe(value=[], visible=False)), [client],
+                      [coa_table, coa_msg, coa_rejected])
         lock_set_btn.click(lambda c, d, w, r: change_lock(c, d, w, r, False), [client, lock_date, lock_by, lock_reason],
                            [lock_msg, lock_status, header_box, lock_reason])
         lock_clear_btn.click(lambda c, d, w, r: change_lock(c, d, w, r, True), [client, lock_date, lock_by, lock_reason],

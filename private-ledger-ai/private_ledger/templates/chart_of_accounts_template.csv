@@ -1,0 +1,16 @@
+code,name,type,active
+1000,Operating cash,asset,yes
+1100,Accounts receivable,asset,yes
+1500,Fixed assets,asset,yes
+2000,Accounts payable,liability,yes
+2100,Credit card payable,liability,yes
+2200,Sales tax payable,liability,yes
+3000,Owner's equity,equity,yes
+3900,Retained earnings,equity,yes
+4000,Revenue,revenue,yes
+5000,Cost of goods sold,expense,yes
+6000,Operating expenses,expense,yes
+6100,Bank and merchant fees,expense,yes
+6200,Rent,expense,yes
+6300,Payroll,expense,yes
+6900,Uncategorized expense,expense,yes

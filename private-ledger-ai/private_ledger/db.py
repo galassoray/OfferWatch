@@ -21,7 +21,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # The proposals table and its triggers are shared by fresh databases and the
 # v1 -> v2 migration so the trigger text is identical in both.
@@ -110,6 +110,19 @@ BEGIN SELECT RAISE(ABORT, 'entry date is in a locked period'); END;
 CREATE TRIGGER IF NOT EXISTS je_period_lock_update BEFORE UPDATE OF entry_date, status ON journal_entries
 WHEN OLD.status <> 'posted' AND NEW.entry_date <= (SELECT value FROM meta WHERE key = 'period_lock')
 BEGIN SELECT RAISE(ABORT, 'entry date is in a locked period'); END;
+"""
+
+# Added in schema v4: the chart of accounts cannot be rewritten under posted history.
+V4_ADDITIONS = """
+CREATE TRIGGER IF NOT EXISTS accounts_code_fixed BEFORE UPDATE OF code ON accounts
+WHEN NEW.code IS NOT OLD.code
+BEGIN SELECT RAISE(ABORT, 'account codes cannot be changed; add a new account instead'); END;
+CREATE TRIGGER IF NOT EXISTS accounts_frozen_when_used BEFORE UPDATE OF name, type ON accounts
+WHEN (NEW.name IS NOT OLD.name OR NEW.type IS NOT OLD.type)
+ AND EXISTS (SELECT 1 FROM journal_lines WHERE account_code = OLD.code)
+BEGIN SELECT RAISE(ABORT, 'this account has journal lines; its name and type can no longer change'); END;
+CREATE TRIGGER IF NOT EXISTS accounts_no_delete BEFORE DELETE ON accounts
+BEGIN SELECT RAISE(ABORT, 'accounts are never deleted; deactivate them instead'); END;
 """
 
 CLIENT_SCHEMA = """
@@ -228,7 +241,7 @@ BEGIN SELECT RAISE(ABORT, 'journal lines are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS jl_no_delete_posted BEFORE DELETE ON journal_lines
 WHEN (SELECT status FROM journal_entries WHERE id = OLD.entry_id) = 'posted'
 BEGIN SELECT RAISE(ABORT, 'posted entries are immutable'); END;
-""" + V2_ADDITIONS + V3_ADDITIONS
+""" + V2_ADDITIONS + V3_ADDITIONS + V4_ADDITIONS
 
 REGISTRY_SCHEMA = """
 CREATE TABLE IF NOT EXISTS clients (
@@ -332,7 +345,13 @@ def _v2_to_v3(conn: sqlite3.Connection) -> None:
         conn.execute(stmt)
 
 
-_STEPS = {1: _v1_to_v2, 2: _v2_to_v3}
+def _v3_to_v4(conn: sqlite3.Connection) -> None:
+    """Add the chart-of-accounts protection triggers (nothing is rebuilt or relaxed)."""
+    for stmt in _statements(V4_ADDITIONS):
+        conn.execute(stmt)
+
+
+_STEPS = {1: _v1_to_v2, 2: _v2_to_v3, 3: _v3_to_v4}
 
 
 def migrate_client_db(path: Path, actor: str = "system") -> Path | None:
