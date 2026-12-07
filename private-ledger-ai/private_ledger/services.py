@@ -151,7 +151,7 @@ class Services:
             ws, ids, summarize=lambda d: self.summarize_document(client_id, d),
             draft=lambda d: self.draft_entry(client_id, "", document_id=d), actor=self.actor,
             chat_model=self.settings.chat_model, should_stop=lambda: runctx.stop_requested(client_id),
-            progress=progress)
+            progress=progress, raise_note=self._note_raiser(ws, document_batch.AGENT_NAME))
 
     def prepare_everything(self, client_id: str, files: list | None = None, account: str | None = None,
                            progress=None, assemble: bool = True):

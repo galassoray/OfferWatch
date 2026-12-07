@@ -26,7 +26,9 @@ def test_practice_path_names_the_exact_next_click_at_every_step(settings, tmp_pa
     r = svc.process_statement(ws.id, doc, "1000")
 
     step, what, click = q.practice_step(ws)
-    assert step == 3 and what.startswith("Approve the 5 proposals") and "Approve selected" in click
+    # 5 matches + a "needs your judgment" note for the interest line no entry could be drafted for.
+    assert step == 3 and what.startswith("Approve the 6 proposals") and "Approve selected" in click
+    assert [review_queue.get_proposal(conn, p)["kind"] for p in r.note_proposal_ids] == ["review_note"]
     review_queue.approve_batch(conn, [p["id"] for p in review_queue.list_proposals(conn)], "RG")
 
     step, _, click = q.practice_step(ws)

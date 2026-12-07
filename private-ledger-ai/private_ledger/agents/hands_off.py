@@ -181,7 +181,9 @@ def prepare_everything(ws: Workspace, *, files: list | None, account: str | None
                        + (f"{len(assembled)} entr{'y' if len(assembled) == 1 else 'ies'} assembled from "
                           f"{sum(len(a.document_ids) for a in assembled)} related documents; " if assembled else "")
                        + f"{len(docs.outcomes) if docs else 0} document(s) processed "
-                       f"({len(docs.proposal_ids) if docs else 0} journal proposal(s)); "
+                       f"({len(docs.entry_proposal_ids) if docs else 0} journal proposal(s)"
+                       + (f", {len(docs.note_proposal_ids)} judgment note(s)" if docs and docs.note_proposal_ids else "")
+                       + "); "
                        f"{sum(s.status == 'processed' for s in res.statements)} statement(s) processed "
                        f"({sum(len(s.proposal_ids) for s in res.statements)} proposal(s)); "
                        f"{len(res.anomaly_ids)} anomaly note(s); {len(res.priority)} item(s) waiting in the "

@@ -420,7 +420,7 @@ def test_automation_modules_name_no_writer_and_write_no_sql():
     from pathlib import Path
     root = Path(__file__).resolve().parents[1] / "private_ledger"
     files = [root / "agents" / f for f in ("runctx.py", "document_batch.py", "close_pack.py", "hands_off.py",
-                                            "statement_processor.py", "transaction_assembler.py")]
+                                            "statement_processor.py", "transaction_assembler.py", "judgment.py")]
     files += [root / "controls" / "priority.py", root / "reports" / "preparation.py"]
     writer = r"(approve|approve_batch|reject|_post_approved_entry|_record_approved_\w+|set_period_lock|acknowledge)"
     banned = re.compile(rf"(\.{writer}\b|\b{writer}\s*\(|import[^\n]*\b{writer}\b)|\b(INSERT|UPDATE|DELETE|DROP|REPLACE)\b")
@@ -443,7 +443,17 @@ def test_batch_reports_drafts_refused_by_the_checks_as_declined(client, tmp_path
     by_name = {o.name: o for o in r.outcomes}
     assert by_name["inv3001.txt"].status == "declined" and "weak evidence" in by_name["inv3001.txt"].message
     assert by_name["memo.txt"].status == "summarized" and by_name["memo.txt"].proposal_ids == []
-    assert r.proposal_ids == [] and "1 declined or failed" in r.message
+    assert r.entry_proposal_ids == [] and "1 declined or failed" in r.message
+    # The refused draft becomes a "needs your judgment" note; the memo (no transaction) stays silent.
+    assert by_name["memo.txt"].note_proposal_id is None
+    note = review_queue.get_proposal(conn, by_name["inv3001.txt"].note_proposal_id)
+    payload = json.loads(note["payload"])
+    assert r.proposal_ids == [note["id"]] and note["kind"] == "review_note" and note["status"] == "pending"
+    assert payload["rule"] == "document:needs_judgment" and payload["document_ids"] == [ids[0]]
+    assert "amounts that are not in the document" in payload["finding"] and "voucher form" in payload["suggested_action"]
+    assert '1 "needs your judgment" note(s)' in r.message
+    # Run again: the same finding is not raised twice.
+    assert svc.process_documents(ws.id, ids).note_proposal_ids == []
 
 
 PAID = "PAYMENT RECEIPT\nSmith Co paid invoice 2041 in full on April 20, 2026\nAmount received 1,080.00\n"

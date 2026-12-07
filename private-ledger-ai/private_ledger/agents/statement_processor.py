@@ -32,7 +32,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from private_ledger.agents import runctx
+from private_ledger.agents import judgment, runctx
 from private_ledger.agents.document_summarizer import keyword_type
 from private_ledger.controls import audit
 from private_ledger.db import transaction
@@ -171,18 +171,34 @@ def _process(ws, document_id, account, reconcile, suggest, raise_note, progress)
         if not missing:
             res.steps.append(Step("Draft missing entries", "skipped", "No statement line is missing from the books."))
         elif not r.complete_verified:
+            judged = ""
+            if raise_note is not None:      # say so in the queue, not only on this screen
+                pid = raise_note(*judgment.incomplete_statement_note(document_id, r.document_name, missing,
+                                                                     r.completeness))
+                if pid:
+                    res.note_proposal_ids.append(pid)
+                    judged = f" Review note #{pid} lists what needs your judgment."
             res.steps.append(Step("Draft missing entries", "refused",
                                   "The statement extraction is not proven complete (" + r.completeness + "). Entries "
                                   "are only drafted from a statement read in full; use the exceptions table to draft "
-                                  "them one by one after checking the statement."))
+                                  "them one by one after checking the statement." + judged))
         else:
             out = suggest(r.exceptions, account)
             res.suggestions = out
             res.entry_proposal_ids = out.proposal_ids
             declined = [o for o in out.outcomes if o.status in ("declined", "error")]
+            judged = 0
+            for o in out.outcomes:          # a missing line the drafter could not support: ask a person
+                why = judgment.explain(o.result) if o.status == "declined" and o.result is not None else None
+                if why and raise_note is not None:
+                    pid = raise_note(*judgment.statement_line_note(o.exception, document_id, *why))
+                    if pid:
+                        res.note_proposal_ids.append(pid)
+                        judged += 1
             res.steps.append(Step("Draft missing entries", "done",
                                   f"{len(res.entry_proposal_ids)} journal proposal(s) queued for {missing} missing "
                                   f"line(s)" + (f"; {len(declined)} not drafted (see the list)" if declined else "")
+                                  + (f"; {judged} \"needs your judgment\" review note(s) explain why" if judged else "")
                                   + ". Lines pointing at existing entries were not drafted, so nothing is counted twice."))
         progress(0.85, "Step 5 of 5: raising review notes for lines that point at existing entries")
         notes = exception_notes(r.exceptions, document_id)

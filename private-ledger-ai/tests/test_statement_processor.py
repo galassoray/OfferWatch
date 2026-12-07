@@ -97,7 +97,11 @@ def test_no_entries_are_drafted_from_an_extraction_not_proven_complete(settings,
     step = next(s for s in r.steps if s.name == "Draft missing entries")
     assert step.status == "refused" and "not proven complete" in step.detail
     assert len(llm.calls) == 1                                    # extraction only; the drafter never ran
-    assert [p["kind"] for p in review_queue.list_proposals(ws.connect())] == []
+    # Instead of silence: one "needs your judgment" note saying why nothing was drafted.
+    (note,) = review_queue.list_proposals(ws.connect())
+    payload = json.loads(note["payload"])
+    assert note["kind"] == "review_note" and payload["rule"] == "reconciliation:not_drafted_incomplete"
+    assert "could not be proven read in full" in payload["finding"] and r.note_proposal_ids == [note["id"]]
 
 
 def test_refuses_documents_that_are_not_statements_or_not_this_clients(settings, tmp_path):

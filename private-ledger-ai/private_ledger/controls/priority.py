@@ -12,8 +12,8 @@ notes. Within a group: items that hold up a bank reconciliation first (an entry 
 statement line not yet in the books), then larger amounts, then the oldest.
 
 **High priority** (what the Home screen asks you to review first): groups 1-4, anything that holds
-up a reconciliation, entries of ``LARGE_AMOUNT_CENTS`` or more, and medium-severity findings
-waiting more than ``STALE_DAYS`` days. Every item carries its reasons in plain words.
+up a reconciliation, "needs your judgment" notes (automation proposed no entry), entries of
+``LARGE_AMOUNT_CENTS`` or more, and medium-severity findings waiting more than ``STALE_DAYS`` days. Every item carries its reasons in plain words.
 """
 
 from __future__ import annotations
@@ -152,18 +152,25 @@ def review_priority(conn: sqlite3.Connection, chart: dict, lock: str | None,
                               for b in lines if isinstance(b, dict))
         amount = _amount(r["kind"], payload)
         age = _age_days(r["created_at"], day)
-        blocks = r["kind"] == "journal_entry" and bool(evidence) and any(
-            str(n).startswith("records statement line") for n in evidence.get("notes", []))
+        rule = str(payload.get("rule", "")) if r["kind"] == "review_note" else ""
+        judged = rule.endswith(":needs_judgment") or rule == "reconciliation:not_drafted_incomplete"
+        blocks = (r["kind"] == "journal_entry" and bool(evidence) and any(
+            str(n).startswith("records statement line") for n in evidence.get("notes", []))) or \
+            rule.startswith("reconciliation:") and judged
         signals = []
-        if blocks:
+        if judged:
+            signals.append("needs your judgment: automation proposed no entry for it")
+        if blocks and r["kind"] == "journal_entry":
             signals.append("records a bank-statement line not yet in the books: approving it lets the "
                            "reconciliation complete")
+        elif blocks:
+            signals.append("a statement line is not in the books until someone records it")
         if r["kind"] == "journal_entry" and amount >= LARGE_AMOUNT_CENTS:
             signals.append(f"a large amount ({amount / 100:,.2f})")
         stale_note = r["kind"] == "review_note" and payload.get("severity") == "medium" and age > STALE_DAYS
         if age > STALE_DAYS:
             signals.append(f"waiting {age} days")
-        high = group <= 4 or blocks or bool(r["kind"] == "journal_entry" and amount >= LARGE_AMOUNT_CENTS) or stale_note
+        high = group <= 4 or blocks or judged or bool(r["kind"] == "journal_entry" and amount >= LARGE_AMOUNT_CENTS) or stale_note
         full = reason + ("; " + "; ".join(signals) if signals else "")
         items.append(((group, not blocks, -amount, r["created_at"], r["id"]),
                       dict(proposal_id=r["id"], group=group, kind=r["kind"], what=what[:160], reason=full,

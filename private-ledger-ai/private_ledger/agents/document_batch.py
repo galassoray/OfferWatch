@@ -28,7 +28,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from private_ledger.agents import runctx
+from private_ledger.agents import judgment, runctx
 from private_ledger.agents.statement_processor import check_statement
 from private_ledger.controls import audit, history
 from private_ledger.db import transaction
@@ -53,6 +53,7 @@ class DocOutcome:
     proposal_ids: list[int] = field(default_factory=list)
     evidence: str = ""
     message: str = ""
+    note_proposal_id: int | None = None        # a "needs your judgment" review note, when one was raised
 
     @property
     def status_text(self) -> str:
@@ -67,8 +68,17 @@ class BatchResult:
     message: str = ""
 
     @property
-    def proposal_ids(self) -> list[int]:
+    def entry_proposal_ids(self) -> list[int]:
         return [p for o in self.outcomes for p in o.proposal_ids]
+
+    @property
+    def note_proposal_ids(self) -> list[int]:
+        return [o.note_proposal_id for o in self.outcomes if o.note_proposal_id]
+
+    @property
+    def proposal_ids(self) -> list[int]:
+        """Everything this run queued: journal entries, then judgment notes."""
+        return self.entry_proposal_ids + self.note_proposal_ids
 
     def count(self, status: str) -> int:
         return sum(o.status == status for o in self.outcomes)
@@ -104,8 +114,10 @@ def new_document_ids(ws: Workspace) -> list[int]:
 
 def process_documents(ws: Workspace, document_ids: list[int], *, summarize: Callable, draft: Callable, actor: str,
                       chat_model: str, should_stop: Callable[[], bool] | None = None,
-                      progress: Callable[[float, str], None] | None = None) -> BatchResult:
-    """``summarize(document_id) -> SummaryResult``; ``draft(document_id) -> AgentResult``."""
+                      progress: Callable[[float, str], None] | None = None,
+                      raise_note: Callable | None = None) -> BatchResult:
+    """``summarize(document_id) -> SummaryResult``; ``draft(document_id) -> AgentResult``;
+    ``raise_note(payload, rationale, citations) -> id | None`` for "needs your judgment" notes."""
     should_stop = should_stop or (lambda: False)
     progress = progress or (lambda f, d: None)
     result = BatchResult()
@@ -161,6 +173,11 @@ def process_documents(ws: Workspace, document_ids: list[int], *, summarize: Call
                     refused = getattr(d, "rejected_drafts", 0) > 0
                     out.status = "summarized" if s.status == "summarized" and not refused else "declined"
                     out.message = d.message
+                    # Prefer a clear "needs your judgment" note over silence: drafts the checks refused,
+                    # or a document that normally records a transaction but got no entry.
+                    why = judgment.explain(d)
+                    if raise_note is not None and why and (refused or out.doc_type in judgment.TRANSACTION_TYPES):
+                        out.note_proposal_id = raise_note(*judgment.document_note(doc_id, name, out.doc_type, *why))
                 else:
                     out.status, out.message = "error", d.message
             except Exception as exc:  # one failing document never stops the others
@@ -168,8 +185,10 @@ def process_documents(ws: Workspace, document_ids: list[int], *, summarize: Call
             result.outcomes.append(out)
         progress(1.0, "Done")
         result.message = (f"Processed {len(ids) - result.count('stopped')} document(s): "
-                          f"{len(result.proposal_ids)} journal proposal(s) queued for review, "
-                          f"{result.count('statement')} statement(s) to reconcile, "
+                          f"{len(result.entry_proposal_ids)} journal proposal(s) queued for review, "
+                          + (f"{len(result.note_proposal_ids)} \"needs your judgment\" note(s), "
+                             if result.note_proposal_ids else "")
+                          + f"{result.count('statement')} statement(s) to reconcile, "
                           f"{result.count('declined') + result.count('error')} declined or failed"
                           + (", stopped early at your request" if result.stopped else "") + ". Nothing was approved "
                           "or posted.")
@@ -191,7 +210,8 @@ def _record(ws: Workspace, actor: str, result: BatchResult, chat_model: str) -> 
                 "source_labels": [o.name for o in result.outcomes][:25],
                 "stopped": result.stopped,
                 "documents": [{"document_id": o.document_id, "name": o.name[:80], "status": o.status,
-                               "doc_type": o.doc_type, "proposal_ids": o.proposal_ids, "message": o.message[:200]}
+                               "doc_type": o.doc_type, "proposal_ids": o.proposal_ids, "message": o.message[:200],
+                               "note_proposal_id": o.note_proposal_id}
                               for o in result.outcomes],
                 "chat_model": chat_model,
             })

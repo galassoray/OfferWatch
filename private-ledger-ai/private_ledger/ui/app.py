@@ -678,11 +678,14 @@ def build_app(services: Services) -> gr.Blocks:
         progress(0.02, desc="Starting: each document is summarized, then drafted (one at a time)…")
         r = services.process_documents(cid, ids, progress=lambda f, d: progress(max(f, 0.02), desc=d))
         ev = {"strong": "Strong citations", "moderate": "Moderate evidence"}
-        rows = [[o.name, o.status_text, o.doc_type.replace("_", " "), ", ".join(f"#{i}" for i in o.proposal_ids),
+        rows = [[o.name, o.status_text, o.doc_type.replace("_", " "),
+                 ", ".join([f"#{i}" for i in o.proposal_ids] + ([f"note #{o.note_proposal_id}"] if o.note_proposal_id
+                                                               else [])),
                  ev.get(o.evidence, ""), (o.summary + " " if o.summary else "") + _short_reason(o.message)]
                 for o in r.outcomes]
         kind = "success" if r.proposal_ids else "info"
-        msg = ui.banner(kind, f"Document run {r.batch_id}: {len(r.proposal_ids)} journal proposal(s) queued",
+        msg = ui.banner(kind, f"Document run {r.batch_id}: {len(r.entry_proposal_ids)} journal proposal(s) queued"
+                        + (f", {len(r.note_proposal_ids)} need your judgment" if r.note_proposal_ids else ""),
                         r.message + " In the Review Queue, choose this run under Approve several proposals at once "
                         "to review just its proposals." + audit_note(cid, "agent.run"))
         return msg, gr.Dataframe(value=rows, visible=True), batch_doc_choices(cid)
