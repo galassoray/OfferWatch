@@ -163,6 +163,8 @@ def test_a_partial_payment_is_not_assembled_as_a_full_one(setup):
     svc, ws, conn, llm, ids = setup(propose(ENTRY), docs=(("invoice_2041.txt", INVOICE), ("receipt.txt", PARTIAL)))
     r = svc.assemble_entry(ws.id, ids)
     assert r.status == "declined" and len(llm.calls) == 2
-    assert "the entry totals 1,080.00, but receipt.txt does not show that amount" in r.message
+    # No reference ties the payment to invoice 2041, so it is not treated as a partial payment either.
+    assert "an entry totals 1,080.00, which is not the transaction's amount (1,000.00); receipt.txt does not " \
+           "show it" in r.message
     note = json.loads(review_queue.get_proposal(conn, r.note_proposal_id)["payload"])
     assert "partial payment" in note["suggested_action"]

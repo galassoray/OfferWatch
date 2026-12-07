@@ -148,9 +148,14 @@ def _citations(citations: list) -> list[str]:
                        f"\"{_cell(c.get('memo'))}\", {_cell(c.get('amount'))})")
         elif c.get("type") == "assembly":
             docs = ", ".join(_cell(d) for d in c.get("documents") or [])
-            out.append(f"- 🧩 One entry assembled from {len(c.get('documents') or [])} documents: {docs}"
-                       + (f" (amount in every document: {_cell((c.get('shared_amounts') or [''])[0])})"
-                          if c.get("shared_amounts") else ""))
+            out.append(f"- 🧩 Assembled from {len(c.get('documents') or [])} documents: {docs}")
+            if c.get("grouped_because"):
+                out.append(f"  - **Why these documents were grouped** (checked in code): "
+                           f"{_cell(c.get('grouped_because'))}")
+            elif c.get("shared_amounts"):
+                out.append(f"  - Amount in every document: {_cell((c.get('shared_amounts') or [''])[0])}")
+            for ctx in (c.get("context") or [])[:3]:
+                out.append(f"  - Already in the books (read-only context): {_cell(ctx)}")
         elif c.get("type") in ("match", "evidence"):
             continue                      # shown in their own sections
         elif c.get("type") == "ledger":

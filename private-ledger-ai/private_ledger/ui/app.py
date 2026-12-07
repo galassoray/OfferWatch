@@ -772,8 +772,12 @@ def build_app(services: Services) -> gr.Blocks:
         note = audit_note(cid, "agent.run")
         if r.status == "proposed":
             ev = {"strong": "Strong citations", "moderate": "Moderate evidence"}.get(r.evidence, r.evidence)
-            msg = ui.banner("success", f"One entry assembled from {len(r.names)} documents (proposal #{r.proposal_id})",
-                            f"{r.message} Evidence: {ev}. Open it in the Review Queue to approve or reject." + note)
+            n = len(r.entry_proposal_ids)
+            ctx = (" Already in the books (used as context): " + "; ".join(r.context[:2]) + ".") if r.context else ""
+            msg = ui.banner("success", f"{'One entry' if n == 1 else f'{n} entries'} assembled from {len(r.names)} "
+                            f"documents ({', '.join(f'#{p}' for p in r.entry_proposal_ids)})",
+                            f"{r.message} Evidence: {ev}.{ctx} Open {'it' if n == 1 else 'them'} in the Review Queue "
+                            "to approve or reject." + note)
         elif r.status == "refused":
             msg = ui.banner("warning", "Not assembled", r.message + note)
         elif r.status == "error":
@@ -1714,13 +1718,18 @@ def build_app(services: Services) -> gr.Blocks:
                           "paid. Drafting each document on its own would record it two or three times; this "
                           "records it <b>once</b> and cites every document. The entry waits in the Review Queue."
                           "</div>" + ui.tip("What it checks and when it declines",
-                                            "Before the AI is asked: every document must belong to this client and "
-                                            "at least one amount must appear in all of them. After: exactly one "
-                                            "entry, citing every document, whose total appears in every document, "
-                                            "passing the accounting rules, the evidence check and the duplicate "
-                                            "check. Otherwise nothing is queued except a <b>review note</b> that "
-                                            "says what is missing or conflicting (for example a partial payment) "
-                                            "and what to check. 2 to 4 documents."))
+                                            "Before the AI is asked, the code works out how the documents relate: "
+                                            "<b>the same amount</b> on every document (an invoice and its receipt); "
+                                            "<b>amounts that add up</b> (two receipts = one card charge); or a "
+                                            "<b>partial payment</b> (an invoice, a smaller payment citing the same "
+                                            "invoice number, optionally a note showing the balance: the invoice "
+                                            "and the payment become two entries, the balance stays open). It also "
+                                            "reads what the books already hold, so an invoice already recorded is "
+                                            "not recorded again. After drafting: every document cited, the right "
+                                            "totals, the accounting rules, the evidence check and the duplicate "
+                                            "check. Otherwise nothing is queued except a <b>review note</b> with "
+                                            "the figures, the likely explanations and what to check. "
+                                            "2 to 4 documents."))
                         asm_select = gr.CheckboxGroup(choices=[], value=[], label="Documents that describe one "
                                                       "transaction (2 to 4)")
                         asm_instr = gr.Textbox(label="Optional instruction", placeholder="e.g. Record invoice 2041 "
