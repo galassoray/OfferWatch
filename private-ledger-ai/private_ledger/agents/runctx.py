@@ -24,7 +24,8 @@ _stops: set[str] = set()
 _lock = threading.Lock()
 
 BATCH_KINDS = {"document-batch": "Document batch", "statement-processor": "End-to-end statement",
-               "close-pack": "Month-end pack", "hands-off": "Hands-off preparation"}
+               "close-pack": "Month-end pack", "hands-off": "Hands-off preparation",
+              "period-close": "Period close"}
 
 
 @contextmanager

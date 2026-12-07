@@ -10,8 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from private_ledger.agents import (anomaly_reviewer, close_pack, document_batch, document_summarizer,
-                                   exception_drafter, hands_off, journal_drafter, month_end, reconciliation_matcher,
-                                   runctx, statement_processor, transaction_assembler)
+                                   exception_drafter, hands_off, journal_drafter, month_end, period_close,
+                                   reconciliation_matcher, runctx, statement_processor, transaction_assembler)
 from private_ledger.agents import proposals as agent_proposals
 from private_ledger.config import Settings
 from private_ledger.controls import audit, review_notes
@@ -157,20 +157,46 @@ class Services:
                            progress=None, assemble: bool = True):
         """Hands-off preparation: upload, documents, statements, anomaly review, review package.
         Everything it produces is a proposal for human review (or an audited report)."""
+        runctx.clear_stop(client_id)
+        return self._hands_off(client_id, files, account, progress, assemble)
+
+    def _hands_off(self, client_id: str, files, account, progress, assemble: bool, period=None, exports=True):
         from private_ledger.reports import preparation
 
         ws = self.workspace(client_id)
-        runctx.clear_stop(client_id)
         dl = self.settings.upload_tmp_dir / "reports"
         return hands_off.prepare_everything(
             ws, files=files, account=account, ingest=lambda fs: self.ingest(client_id, fs),
             process_documents=lambda ids: self.process_documents(client_id, ids, progress=progress),
             process_statement=lambda d, a: self.process_statement(client_id, d, a, progress=progress),
-            review_anomalies=lambda: self.review_anomalies(client_id),
-            export=lambda res: preparation.export_csv(ws, res, self.actor, dl, audit.utc_now()),
-            export_pdf=lambda res: preparation.export_pdf(ws, res, self.actor, dl, audit.utc_now()),
+            review_anomalies=lambda: self.review_anomalies(client_id, *(period or (None, None))),
+            export=(lambda res: preparation.export_csv(ws, res, self.actor, dl, audit.utc_now())) if exports else None,
+            export_pdf=(lambda res: preparation.export_pdf(ws, res, self.actor, dl, audit.utc_now()))
+            if exports else None,
             actor=self.actor, should_stop=lambda: runctx.stop_requested(client_id), progress=progress,
-            assemble=(lambda ids: self.assemble_entry(client_id, ids, raise_note=False)) if assemble else None)
+            assemble=(lambda ids: self.assemble_entry(client_id, ids, raise_note=False)) if assemble else None,
+            period=period)
+
+    def prepare_period_close(self, client_id: str, start: str, end: str, files: list | None = None,
+                             account: str | None = None, assemble: bool = True, progress=None):
+        """Prepare period close for ``start``..``end``: hands-off preparation for the range, a checklist
+        per month, reconciliation workpapers, the close package, one audited CSV and PDF. Only
+        proposals and audited reports."""
+        from private_ledger.reports import period_close as period_report
+        from private_ledger.reports import reconciliation as recon_report
+
+        ws = self.workspace(client_id)
+        runctx.clear_stop(client_id)
+        dl = self.settings.upload_tmp_dir / "reports"
+        return period_close.prepare_period_close(
+            ws, start, end, files=files, account=account,
+            prepare=lambda fs, a, period, prog: self._hands_off(client_id, fs, a, prog, assemble, period,
+                                                                exports=False),
+            checklist_notes=lambda cl: self.month_end_notes(client_id, cl),
+            workpaper=lambda recon: recon_report.export_pdf(ws, recon, self.actor, dl),
+            export=lambda r: period_report.export_csv(ws, r, self.actor, dl, audit.utc_now()),
+            export_pdf=lambda r: period_report.export_pdf(ws, r, self.actor, dl, audit.utc_now()),
+            actor=self.actor, should_stop=lambda: runctx.stop_requested(client_id), progress=progress)
 
     def prepare_month_end_pack(self, client_id: str, month: str, raise_checklist_notes: bool = True, progress=None):
         """Anomaly notes, checklist (and notes for items needing attention), unmatched lines, review

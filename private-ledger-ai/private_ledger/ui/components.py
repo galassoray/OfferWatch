@@ -288,11 +288,17 @@ def describe_event(action: str, target: str, details_json: str) -> str:
         return f"AI agent {agent} ran ({outcome}); nothing was queued"
     if action == "document.summarized":
         return f"Summarized document {num} as {str(d.get('doc_type', '?')).replace('_', ' ')} (verified citations)"
+    fmt = str(d.get("format", "csv")).upper()
     if action == "preparation.exported":
-        return (f"Exported the hands-off review package ({d.get('review_order', 0)} item(s) in review order, "
-                f"checksum {str(d.get('sha256', ''))[:12]})")
+        return (f"Exported the hands-off review package as {fmt} ({d.get('review_order', 0)} item(s) in review "
+                f"order, checksum {str(d.get('sha256', ''))[:12]})")
     if action == "month_end.pack_exported":
-        return (f"Exported the {d.get('month', '')} month-end pack ({d.get('review_order', 0)} item(s) in review order, "
+        return (f"Exported the {d.get('month', '')} month-end pack as {fmt} ({d.get('review_order', 0)} item(s) in "
+                f"review order, checksum {str(d.get('sha256', ''))[:12]})")
+    if action == "period_close.exported":
+        period = d.get("period") or ["", ""]
+        return (f"Exported the period close package for {period[0]} to {period[-1]} as {fmt} "
+                f"({d.get('review_order', 0)} item(s) in review order, {d.get('workpapers', 0)} workpaper(s), "
                 f"checksum {str(d.get('sha256', ''))[:12]})")
     if action == "month_end.exported":
         return (f"Exported the {d.get('month', '')} month-end checklist ({d.get('attention', 0)} need attention, "

@@ -361,7 +361,8 @@ def test_runs_are_selectable_traceable_and_distinct_in_the_activity_log(books, d
 # acknowledging, chart changes, restores) would mean automation changed the books or decided something.
 ALLOWED_ACTIONS = {"agent.run", "proposal.queued", "document.uploaded", "document.parsed", "document.indexed",
                    "document.index_deferred", "document.failed", "document.summarized",
-                   "month_end.pack_exported", "preparation.exported"}
+                   "month_end.pack_exported", "preparation.exported", "period_close.exported",
+                   "reconciliation.report_saved"}
 UNCHANGED = ("journal_entries", "journal_lines", "bank_matches", "bank_match_groups", "bank_match_group_items",
              "bank_match_voids", "accounts", "meta")         # meta holds the period lock and schema version
 
@@ -382,6 +383,7 @@ AUTOMATED_PATHS = {
         "1000"),
     "month-end pack": lambda svc, ws, files: svc.prepare_month_end_pack(ws.id, "2026-03"),
     "hands-off preparation": lambda svc, ws, files: svc.prepare_everything(ws.id, files),
+    "period close": lambda svc, ws, files: svc.prepare_period_close(ws.id, "2026-03-01", "2026-03-31", files),
     # Two unrelated documents: the assembler declines and queues only a "needs your judgment" note.
     "transaction assembly": lambda svc, ws, files: svc.assemble_entry(
         ws.id, [u.document_id for u in svc.ingest(ws.id, files)]),
@@ -421,7 +423,8 @@ def test_automation_modules_name_no_writer_and_write_no_sql():
     root = Path(__file__).resolve().parents[1] / "private_ledger"
     files = [root / "agents" / f for f in ("runctx.py", "document_batch.py", "close_pack.py", "hands_off.py",
                                             "statement_processor.py", "transaction_assembler.py", "judgment.py")]
-    files += [root / "controls" / "priority.py", root / "reports" / "preparation.py"]
+    files += [root / "agents" / "period_close.py", root / "controls" / "priority.py", root / "reports" / "preparation.py",
+              root / "reports" / "close_package.py", root / "reports" / "period_close.py"]
     writer = r"(approve|approve_batch|reject|_post_approved_entry|_record_approved_\w+|set_period_lock|acknowledge)"
     banned = re.compile(rf"(\.{writer}\b|\b{writer}\s*\(|import[^\n]*\b{writer}\b)|\b(INSERT|UPDATE|DELETE|DROP|REPLACE)\b")
     for f in files:

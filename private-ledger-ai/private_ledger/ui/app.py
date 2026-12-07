@@ -26,7 +26,7 @@ from private_ledger.reports import journal as journal_report
 from private_ledger.reports import reconciliation as recon_report
 from private_ledger.reports import trial_balance as tb_report
 from private_ledger import backup, practice
-from private_ledger.agents import document_batch
+from private_ledger.agents import document_batch, month_end
 from private_ledger.services import Services
 from private_ledger.ui import agent_view
 from private_ledger.ui.errors import explain as errors_explain
@@ -596,6 +596,7 @@ def build_app(services: Services) -> gr.Blocks:
                                 "the AI on one transaction, or leave it empty to draft every entry the document "
                                 "supports."), gr.Button(visible=False))
 
+    PC_START, PC_END = month_end.month_bounds(ui.last_month())
     AUTO_ACCOUNT = "__auto__"
 
     def hands_accounts(cid):
@@ -654,6 +655,69 @@ def build_app(services: Services) -> gr.Blocks:
                 gr.DownloadButton(visible=False), None,
                 gr.DownloadButton(value=str(r.export_pdf.download), visible=True) if r.export_pdf else
                 gr.DownloadButton(visible=False), ui.close_package_html(r.package) if r.package else "")
+
+    @guarded("preparing the period close")
+    def run_period_close(cid, start, end, files, account, assemble=True, progress=gr.Progress()):
+        hide = gr.Dataframe(value=[], visible=False)
+        no = gr.DownloadButton(visible=False)
+        blank = (hide, hide, no, no, gr.File(value=None, visible=False), None)
+        if not cid:
+            return (ui.banner("warning", "Select a client first"), "", *blank)
+        paths = [Path(f if isinstance(f, str) else f.name) for f in (files or [])]
+        if len(paths) > MAX_FILES_PER_UPLOAD:
+            return (ui.banner("warning", f"{len(paths)} files chosen; upload at most {MAX_FILES_PER_UPLOAD} at a time",
+                              "Nothing was done. Choose fewer files and try again."), "", *blank[:-1], gr.skip())
+        progress(0.01, desc="Starting the period close: documents first, then statements, one at a time…")
+        try:
+            r = services.prepare_period_close(cid, (start or "").strip(), (end or "").strip(),
+                                              [(p, p.name) for p in paths] or None,
+                                              None if account in (None, "", AUTO_ACCOUNT) else account,
+                                              assemble=bool(assemble),
+                                              progress=lambda f, d: progress(max(f, 0.01), desc=d))
+        finally:
+            for p in paths:  # uploads are client data: never leave copies in the temp folder
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+        if r.status == "refused":
+            return (ui.banner("warning", "Period close not prepared", r.message + audit_note(cid, "agent.run")), "",
+                    *blank[:-1], gr.skip())
+        prep = r.preparation
+        rows = [[u.name, "uploaded" if u.status == "indexed" else u.status, "", u.message] for u in prep.uploads]
+        rows += [[e.partition(":")[0], "could not be read", "", e.partition(":")[2].strip()] for e in prep.upload_errors]
+        rows += [[" + ".join(a.names), "assembled into one entry" if a.status == "proposed" else
+                  "not assembled (drafted one by one)", ", ".join(f"#{i}" for i in a.proposal_ids),
+                  _short_reason(a.message)] for a in prep.assemblies]
+        rows += [[o.name, o.status_text, ", ".join([f"#{i}" for i in o.proposal_ids]
+                                                   + ([f"note #{o.note_proposal_id}"] if o.note_proposal_id else [])),
+                  _short_reason(o.message)] for o in (prep.documents.outcomes if prep.documents else [])]
+        rows += [[s.name, "statement " + s.status, ", ".join(f"#{i}" for i in s.proposal_ids), _short_reason(s.message)]
+                 for s in prep.statements]
+        if prep.anomaly_ids:
+            rows.append(["Books (anomaly review)", "notes raised", ", ".join(f"#{i}" for i in prep.anomaly_ids), ""])
+        for cl in r.checklists:
+            rows.append([f"Checklist {cl.month}", f"{len(cl.by_status('attention'))} need attention",
+                         "", f"{len(cl.by_status('done'))} done, {len(cl.by_status('open'))} open"])
+        if r.checklist_note_ids:
+            rows.append(["Checklist notes", "raised", ", ".join(f"#{i}" for i in r.checklist_note_ids), ""])
+        for o in r.outside_period:
+            rows.append([f"Proposal #{o['proposal_id']}", "dated outside the period", f"#{o['proposal_id']}",
+                         f"{o['date']} {o['memo']}: check it belongs to this period"])
+        order = [[p.rank, p.proposal_id, p.group_name + (" · high" if p.high else ""), p.kind.replace("_", " "),
+                  p.what, p.amount, p.reason] for p in r.priority]
+        kind = "warning" if r.status == "stopped" or r.warnings or any(s.status == "skipped" for s in prep.statements) \
+            else "success"
+        body = r.message + "".join(f" ⚠ {w}" for w in r.warnings) + (
+            " Start with Home → Review high-priority items, or work down the order below; each item is checked again "
+            "when you approve it." + audit_note(cid, "agent.run"))
+        msg = ui.banner(kind, f"Period close {r.batch_id}: {len(r.proposal_ids)} proposal(s) prepared for review", body)
+        wps = [str(w.download) for w in r.workpapers]
+        return (msg, ui.close_package_html(r.package) if r.package else "",
+                gr.Dataframe(value=rows, visible=bool(rows)), gr.Dataframe(value=order, visible=bool(order)),
+                gr.DownloadButton(value=str(r.export.download), visible=True) if r.export else no,
+                gr.DownloadButton(value=str(r.export_pdf.download), visible=True) if r.export_pdf else no,
+                gr.File(value=wps or None, visible=bool(wps)), None)
 
     def batch_doc_choices(cid):
         if not cid:
@@ -1975,10 +2039,56 @@ def build_app(services: Services) -> gr.Blocks:
             with gr.Tab("Close & Review", id="close") as close_tab:
                 cl_gate = H(NO_CLIENT)
                 with gr.Column(visible=False) as cl_body:
-                    H(ui.page_title("Close & Review", "The month-end checklist and an automatic review of the books. "
+                    H(ui.page_title("Close & Review", "The period close, the month-end checklist and an automatic review of the books. "
                                     "These agents only list items or raise review notes in the Review Queue; nothing "
                                     "in the books changes until a named reviewer acts."))
                     with gr.Tabs():
+                        with gr.Tab("Prepare period close"):
+                            H('<div class="pla-help"><b>The whole close in one run.</b> Choose the period, drop the '
+                              "period's documents and bank statements (or use what is already uploaded), and get "
+                              "everything prepared for your review: entries assembled from related documents and "
+                              "drafted from the others, statement matches (including split matches), review notes "
+                              "for anything unusual or needing your judgment, a checklist for each month, the "
+                              "reconciliation workpaper, the cash position and a prioritized review list. "
+                              "<b>Nothing is approved, posted, matched or locked</b>: you approve each item in the "
+                              "Review Queue.</div>" + ui.tip("What it automates and what it refuses",
+                              "In order: checks the period (it refuses a period that is already locked); uploads "
+                              "the files; assembles documents with the same total into one entry (if ticked); "
+                              "processes the other new documents; processes each new statement end to end; reviews "
+                              "the period's books for anomalies; builds the checklist for each month and raises a "
+                              "note for each item needing attention; saves the reconciliation workpaper (PDF) for "
+                              "each statement; then the close package, as one audited CSV and PDF. It lists "
+                              "prepared entries dated outside the period so you can check them. It never approves, "
+                              "posts, matches, locks the period or changes posted data, never guesses the cash "
+                              "account when there are several, and drafts nothing from a statement it could not "
+                              "read in full. Up to 25 documents and 5 statements per run; <b>Stop</b> ends it after "
+                              "the current step."))
+                            with gr.Row(equal_height=True):
+                                pc_from = gr.Textbox(label="From (YYYY-MM-DD)", value=PC_START, scale=1)
+                                pc_to = gr.Textbox(label="To (YYYY-MM-DD)", value=PC_END, scale=1)
+                                pc_acct = gr.Dropdown(label="Cash account for bank statements", choices=[], value=None,
+                                                      scale=2)
+                            pc_files = gr.File(label="The period's documents and bank statements (optional)",
+                                               file_count="multiple", type="filepath")
+                            pc_assemble = gr.Checkbox(value=True, label="Assemble related documents (same total) into "
+                                                      "one entry first")
+                            with gr.Row(elem_classes="pla-actionrow"):
+                                pc_btn = gr.Button("Prepare period close", variant="primary", scale=0, min_width=260)
+                                pc_stop = gr.Button("Stop after the current step", variant="stop", scale=0,
+                                                    min_width=240)
+                                pc_csv = gr.DownloadButton("Download close package (CSV)", visible=False, scale=0)
+                                pc_pdf = gr.DownloadButton("Download close package (PDF)", visible=False, scale=0)
+                            pc_msg = H()
+                            pc_card = H()
+                            pc_table = gr.Dataframe(headers=["Item", "Result", "Proposals", "Notes"], value=[],
+                                                    interactive=False, wrap=True, visible=False, show_label=False,
+                                                    column_widths=["24%", "16%", "14%", "46%"])
+                            pc_order = gr.Dataframe(headers=["#", "Proposal", "Group", "Type", "What", "Amount",
+                                                             "Why here"], value=[], interactive=False, wrap=True,
+                                                    visible=False, label="Suggested review order",
+                                                    column_widths=["5%", "8%", "14%", "10%", "24%", "9%", "30%"])
+                            pc_wp = gr.File(label="Reconciliation workpapers (PDF)", file_count="multiple",
+                                            interactive=False, visible=False)
                         with gr.Tab("Month-end checklist"):
                             with gr.Row(equal_height=True):
                                 me_month = gr.Textbox(label="Month (YYYY-MM)", value=ui.last_month(), scale=1)
@@ -2274,6 +2384,17 @@ def build_app(services: Services) -> gr.Blocks:
         switch.then(lambda c: (asm_choices(c), "", ""), [client], [asm_select, asm_msg, asm_instr])
         asm_btn.click(run_assembly, [client, asm_select, asm_instr], [asm_msg, asm_select]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)
+        pc_outputs = [pc_msg, pc_card, pc_table, pc_order, pc_csv, pc_pdf, pc_wp, pc_files]
+        pc_btn.click(run_period_close, [client, pc_from, pc_to, pc_files, pc_acct, pc_assemble], pc_outputs).then(
+            refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs)
+        pc_stop.click(lambda c: (services.stop_automation(c), ui.banner(
+            "info", "Stopping after the current step", "Proposals already queued stay in the Review Queue."))[1]
+                      if c else "", [client], [pc_msg], queue=False)
+        close_tab.select(hands_accounts, [client], [pc_acct])
+        switch.then(lambda c: (hands_accounts(c), "", "", gr.Dataframe(value=[], visible=False),
+                               gr.Dataframe(value=[], visible=False), gr.DownloadButton(visible=False),
+                               gr.DownloadButton(visible=False), gr.File(value=None, visible=False), None),
+                    [client], [pc_acct, *pc_outputs])
         batch_stop_btn.click(lambda c: (services.stop_automation(c), ui.banner(
             "info", "Stopping after the current document", "Proposals already queued stay in the Review Queue."))[1]
             if c else "", [client], [batch_doc_msg], queue=False)

@@ -28,7 +28,8 @@ from private_ledger.controls.review_notes import note_context, validate_review_n
 from private_ledger.controls.validation import validate_journal_entry
 
 RUN_LABELS = {"document-batch": "Document batch", "statement-processor": "End-to-end statement",
-              "close-pack": "Month-end pack", "hands-off": "Hands-off preparation"}
+              "close-pack": "Month-end pack", "hands-off": "Hands-off preparation",
+              "period-close": "Period close"}
 LARGE_AMOUNT_CENTS = 500000          # 5,000.00
 STALE_DAYS = 14
 GROUPS = {1: "Fix or reject first", 2: "High-priority finding", 3: "Correction", 4: "Entry: check carefully",

@@ -53,6 +53,7 @@ class StatementOutcome:
     status: str                 # processed | skipped | stopped | error
     message: str
     proposal_ids: list[int] = field(default_factory=list)
+    result: object = None       # statement_processor.ProcessResult, when it ran
 
 
 @dataclass
@@ -163,7 +164,7 @@ def prepare_everything(ws: Workspace, *, files: list | None, account: str | None
             try:
                 pr = process_statement(doc_id, account)
                 res.statements.append(StatementOutcome(doc_id, name, "processed" if pr.status == "completed" else "error",
-                                                       pr.message, list(pr.proposal_ids)))
+                                                       pr.message, list(pr.proposal_ids), pr))
             except Exception as exc:
                 res.statements.append(StatementOutcome(doc_id, name, "error", f"Processing failed: {exc}"))
         if not res.stopped:
