@@ -92,7 +92,8 @@ def _run() -> int:
         print("\nPrivate Ledger AI stopped because of an unexpected error. Your data is safe: every change is "
               "saved in a database transaction, so nothing is half-written.", file=sys.stderr)
         print(f"Details were saved to {log}" if log else text, file=sys.stderr)
-        print("Try run.bat again. If it happens again, run verify.bat and keep the details file.", file=sys.stderr)
+        print("Try run.bat again. If you need help, run verify.bat and include its output plus the details "
+              "file above.", file=sys.stderr)
         return 1
 
 

@@ -15,6 +15,7 @@ from fpdf import FPDF
 from fpdf.enums import XPos, YPos
 
 from private_ledger.agents.reconciliation_matcher import ReconResult
+from private_ledger.reports.exports import GENERATOR, INTEGRITY, utc_label
 from private_ledger.reports.reconciliation import reconciliation_summary
 
 CATEGORY_TEXT = {"not_in_books": "not in the books: entry missing", "booked_backwards": "booked on the wrong side",
@@ -57,12 +58,11 @@ class _Paper(FPDF):
 
 
 def render_pdf(result: ReconResult, client_name: str, statuses: dict[int, str], prepared_by: str = "",
-               account_name: str = "", checkpoint: str = "") -> bytes:
+               account_name: str = "", checkpoint: str = "", generated_at: str = "") -> bytes:
     sm = reconciliation_summary(result)
+    generated = utc_label(generated_at)
     pdf = _Paper(format="Letter", unit="mm")
-    pdf.footer_text = (f"Private Ledger AI - prepared locally on this computer - {client_name} - "
-                       f"run {result.run_at[:16].replace('T', ' ')} UTC"
-                       + (f" - audit checkpoint {checkpoint}" if checkpoint else ""))
+    pdf.footer_text = f"{GENERATOR} · {client_name} · generated {generated}"
     pdf.set_title(latin1(f"Bank reconciliation - {client_name}"))
     pdf.set_author(latin1(prepared_by or "Private Ledger AI"))
     pdf.set_creator("Private Ledger AI")
@@ -80,7 +80,7 @@ def render_pdf(result: ReconResult, client_name: str, statuses: dict[int, str], 
     lines = [f"Client: {client_name}",
              f"Cash account: {result.account} {account_name}".strip(),
              f"Statement: {result.document_name}" + (f"   Period: {start} to {end}" if start else ""),
-             f"Prepared by: {prepared_by or '-'}   Run at: {result.run_at[:19].replace('T', ' ')} UTC"]
+             f"Prepared by: {prepared_by or '-'}   Matching run: {utc_label(result.run_at)}   Generated: {generated}"]
     for text in lines:
         pdf.cell(0, 5, _short(text, 120), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.ln(2)
@@ -161,16 +161,31 @@ def render_pdf(result: ReconResult, client_name: str, statuses: dict[int, str], 
            LIMITS["outstanding"], "None.")
 
     # ---- sign-off
-    if pdf.get_y() > pdf.h - 45:
+    if pdf.get_y() > pdf.h - 62:            # keep the sign-off table and integrity note together
         pdf.add_page()
     pdf.ln(4)
     _heading(pdf, "Sign-off")
+    cols = [("", 0.16), ("Name", 0.30), ("Signature", 0.34), ("Date", 0.20)]
+    pdf.set_draw_color(*RULE)
+    pdf.set_fill_color(241, 243, 246)
+    pdf.set_font("Helvetica", "B", 8.5)
+    for label, w in cols:
+        pdf.cell(width * w, 6, label, border=1, fill=True)
+    pdf.ln(6)
     pdf.set_font("Helvetica", "", 9.5)
     for role in ("Prepared by", "Reviewed by"):
-        pdf.cell(width * 0.14, 9, role + ":")
-        pdf.cell(width * 0.46, 9, "_" * 40)
-        pdf.cell(width * 0.08, 9, "Date:")
-        pdf.cell(width * 0.32, 9, "_" * 22, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_font("Helvetica", "B", 9)
+        pdf.cell(width * cols[0][1], 11, " " + role, border=1)
+        pdf.set_font("Helvetica", "", 9.5)
+        for _, w in cols[1:]:
+            pdf.cell(width * w, 11, "", border=1)
+        pdf.ln(11)
+    pdf.ln(3)
+    pdf.set_font("Helvetica", "", 7.5)
+    pdf.set_text_color(*MUTED)
+    pdf.multi_cell(0, 3.6, latin1(f"Integrity: {INTEGRITY} Audit checkpoint: {checkpoint or 'not available'}."),
+                   new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_text_color(*INK)
     return bytes(pdf.output())
 
 

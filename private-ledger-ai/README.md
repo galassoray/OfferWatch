@@ -113,25 +113,104 @@ Do these once, in order. Each step names the exact button you will see.
 - [ ] **Back up:** **Audit & Controls → Backup → Export client backup** (see *Backup and
   recovery*). Do this regularly and keep the file off this computer.
 
-### Troubleshooting (Windows)
+### Common problems
 
-First run **`verify.bat`**: it names the problem and the fix. Common cases:
+Start with **`verify.bat`** (or **System → Run the installation check**): it checks everything
+read-only and prints a **Fix:** line for each problem. Below, each entry quotes what the app shows,
+then what to do.
 
-| Symptom | Fix |
-|---|---|
-| `setup.bat` says it is running inside the ZIP file | Right-click the ZIP → **Extract All…**, then run `setup.bat` in the extracted folder. |
-| `setup.bat` says the folder cannot be written | Move the folder to Documents or the Desktop (not `C:\Program Files`). |
-| `setup.bat` says Python was not found, is 32-bit, is too new, or is the Microsoft Store placeholder | Install 64-bit Python 3.12 from python.org with "Add python.exe to PATH" ticked, then re-run `setup.bat`. Other Python versions can stay installed. |
-| `setup.bat` fails while installing | Read `setup.log`. Usually no internet, a company proxy (`set HTTPS_PROXY=http://proxy:port` in the same Command Prompt, then `setup.bat`), or antivirus blocking `.venv`. Re-running is safe. |
-| `setup.bat` or `verify.bat` says the `.venv` folder is damaged | Delete `.venv` (no client data is in it) and run `setup.bat`. |
-| **Local AI not installed / not running** | Install Ollama, or start *Ollama* from the Start menu; then **Check again** on the System tab. Documents, journal entries and reviews keep working meanwhile. |
-| **AI models missing** | Run the `ollama pull …` command(s) shown, or re-run `setup.bat` and answer **Y** to the download. |
-| `run.bat` says another program is using the port | Close that program, or run `set PLA_PORT=7861` then `run.bat` in the same Command Prompt. If the app itself is already running, `run.bat` just opens it. |
-| The app stopped with *Details were saved to …* | Keep that file, run `verify.bat`, then `run.bat`. Your data is safe: every change is saved in a transaction. |
-| `verify.bat` shows a client as FAIL | Stop using that client and follow *Backup and recovery*. |
-| A bulk upload says "This file was already uploaded" | That exact file was processed before, so nothing was queued twice. Save corrected rows as a new file. |
-| "Books are locked through …" | A period lock is set (shown in the header). Use a later date, or change it on Audit & Controls → Period lock (moving it earlier needs a reason). |
-| Windows Defender SmartScreen warns about the `.bat` files | They are plain text: right-click → Edit to read them, then **More info → Run anyway**. |
+**Local AI (Ollama)**
+- If the start-up window says *"Ollama is NOT INSTALLED"*, or `verify.bat` says *"Ollama (local AI):
+  not installed"* → install **Ollama for Windows** from https://ollama.com/download, open a **new**
+  Command Prompt, and run `ollama pull llama3.1:8b` and `ollama pull nomic-embed-text` (or re-run
+  `setup.bat` and answer **Y** when it offers the download).
+- If it says *"Ollama is installed but NOT RUNNING"*, or the header shows **Local AI not running** →
+  start **Ollama** from the Start menu (it appears in the system tray), then **System → Check again**.
+  Documents uploaded meanwhile say *"stored and parsed, but not yet searchable: Cannot reach Ollama
+  at http://127.0.0.1:11434…"*: once Ollama runs, click **Documents → Maintenance → Index documents
+  waiting for the AI**.
+- If the header shows **AI models missing**, or the start-up window says *"Ollama is running but a
+  model is missing. In Command Prompt run: ollama pull …"* → run that exact command in Command Prompt.
+
+Without the local AI, documents, journal entries, reviews, reconciliation of CSV statements and
+exports all keep working; Ask, the AI drafter, summaries and PDF statement reading wait for it.
+
+**Starting the app**
+- If `run.bat` says *"PROBLEM: Web port: another program is using port 7860"* → close that program,
+  or in a Command Prompt run `set PLA_PORT=7861` and then `run.bat` from that same window.
+- If it says *"Private Ledger AI is already running at http://127.0.0.1:7860. Opening it in your
+  browser."* → nothing is wrong: use that browser tab (or close the other `run.bat` window first).
+- If `run.bat` says *"Setup has not been run in this folder yet"* → double-click `setup.bat` first.
+
+**Python and setup**
+- If `setup.bat` says *"Python was not found."*, *"Python 3.x is installed, but this app needs Python
+  3.10 to 3.13"*, *"The Python found (…) is 32-bit"*, or *""python" here is only the Microsoft Store
+  placeholder, not a real Python"* → install **Python 3.12 (64-bit)** from
+  https://www.python.org/downloads/windows/ with **"Add python.exe to PATH"** ticked, then run
+  `setup.bat` again. Other Python versions can stay installed.
+- If it says *"You are running setup.bat from inside the ZIP file"* → right-click the ZIP → **Extract
+  All…**, then run `setup.bat` in the extracted folder.
+- If it says *"Installing the components failed. Details are in setup.log"* → check the internet
+  connection; behind a company proxy run `set HTTPS_PROXY=http://your-proxy:port` and then `setup.bat`
+  from that window; re-running is safe.
+- If it says *"The .venv folder is damaged or was made with an unsupported Python"* → delete the
+  `.venv` folder (no client data is in it) and run `setup.bat`.
+
+**Antivirus, OneDrive and the data folder**
+- If `verify.bat` says *"Data folder location: the data folder is inside a cloud-synced folder"* →
+  OneDrive, Dropbox or Google Drive can lock or half-copy database files. Close the app, move the data
+  folder to a local folder (for example `C:\PrivateLedgerData`), and point the app at it once with
+  `setx PLA_DATA_DIR "C:\PrivateLedgerData"` (then open a new window and `run.bat`). Keep backups with
+  **Export client backup** instead of syncing the live folder.
+- If you see *"Cannot write to the data folder …"* or *"Data folder: … cannot be written"* → choose a
+  folder you can write to (as above), or ask IT to allow writing there.
+- If an action says *"A file could not be opened (another program, such as Excel or antivirus, may
+  be using it, or the folder is not writable)"* → close the file in Excel, or ask IT to exclude the
+  data folder (and the program's `.venv` folder) from real-time antivirus scanning; then try again.
+  `setup.bat` says *"Antivirus blocking files in .venv"* for the same cause during installation.
+
+**AI results**
+- If the drafter says *"The AI did not propose an entry"* and *"Weak evidence - declined. The amounts
+  the AI drafted do not appear in the documents it cited, so nothing was queued."* → this is the safe
+  outcome, not an error. Upload the document that shows the amounts, or describe the transaction more
+  precisely (date, amount, payee), or enter it on **Enter an entry**.
+- If it says *"Already recorded. The books already hold this entry (posted or waiting for review)"*
+  → the entry is already posted or waiting in the Review Queue; nothing to do.
+- If it says *"No document of this client mentions this."* → upload the supporting document first, or
+  use the words the document uses.
+
+**Backup and restore**
+- If restore says *"Not restored: The client's folder still exists: … Close the app, rename that
+  folder (for example add '.damaged' to its name) so nothing is lost, then restore again."* → do
+  exactly that: close the app, rename the folder it names, and drag the ZIP onto `restore.bat` again.
+- If restore says the backup *"does not match its checksum"* or *"is not a Private Ledger AI client
+  backup"* → use another copy of the backup; that file is damaged or is not a backup.
+- If, after a restore, **Ask** says *"I could not find anything relevant in this client's indexed
+  documents"*, or the drafter says *"No document of this client mentions this"*, for documents you
+  know are there, or you see *"This client's index was built with … Use Documents → Maintenance →
+  Rebuild the search index."* → click **Documents → Maintenance → Rebuild the search index**. The
+  database itself is always restored intact; only the search index may need rebuilding.
+
+**Other messages**
+- *"Books are locked through …"* → the period is closed (shown in the header). Use a later date, or
+  change it on **Audit & Controls → Period lock** (moving it earlier needs a reason).
+- *"This file was already uploaded"* (bulk upload) → that exact file was processed before, so nothing
+  was queued twice. Save corrected rows as a new file.
+- *"Something went wrong while …"* followed by *"Details were saved to …"* → nothing was half-saved;
+  try again. If it repeats, see *Error logs and getting help* below.
+- Windows SmartScreen warns about the `.bat` files → they are plain text (right-click → Edit to read
+  them); click **More info → Run anyway**.
+
+### Error logs and getting help
+
+When something unexpected goes wrong, the details are saved as one file per error in the **`logs`**
+folder of the data folder: `%LOCALAPPDATA%\PrivateLedgerAI\logs\error-<date and time>.txt` (or under
+`PLA_DATA_DIR` if you moved it). The message on screen, and the black `run.bat` window for a crash,
+name the exact file, and **System → Error logs and getting help** shows the folder and the latest
+file. Logs contain technical details only; review them before sending, as an error message can quote
+a document name.
+
+**If you need help, run verify.bat and include the output plus the latest log file.**
 
 ### macOS / Linux
 
@@ -610,6 +689,12 @@ period, otherwise that open dates can still change. **Export CSV** saves the fil
 ### Exports (CSV and PDF)
 
 Every export follows one set of rules (`reports/exports.py`):
+- every CSV starts with the same identification block (*Client*, *Generated at (UTC)*, *Generated by:
+  Generated locally by Private Ledger AI*, *Audit checkpoint*, *Integrity*), then a blank row, then the
+  table; the PDF workpaper prints the same on its first lines, in its footer and under the sign-off.
+  Dates are `YYYY-MM-DD` and times `YYYY-MM-DD HH:MM:SS UTC` everywhere. A file cannot contain its own
+  checksum, so the *Integrity* line points to the audit trail, where the checksum is recorded when the
+  file is saved;
 - saved first in the client's `reports` folder (the evidence copy); the download is a copy of
   that file;
 - one audit event per file with your name, what it contains and the **SHA-256 of the saved

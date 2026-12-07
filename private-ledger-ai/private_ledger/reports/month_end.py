@@ -5,16 +5,17 @@ from __future__ import annotations
 from pathlib import Path
 
 from private_ledger.agents.month_end import Checklist
-from private_ledger.reports.exports import SavedExport, csv_text, current_checkpoint, safe_cell, save_audited, stamp
+from private_ledger.reports.exports import (SavedExport, csv_text, current_checkpoint, provenance_rows, safe_cell,
+                                           save_audited, stamp)
 from private_ledger.workspaces import Workspace
 
 STATUS_TEXT = {"done": "Done", "open": "Open", "attention": "Needs attention"}
 
 
 def render_csv(cl: Checklist, client_name: str, prepared_by: str, generated_at: str, checkpoint: str = "") -> str:
-    rows = [["Month-end checklist", safe_cell(client_name)], ["Month", cl.month], ["Month end", cl.month_end],
-            ["Prepared by", safe_cell(prepared_by)], ["Generated at (UTC)", generated_at[:19].replace("T", " ")],
-            ["Audit checkpoint", safe_cell(checkpoint)], [], ["Item", "Status", "Detail", "Where to fix it"]]
+    rows = provenance_rows("Month-end checklist", client_name, generated_at, checkpoint) + [
+            ["Prepared by", safe_cell(prepared_by)], ["Month", cl.month], ["Month end", cl.month_end],
+            [], ["Item", "Status", "Detail", "Where to fix it"]]
     for i in cl.items:
         rows.append([safe_cell(i.title), STATUS_TEXT.get(i.status, i.status), safe_cell(i.detail), i.where])
     return csv_text(rows)

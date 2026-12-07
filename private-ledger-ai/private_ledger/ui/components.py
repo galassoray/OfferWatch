@@ -24,6 +24,19 @@ def fmt_ts(iso: str | None, seconds: bool = False) -> str:
     return text[: 19 if seconds else 16] + " UTC"
 
 
+SUPPORT_SENTENCE = "If you need help, run verify.bat and include the output plus the latest log file."
+
+
+def log_status(log_dir) -> tuple[str, str, str]:
+    """(kind, title, body) for the System tab: where error logs are and which is the latest."""
+    from pathlib import Path
+    logs = sorted(Path(log_dir).glob("error-*.txt")) if Path(log_dir).exists() else []
+    latest = f"Latest: {logs[-1].name} ({len(logs)} in total)." if logs else "No errors have been logged."
+    return ("info", "Error logs and getting help",
+            f"When something unexpected goes wrong, the details are saved in {log_dir} (one file per error, named "
+            f"error-<date and time>.txt). {latest} {SUPPORT_SENTENCE}")
+
+
 def tip(title: str, body_html: str) -> str:
     """Secondary help: a one-line, collapsed "How this works" disclosure (click to open).
     ``body_html`` is trusted, static copy written in this codebase."""

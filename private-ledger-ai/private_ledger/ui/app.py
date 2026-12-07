@@ -1338,6 +1338,7 @@ def build_app(services: Services) -> gr.Blocks:
              f"http://{s.host}:{s.port}" + (", password protected." if s.ui_password else ".")),
             ("success" if reg.ok else "danger", "Client list audit trail",
              f"Verified, {reg.events} events." if reg.ok else f"BROKEN at event #{reg.first_bad_seq}."),
+            ui.log_status(s.data_dir / "logs"),
         ]
         return "".join(ui.banner(k, t, b) for k, t, b in items)
 

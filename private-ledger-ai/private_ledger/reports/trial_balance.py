@@ -13,8 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from private_ledger.reports.exports import (SavedExport, csv_text, current_checkpoint, plain_amount, safe_cell,
-                                           save_audited, stamp)
+from private_ledger.reports.exports import (SavedExport, csv_text, current_checkpoint, plain_amount, provenance_rows,
+                                           safe_cell, save_audited, stamp)
 from private_ledger.workspaces import Workspace
 
 COLUMNS = ["Account code", "Account name", "Type", "Debit balance", "Credit balance"]
@@ -71,13 +71,11 @@ def build(rows, date_from: str | None = None, date_to: str | None = None,
 
 
 def render_csv(tb: TrialBalance, client_name: str, prepared_by: str, generated_at: str, checkpoint: str = "") -> str:
-    rows = [["Trial balance", safe_cell(client_name)],
+    rows = provenance_rows("Trial balance", client_name, generated_at, checkpoint) + [
+            ["Prepared by", safe_cell(prepared_by)],
             ["Basis", safe_cell(tb.basis)],
             ["Period lock", safe_cell(tb.lock_status)],
             ["Totals", "balanced" if tb.balanced else "NOT balanced: investigate before relying on it"],
-            ["Prepared by", safe_cell(prepared_by)],
-            ["Generated at (UTC)", generated_at[:19].replace("T", " ")],
-            ["Audit checkpoint", safe_cell(checkpoint)],
             [],
             COLUMNS]
     for ln in tb.lines:
