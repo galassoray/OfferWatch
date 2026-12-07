@@ -891,5 +891,5 @@ summary arithmetic, and that the real web server starts with telemetry off. Over
 - **Requests run one at a time** (`queue(default_concurrency_limit=1)`), so a large upload
   holds up chat until it finishes.
 
-See `AGENT_LIMITS_REPORT.md` for what the agents can do and how their boundary is proven, and
+See `HARDENING_REPORT.md` for the reliability and clarity work of the latest pass, `AGENT_LIMITS_REPORT.md` for what the agents can do and how their boundary is proven, and
 `LIMITS_REPORT.md` for what the latest pass added, how each safety property is proven, and what remains out of scope.
