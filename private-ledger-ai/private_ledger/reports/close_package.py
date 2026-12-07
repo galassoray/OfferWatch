@@ -83,7 +83,7 @@ class ClosePackage:
         o = self.open_items
         waiting = sum(o.waiting.values())
         return (f"{waiting} item(s) waiting for review ({len(o.blocked)} to fix or reject first, "
-                f"{len(o.high_notes)} high-severity finding(s)); {len(o.unmatched)} statement line(s) unmatched; "
+                f"{len(o.high_notes)} high-severity finding(s)); {len(o.unmatched)} statement line(s) not in the books; "
                 f"{len(o.pending_reversals)} reversal(s) waiting.")
 
 

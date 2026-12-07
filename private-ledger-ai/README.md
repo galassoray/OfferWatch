@@ -29,6 +29,9 @@ This first vertical slice lets you:
    - run **automated preparation**: process a batch of documents, build a **month-end pack**, or
      **Prepare everything** (drop documents and a bank statement, get every proposal queued in a
      suggested review order). Automated runs only queue proposals; see *Automated runs*;
+   - **Prepare period close** for a date range: entries assembled from related documents, matches,
+     "needs your judgment" notes, checklists, workpapers, cash position and a prioritized review
+     list in one run; see *Preparing the close*;
 10. **reverse** any posted entry in one action, **import a chart of accounts** from CSV or
     Excel, and view a **trial balance** as of any date or for any period (CSV export);
 11. view a **hash-chained audit trail** and verify it, including against **independent
@@ -378,6 +381,8 @@ are replaced with functions that fail the test if called).
 | Document batch (run) | Documents → Process documents automatically | up to 25 documents | summaries; journal entries via the drafter | via the above |
 | Month-end pack (run) | Close & Review → Prepare month-end pack | the month's books, queue, reconciliations | review notes via the above; a CSV pack | no |
 | Hands-off preparation (run) | Home → Prepare everything | new documents and statements | everything the runs above propose | via the above |
+| Transaction assembler | Documents → Assemble one entry from several documents; Prepare everything | 2-4 documents of one transaction | one journal entry citing all of them, or a judgment note | yes |
+| Period close (run) | Close & Review → Prepare period close | a date range, new documents and statements | everything the runs above propose, plus checklist notes | via the above |
 
 **Audit & Controls → Agent activity** lists every run: who asked, what, what it read, outcome,
 proposals, evidence strength or the reason it declined.
@@ -416,6 +421,68 @@ approve). **Agent activity** shows the run itself as `▶ name (run id)` and eac
 as `↳ name (part of run id)`. **Stop** asks the run to end after the current document or step;
 what was already queued stays queued and the summary says it stopped early. A run works on one
 item at a time; start the next run when the first has finished.
+
+### Preparing the close
+
+**Assemble one entry from several documents** (Documents tab, and a step of Prepare everything and
+Prepare period close). An invoice and the receipt for its payment, a bill and the payment
+confirmation, or either with the bank statement: drafting each on its own would record the
+transaction two or three times. The assembler records it once and cites every document. Before
+the AI is asked, the code checks that every document belongs to this client and that at least one
+amount appears in all of them. After, the entry must be exactly one, cite every document, have a
+total that appears in every document, and pass the accounting rules, the evidence check and the
+duplicate check. A partial payment (invoice 1,080.00, receipt 1,000.00) is therefore not recorded
+as a full one: you get a review note instead. Inside Prepare everything, documents whose largest
+amounts (their totals) are equal are assembled first, and are then not drafted again one by one.
+
+**Close package** (month-end pack, Prepare everything, Prepare period close; on screen, in the
+CSV and as a PDF with sign-off):
+- *Open items*: statement lines not in the books (marked when a drafted entry is waiting),
+  reversals waiting, high-severity findings, items that would fail their checks now, cash
+  accounts with postings but no statement;
+- *Cash position* from **posted entries only**: opening, money in, money out, closing, the latest
+  statement closing balance, the outstanding items and statement lines that explain the
+  difference, and what is left unexplained (0.00 = reconciled). Proposals waiting are counted
+  beside it, never in it. If entries were posted after the statement was processed it says
+  *re-run* instead of showing a misleading figure;
+- *Suggested next actions* in plain words, each saying where to do it;
+- the *suggested review order*.
+
+**High priority and the daily driver.** The review order now uses more signals within its seven
+groups: an entry that records a statement line not yet in the books comes first (approving it lets
+the reconciliation complete), then larger amounts, then the oldest; each item states its reasons.
+*High priority* = items that would fail their checks, high-severity findings, corrections, entries
+needing care, anything holding up a reconciliation, "needs your judgment" notes, entries of
+5,000.00 or more, and medium findings waiting over 14 days. On **Home**, the main button becomes
+**Review N high-priority items**: it opens the Review Queue on **Show → High priority**, in the
+suggested order, and after each decision the next high-priority item opens. The **What needs
+attention** card lists the high-priority breakdown, statement lines not in the books, stale or
+unexplained reconciliations and the latest automated run; it is recomputed whenever Home is shown.
+
+**"Needs your judgment" notes.** When automation cannot propose an entry with confidence, it
+raises a review note that says what is missing or conflicting and what to check, instead of
+staying silent: drafts refused by the evidence or accounting checks, invoices, bills, receipts and
+payroll reports that got no entry, statement lines missing from the books that could not be
+drafted, a statement that was not read in full, and documents that do not add up to one
+transaction. It stays silent only when no decision is needed (already in the books, the local AI
+was unavailable, a memo with no transaction). A note is never raised twice for the same records.
+
+**Prepare period close** (Close & Review). Choose the period (From / To), drop the period's
+documents and statements, and click **Prepare period close**. In order, it:
+1. checks the period: refuses one that is entirely inside the period lock (warns when it starts
+   inside it);
+2. uploads the files, assembles related documents, processes the other new documents, processes
+   each new statement end to end, and reviews the period's books for anomalies;
+3. builds the month-end checklist for every month in the period and raises a note for each item
+   needing attention;
+4. saves the reconciliation workpaper (PDF) for each statement processed;
+5. builds the close package and lists the prepared entries dated outside the period, so you can
+   check they belong to it;
+6. saves one audited CSV and one audited PDF.
+
+It refuses to approve, post, match, lock or unlock the period or change posted data; to prepare a
+fully locked period; to guess the cash account when there are several; and everything its parts
+refuse. Stop ends it after the current step.
 
 **Automated runs will not:** approve, reject, post, record or undo a match, acknowledge a note,
 lock a period or change any posted record or proposal; guess the cash account when a client has
@@ -998,6 +1065,12 @@ summary arithmetic, and that the real web server starts with telemetry off. Over
   cannot be resumed; start it again and it picks up only what is still new. A document is "new"
   until a proposal uses it or a run processed it, so a declined document is not retried by
   *Process all new documents* (tick it to retry).
+- **Assembly**: it needs one amount shown in every document and an entry total shown in every
+  document, so partial payments, discounts or fees netted out become judgment notes rather than
+  entries. The automatic grouping in Prepare everything pairs documents only by equal totals.
+- **Close package**: the cash position covers asset accounts named like cash or bank (or used in
+  a reconciliation); the unexplained difference relies on the latest reconciliation of the period.
+- **High priority** uses fixed thresholds (5,000.00; 14 days), not the client's materiality.
 - **Reconciliation**:
   - split matching joins at most 3 lines to one and never many to many; larger batches
     (e.g. a deposit of ten checks) become exceptions;

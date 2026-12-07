@@ -22,6 +22,10 @@ nothing in the books until a named person approves it.
 - **Prepare a whole batch at once.** Drop a folder's worth of documents and a bank statement and
   it drafts the entries, matches the statement, raises notes for anything unusual, and lists
   everything waiting for you in a suggested order. It still only prepares: you approve each item.
+- **Prepare the period close.** For a date range it assembles one entry from related documents (an
+  invoice and its receipt), matches the bank statement, builds the checklists and workpapers,
+  shows the cash position from posted entries, and tells you what to review first. When it is not
+  sure, it says so in a "needs your judgment" note instead of guessing.
 - **Produce workpapers.** Reconciliation workpaper (PDF and CSV), trial balance, posted journal,
   and month-end checklist exports. Each export is saved with a checksum and recorded.
 - **Keep a tamper-evident record** of everything that happens. You can verify it at any time, and

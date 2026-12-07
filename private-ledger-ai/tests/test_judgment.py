@@ -20,6 +20,10 @@ def test_explain_says_what_is_missing_and_what_to_check_or_stays_silent():
     assert judgment.explain(declined("already in the books as journal entry #4", "duplicate", rejected=1)) is None
     assert judgment.explain(NS(status="error", message="Agent failed: connection refused", errors=[])) is None
     assert judgment.explain(NS(status="proposed", message="", errors=[])) is None
+    # A garbage draft that also resembles an existing entry still needs a person: the document is not handled.
+    both = declined("weak evidence: 25.00 not in the text; already in the books as journal entry #6",
+                    "weak_evidence", "duplicate", rejected=1)
+    assert "not in the document" in judgment.explain(both)[0]
     what, check = judgment.explain(declined("weak evidence: amount(s) 999.00 do not appear", "weak_evidence", rejected=1))
     assert "not in the document" in what and "999.00" in what and "voucher form" in check
     what, check = judgment.explain(declined("period_locked at entry: closed through 2026-03-31", "period_locked", rejected=1))
@@ -85,3 +89,4 @@ def test_judgment_notes_are_high_priority(settings):
     item = next(p for p in q.priority_items(ws) if p.proposal_id == r.note_proposal_ids[0])
     assert item.high and item.blocks_reconciliation and "needs your judgment" in item.reason
     assert r.note_proposal_ids[0] in [row[0] for row in q.queue_rows(ws, "High priority")]
+    assert any(line.startswith("1 item(s) need your judgment") for line in q.attention(ws).lines)

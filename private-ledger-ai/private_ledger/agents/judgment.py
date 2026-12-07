@@ -29,7 +29,9 @@ def explain(result) -> tuple[str, str] | None:
         return None
     codes = {e.get("code") for e in getattr(result, "errors", []) or [] if isinstance(e, dict)}
     message = str(getattr(result, "message", "")).removeprefix("No proposal made: ")
-    if "duplicate" in codes or "already in the books" in message:
+    # "Already in the books" needs no decision only when it is the draft's ONLY problem: a draft with
+    # invented amounts that happens to resemble an existing entry says nothing about the document.
+    if codes == {"duplicate"} or (not codes and "already in the books" in message):
         return None
     if "weak_evidence" in codes:
         return (f"the AI's draft used amounts that are not in the document ({_short(message)})",

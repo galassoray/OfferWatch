@@ -593,6 +593,10 @@ def attention(ws: Workspace) -> Attention:
     for g in sorted(by_group):
         if g <= 4:
             a.lines.append(f"{by_group[g]} × {GROUPS[g].lower()}")
+    judged = sum(1 for p in items if any(s.startswith("needs your judgment") for s in p.signals))
+    if judged:
+        a.lines.append(f"{judged} item(s) need your judgment: automation proposed no entry for them (review notes "
+                       "say what is missing and what to check)")
     blocks = sum(p.blocks_reconciliation for p in items)
     if blocks:
         a.lines.append(f"{blocks} entr{'y' if blocks == 1 else 'ies'} holding up a bank reconciliation (approve, then "
