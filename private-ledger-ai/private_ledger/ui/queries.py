@@ -577,6 +577,8 @@ class Attention:
     lines: list[str] = field(default_factory=list)       # plain-language items, most important first
     first_high: int | None = None
     last_run: str = ""                                   # latest automated run: "when · what"
+    readiness: object = None                             # reports.close_package.Readiness for `period`
+    period: tuple[str, str] = ("", "")
 
 
 def attention(ws: Workspace) -> Attention:
@@ -605,25 +607,32 @@ def attention(ws: Workspace) -> Attention:
         s.startswith("a large amount") for s in p.signals))
     if large:
         a.lines.append(f"{large} large entr{'y' if large == 1 else 'ies'} (5,000.00 or more)")
-    start, end = close_package.default_period(ws)
-    pkg = close_package.build_package(ws, start, end, items)
-    if pkg.open_items.unmatched:
-        a.lines.append(f"{len(pkg.open_items.unmatched)} statement line(s) not in the books ({start[:7]})")
-    for c in pkg.cash:
-        if c.stale:
-            a.lines.append(f"Account {c.account}: entries posted since its statement was processed; process it again")
-        elif c.unexplained_cents:
-            a.lines.append(f"Account {c.account}: unexplained difference of {money(c.unexplained_cents)}")
-    for code in pkg.open_items.unreconciled:
-        a.lines.append(f"Account {code}: postings in {start[:7]} but no statement reconciled")
     conn = ws.connect()
     try:
         row = conn.execute("SELECT ts, target, details FROM audit_log WHERE action = 'agent.run' AND "
                            "details LIKE '%\"batch\":true%' ORDER BY seq DESC LIMIT 1").fetchone()
     finally:
         conn.close()
+    latest = json.loads(row["details"]) if row else {}
+    # The period of the latest automated run, so Home always describes what that run prepared.
+    period = latest.get("period") if isinstance(latest.get("period"), list) and len(latest["period"]) == 2 else None
+    start, end = period or close_package.default_period(ws)
+    a.period = (start, end)
+    pkg = close_package.build_package(ws, start, end, items)
+    a.readiness = pkg.readiness
+    if pkg.open_items.unmatched:
+        a.lines.append(f"{len(pkg.open_items.unmatched)} statement line(s) not in the books "
+                       f"({start} to {end})")
+    for c in pkg.cash:
+        if c.stale:
+            a.lines.append(f"Account {c.account}: entries posted since its statement was processed; process it again")
+        elif c.unexplained_cents:
+            a.lines.append(f"Account {c.account}: unexplained difference of {money(c.unexplained_cents)}")
+    for code in pkg.open_items.unreconciled:
+        a.lines.append(f"Account {code}: postings in {start} to {end} but no statement reconciled")
+    a.lines += [g[0].upper() + g[1:] for g in pkg.coverage]
     if row:
-        d = json.loads(row["details"])
+        d = latest
         if d.get("batch_kind", row["target"].partition(":")[2]) == row["target"].partition(":")[2]:
             a.last_run = f"{fmt_ts(row['ts'])} · {(d.get('message') or '')[:300]}"
     return a

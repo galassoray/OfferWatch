@@ -197,7 +197,8 @@ class Services:
             workpaper=lambda recon: recon_report.export_pdf(ws, recon, self.actor, dl),
             export=lambda r: period_report.export_csv(ws, r, self.actor, dl, audit.utc_now()),
             export_pdf=lambda r: period_report.export_pdf(ws, r, self.actor, dl, audit.utc_now()),
-            actor=self.actor, should_stop=lambda: runctx.stop_requested(client_id), progress=progress)
+            actor=self.actor, should_stop=lambda: runctx.stop_requested(client_id), progress=progress,
+            reprocess=lambda d, a: self.process_statement(client_id, d, a, progress=progress))
 
     def prepare_month_end_pack(self, client_id: str, month: str, raise_checklist_notes: bool = True, progress=None):
         """Anomaly notes, checklist (and notes for items needing attention), unmatched lines, review

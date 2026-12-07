@@ -175,7 +175,7 @@ def build_app(services: Services) -> gr.Blocks:
                          + next_html)
         title = ui.page_title(d.client_name, "Overview of this client workspace")
         return (title, ui.kpi_grid(cards), next_html, gr.Button(value=nxt[2], visible=True), nxt[3],
-                ui.attention_card(att.high, att.lines, att.last_run)
+                ui.attention_card(att.high, att.lines, att.last_run, att.readiness, att.period)
                 + ui.section("Recent activity") + ui.activity_list(d.recent), gr.Column(visible=False),
                 gr.Column(visible=True))
 
@@ -603,59 +603,6 @@ def build_app(services: Services) -> gr.Blocks:
         accts = services.cash_accounts(cid) if cid else []
         return gr.Dropdown(choices=[("Automatic (one bank account only)", AUTO_ACCOUNT), *accts], value=AUTO_ACCOUNT)
 
-    @guarded("preparing everything")
-    def run_hands_off(cid, files, account, assemble=True, progress=gr.Progress()):
-        hide = gr.Dataframe(value=[], visible=False)
-        if not cid:
-            return (ui.banner("warning", "Select a client first"), hide, hide, gr.DownloadButton(visible=False), gr.skip(),
-                    gr.DownloadButton(visible=False), "")
-        paths = [Path(f if isinstance(f, str) else f.name) for f in (files or [])]
-        if len(paths) > MAX_FILES_PER_UPLOAD:
-            return (ui.banner("warning", f"{len(paths)} files chosen; upload at most {MAX_FILES_PER_UPLOAD} at a time",
-                              "Nothing was done. Choose fewer files and try again."), hide, hide,
-                    gr.DownloadButton(visible=False), gr.skip(), gr.DownloadButton(visible=False), "")
-        progress(0.01, desc="Starting: documents first, then statements, one at a time…")
-        try:
-            r = services.prepare_everything(cid, [(p, p.name) for p in paths] or None,
-                                            None if account in (None, "", AUTO_ACCOUNT) else account,
-                                            progress=lambda f, d: progress(max(f, 0.01), desc=d),
-                                            assemble=bool(assemble))
-        finally:
-            for p in paths:  # uploads are client data: never leave copies in the temp folder
-                try:
-                    os.remove(p)
-                except OSError:
-                    pass
-        rows = [[u.name, "uploaded" if u.status == "indexed" else u.status, "", u.message] for u in r.uploads]
-        rows += [[e.partition(":")[0], "could not be read", "", e.partition(":")[2].strip()] for e in r.upload_errors]
-        rows += [[" + ".join(a.names), "assembled into one entry" if a.status == "proposed" else
-                  "not assembled (drafted one by one)", ", ".join(f"#{i}" for i in a.proposal_ids),
-                  _short_reason(a.message)] for a in r.assemblies]
-        rows += [[o.name, o.status_text, ", ".join(f"#{i}" for i in o.proposal_ids), _short_reason(o.message)]
-                 for o in (r.documents.outcomes if r.documents else [])]
-        rows += [[s.name, "statement " + s.status, ", ".join(f"#{i}" for i in s.proposal_ids), _short_reason(s.message)]
-                 for s in r.statements]
-        if r.anomaly_ids:
-            rows.append(["Books (anomaly review)", "notes raised", ", ".join(f"#{i}" for i in r.anomaly_ids), ""])
-        order = [[p.rank, p.proposal_id, p.group_name, p.kind.replace("_", " "), p.what, p.reason, p.origin]
-                 for p in r.priority]
-        if not rows:
-            msg = ui.banner("info", "Nothing new to prepare", "No new documents or statements were found and the books "
-                            "show no new findings, so nothing was added to the Review Queue. Drop files above to start."
-                            + (f" {ui.plural(len(order), 'item')} already waiting are listed below in the suggested "
-                               "review order." if order else "") + audit_note(cid, "agent.run"))
-        else:
-            kind = "warning" if r.stopped or any(s.status == "skipped" for s in r.statements) else "success"
-            msg = ui.banner(kind, f"Run {r.batch_id}: {len(r.proposal_ids)} proposal(s) prepared for review",
-                            r.message + " In the Review Queue, choose this run under Approve several proposals at "
-                            "once to see just its proposals, or work down the suggested order below; each item is "
-                            "checked again when you approve it." + audit_note(cid, "agent.run"))
-        return (msg, gr.Dataframe(value=rows, visible=bool(rows)), gr.Dataframe(value=order, visible=bool(order)),
-                gr.DownloadButton(value=str(r.export.download), visible=True) if r.export else
-                gr.DownloadButton(visible=False), None,
-                gr.DownloadButton(value=str(r.export_pdf.download), visible=True) if r.export_pdf else
-                gr.DownloadButton(visible=False), ui.close_package_html(r.package) if r.package else "")
-
     @guarded("preparing the period close")
     def run_period_close(cid, start, end, files, account, assemble=True, progress=gr.Progress()):
         hide = gr.Dataframe(value=[], visible=False)
@@ -694,6 +641,9 @@ def build_app(services: Services) -> gr.Blocks:
                   _short_reason(o.message)] for o in (prep.documents.outcomes if prep.documents else [])]
         rows += [[s.name, "statement " + s.status, ", ".join(f"#{i}" for i in s.proposal_ids), _short_reason(s.message)]
                  for s in prep.statements]
+        rows += [[name, "statement processed again", ", ".join(f"#{i}" for i in pr.proposal_ids),
+                  "entries were approved since it was last processed; " + _short_reason(pr.message)]
+                 for _, name, pr in r.refreshed]
         if prep.anomaly_ids:
             rows.append(["Books (anomaly review)", "notes raised", ", ".join(f"#{i}" for i in prep.anomaly_ids), ""])
         for cl in r.checklists:
@@ -706,12 +656,14 @@ def build_app(services: Services) -> gr.Blocks:
                          f"{o['date']} {o['memo']}: check it belongs to this period"])
         order = [[p.rank, p.proposal_id, p.group_name + (" · high" if p.high else ""), p.kind.replace("_", " "),
                   p.what, p.amount, p.reason] for p in r.priority]
+        rd = r.package.readiness if r.package else None
         kind = "warning" if r.status == "stopped" or r.warnings or any(s.status == "skipped" for s in prep.statements) \
-            else "success"
+            or (rd and rd.level in ("blocked", "needs_documents")) else "success"
         body = r.message + "".join(f" ⚠ {w}" for w in r.warnings) + (
             " Start with Home → Review high-priority items, or work down the order below; each item is checked again "
             "when you approve it." + audit_note(cid, "agent.run"))
-        msg = ui.banner(kind, f"Period close {r.batch_id}: {len(r.proposal_ids)} proposal(s) prepared for review", body)
+        msg = ui.banner(kind, (f"{rd.label} · " if rd else "")
+                        + f"run {r.batch_id}: {len(r.proposal_ids)} proposal(s) prepared for review", body)
         wps = [str(w.download) for w in r.workpapers]
         return (msg, ui.close_package_html(r.package) if r.package else "",
                 gr.Dataframe(value=rows, visible=bool(rows)), gr.Dataframe(value=order, visible=bool(order)),
@@ -1624,48 +1576,54 @@ def build_app(services: Services) -> gr.Blocks:
                         next_btn = gr.Button("Next step", variant="primary", visible=False, scale=0, min_width=220)
                     next_target = gr.State("home")
                     activity = H()
-                    with gr.Accordion("Prepare everything (hands-off)", open=False) as hands_acc:
-                        H('<div class="pla-help">Drop this client&#39;s new documents and bank statement here (or use what '
-                          "is already uploaded) and get a complete package to review: entries drafted from the "
-                          "documents, the statement matched and diagnosed, review notes for anything unusual, and "
-                          "everything waiting in a suggested review order. <b>Nothing is approved, posted or matched"
-                          "</b>; it all waits in the Review Queue for you.</div>"
-                          + ui.tip("What it does and will not do",
-                                   "In order: uploads the files; if ticked, assembles documents with the same total "
-                                   "(an invoice and its receipt) into one entry citing all of them; processes each "
-                                   "other new document (cited summary, then "
-                                   "only the entries it clearly supports, each checked against the accounting rules, "
-                                   "the document and the books); processes each new bank statement end to end against "
-                                   "the cash account (matches, split matches, diagnosis, review notes, and entries for "
-                                   "missing lines only when the statement was read completely); reviews the books for "
-                                   "anomalies; then orders everything in the Review Queue and saves one audited CSV. "
-                                   "It never approves, posts, records or undoes a match, locks a period or changes "
-                                   "posted data. It will not guess the cash account when the client has several: "
-                                   "choose it below. Up to 25 documents and 5 statements per run, one at a time; "
-                                   "<b>Stop</b> ends the run cleanly after the current step and keeps what was already "
-                                   "queued. After you approve, run it again (or Process end to end) so the new entries "
-                                   "are matched."))
-                        hands_files = gr.File(label="New documents and bank statements (optional)", file_count="multiple",
-                                              type="filepath")
-                        hands_acct = gr.Dropdown(label="Cash account for bank statements", choices=[], value=None,
-                                                 info="Leave on Automatic only if this client has one bank account.")
-                        hands_assemble = gr.Checkbox(value=True, label="Assemble related documents (same total, "
-                                                     "e.g. an invoice and its receipt) into one entry first")
+                    with gr.Accordion("Prepare the period (one click)", open=True) as hands_acc:
+                        H('<div class="pla-help">Choose the period, drop its documents and bank statements (or use '
+                          "what is already uploaded), and click <b>Prepare the period</b>. You get the fullest package "
+                          "that can be prepared safely: entries (one entry for related documents such as an invoice "
+                          "and its receipt), bank matches, review notes for anything unusual or needing your judgment "
+                          "with alternative entries where the client's history suggests them, a checklist for each "
+                          "month, the reconciliation workpaper, the cash position, a <b>close readiness</b> status and "
+                          "a prioritized review list. <b>Nothing is approved, posted, matched or locked</b>: every item "
+                          "waits in the Review Queue for you. After approving, click it again: statements are processed "
+                          "again so the new entries get their matches.</div>"
+                          + ui.tip("What it automates and what it refuses",
+                                   "The same run as Close &amp; Review → Prepare period close. In order: checks the "
+                                   "period (refuses a period that is already locked); uploads the files; assembles "
+                                   "related documents (same amount, amounts that add up, an invoice with its partial "
+                                   "payment); processes every other new document; processes every new statement end "
+                                   "to end, and statements again when entries were approved since; reviews the "
+                                   "period's books for anomalies; builds the checklists; saves the workpapers and the "
+                                   "close package (CSV and PDF). It never approves, posts, matches, locks the period or "
+                                   "changes posted data; never guesses the cash account when there are several; "
+                                   "drafts nothing from a statement it could not read in full. Up to 25 documents and "
+                                   "5 statements per run, one at a time; <b>Stop</b> ends it after the current step."))
+                        with gr.Row(equal_height=True):
+                            hands_from = gr.Textbox(label="From (YYYY-MM-DD)", value=PC_START, scale=1)
+                            hands_to = gr.Textbox(label="To (YYYY-MM-DD)", value=PC_END, scale=1)
+                            hands_acct = gr.Dropdown(label="Cash account for bank statements", choices=[], value=None,
+                                                     scale=2, info="Leave on Automatic only if this client has one "
+                                                     "bank account.")
+                        hands_files = gr.File(label="The period's documents and bank statements (optional)",
+                                              file_count="multiple", type="filepath")
+                        hands_assemble = gr.Checkbox(value=True, label="Assemble related documents into one entry "
+                                                     "first (same amount, amounts that add up, partial payments)")
                         with gr.Row(elem_classes="pla-actionrow"):
-                            hands_btn = gr.Button("Prepare everything", variant="primary", scale=0, min_width=240)
+                            hands_btn = gr.Button("Prepare the period", variant="primary", scale=0, min_width=240)
                             hands_stop = gr.Button("Stop after the current step", variant="stop", scale=0,
                                                    min_width=240)
-                            hands_dl = gr.DownloadButton("Download review package (CSV)", visible=False, scale=0)
+                            hands_dl = gr.DownloadButton("Download close package (CSV)", visible=False, scale=0)
                             hands_pdf = gr.DownloadButton("Download close package (PDF)", visible=False, scale=0)
                         hands_msg = H()
                         hands_card = H()
                         hands_table = gr.Dataframe(headers=["Item", "Result", "Proposals", "Notes"], value=[],
                                                    interactive=False, wrap=True, visible=False, show_label=False,
                                                    column_widths=["24%", "16%", "14%", "46%"])
-                        hands_order = gr.Dataframe(headers=["#", "Proposal", "Group", "Type", "What", "Why here",
-                                                            "From run"], value=[], interactive=False, wrap=True,
+                        hands_order = gr.Dataframe(headers=["#", "Proposal", "Group", "Type", "What", "Amount",
+                                                            "Why here"], value=[], interactive=False, wrap=True,
                                                    visible=False, label="Suggested review order",
-                                                   column_widths=["5%", "8%", "14%", "11%", "24%", "24%", "14%"])
+                                                   column_widths=["5%", "8%", "14%", "10%", "24%", "9%", "30%"])
+                        hands_wp = gr.File(label="Reconciliation workpapers (PDF)", file_count="multiple",
+                                           interactive=False, visible=False)
 
             # ---------------------------------------------------------------- Documents
             with gr.Tab("Documents", id="docs") as docs_tab:
@@ -2373,28 +2331,32 @@ def build_app(services: Services) -> gr.Blocks:
                     [batch_doc_select, batch_doc_msg, batch_doc_table])
         batch_doc_btn.click(lambda c, sel, pr=gr.Progress(): run_batch_docs(c, sel, False, pr),
                             [client, batch_doc_select], [batch_doc_msg, batch_doc_table, batch_doc_select]).then(
-            refresh_queue, [client, status_filter, kind_filter], queue_outputs)
+            refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs)
         batch_new_btn.click(lambda c, pr=gr.Progress(): run_batch_docs(c, [], True, pr),
                             [client], [batch_doc_msg, batch_doc_table, batch_doc_select]).then(
-            refresh_queue, [client, status_filter, kind_filter], queue_outputs)
-        hands_btn.click(run_hands_off, [client, hands_files, hands_acct, hands_assemble],
-                        [hands_msg, hands_table, hands_order, hands_dl, hands_files, hands_pdf, hands_card]).then(
+            refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs)
+        hands_outputs = [hands_msg, hands_card, hands_table, hands_order, hands_dl, hands_pdf, hands_wp, hands_files]
+        busy = lambda: gr.Button(interactive=False, value="Preparing… (see progress)")  # noqa: E731
+        hands_btn.click(busy, None, [hands_btn], queue=False).then(
+            run_period_close, [client, hands_from, hands_to, hands_files, hands_acct, hands_assemble],
+            hands_outputs).then(lambda: gr.Button(interactive=True, value="Prepare the period"), None, [hands_btn]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs)
         hands_stop.click(lambda c: (services.stop_automation(c), ui.banner(
             "info", "Stopping after the current step", "Proposals already queued stay in the Review Queue."))[1]
                          if c else "", [client], [hands_msg], queue=False)
         home_tab.select(hands_accounts, [client], [hands_acct])
-        switch.then(lambda c: (hands_accounts(c), "", gr.Dataframe(value=[], visible=False),
-                               gr.Dataframe(value=[], visible=False), gr.DownloadButton(visible=False), None,
-                               gr.DownloadButton(visible=False), ""),
-                    [client], [hands_acct, hands_msg, hands_table, hands_order, hands_dl, hands_files, hands_pdf,
-                               hands_card])
+        switch.then(lambda c: (hands_accounts(c), "", "", gr.Dataframe(value=[], visible=False),
+                               gr.Dataframe(value=[], visible=False), gr.DownloadButton(visible=False),
+                               gr.DownloadButton(visible=False), gr.File(value=None, visible=False), None),
+                    [client], [hands_acct, *hands_outputs])
         docs_tab.select(asm_choices, [client], [asm_select])
         switch.then(lambda c: (asm_choices(c), "", ""), [client], [asm_select, asm_msg, asm_instr])
         asm_btn.click(run_assembly, [client, asm_select, asm_instr], [asm_msg, asm_select]).then(
-            refresh_queue, [client, status_filter, kind_filter], queue_outputs)
+            refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs)
         pc_outputs = [pc_msg, pc_card, pc_table, pc_order, pc_csv, pc_pdf, pc_wp, pc_files]
-        pc_btn.click(run_period_close, [client, pc_from, pc_to, pc_files, pc_acct, pc_assemble], pc_outputs).then(
+        pc_btn.click(busy, None, [pc_btn], queue=False).then(
+            run_period_close, [client, pc_from, pc_to, pc_files, pc_acct, pc_assemble], pc_outputs).then(
+            lambda: gr.Button(interactive=True, value="Prepare period close"), None, [pc_btn]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs)
         pc_stop.click(lambda c: (services.stop_automation(c), ui.banner(
             "info", "Stopping after the current step", "Proposals already queued stay in the Review Queue."))[1]
@@ -2496,7 +2458,7 @@ def build_app(services: Services) -> gr.Blocks:
             lambda c: q.match_rows(ws_of(c)) if c else [], [client], [rm_table]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)
         recon_all_btn.click(process_recon, [client, recon_doc, recon_acct], recon_clear).then(
-            refresh_queue, [client, status_filter, kind_filter], queue_outputs)
+            refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs)
         recon_btn.click(run_recon, [client, recon_doc, recon_acct], recon_clear).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)
         e_table.select(pick_exception, [exc_state], [picked_exc, exc_panel])
@@ -2516,7 +2478,7 @@ def build_app(services: Services) -> gr.Blocks:
         me_btn.click(build_month_end, [client, me_month], [me_summary, me_table, me_state, me_msg, me_dl])
         pack_btn.click(prepare_pack, [client, me_month],
                        [pack_msg, pack_order, pack_unmatched, pack_dl, pack_pdf, pack_card]).then(
-            refresh_queue, [client, status_filter, kind_filter], queue_outputs)
+            refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs)
         switch.then(lambda: ("", gr.Dataframe(value=[], visible=False), gr.Dataframe(value=[], visible=False),
                              gr.DownloadButton(visible=False), gr.DownloadButton(visible=False), ""), None,
                     [pack_msg, pack_order, pack_unmatched, pack_dl, pack_pdf, pack_card])

@@ -382,15 +382,20 @@ def close_package_html(pkg) -> str:
             "proposals for the account that are not in any balance until approved.</div></div>")
 
 
-def attention_card(high: int, lines: list[str], last_run: str = "") -> str:
+def attention_card(high: int, lines: list[str], last_run: str = "", readiness=None, period=("", "")) -> str:
     """Home: what needs attention now. ``lines`` and ``last_run`` are escaped."""
+    head = ""
+    if readiness is not None and (lines or last_run):
+        head = readiness_html(readiness).replace("Close readiness:", f"Close readiness ({period[0]} to {period[1]}):"
+                                                 if period[0] else "Close readiness:", 1)
     if not lines and not last_run:
         return ('<div class="pla-attn ok"><div class="t">What needs attention</div><div>Nothing urgent: no '
                 "high-priority items, statements reconciled or not yet processed.</div></div>")
     body = "".join(f"<li>{esc(x)}</li>" for x in lines) or "<li>Nothing urgent.</li>"
     run = (f'<div class="run">Latest automated run: {esc(last_run)}</div>' if last_run else "")
     title = f"What needs attention · {plural(high, 'high-priority item')}" if high else "What needs attention"
-    return f'<div class="pla-attn{" hot" if high else ""}"><div class="t">{esc(title)}</div><ul>{body}</ul>{run}</div>'
+    return (f'<div class="pla-attn{" hot" if high else ""}"><div class="t">{esc(title)}</div>{head}<ul>{body}</ul>'
+            f'{run}</div>')
 
 
 def readiness_html(r) -> str:

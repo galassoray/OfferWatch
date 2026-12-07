@@ -64,7 +64,7 @@ def test_high_priority_view_and_home_attention_follow_the_suggested_order(settin
     a = q.attention(ws)
     assert a.high == len(high) and a.first_high == high[0].proposal_id
     assert any("holding up a bank reconciliation" in line for line in a.lines)
-    assert any("statement line(s) not in the books (2026-03)" in line for line in a.lines)
+    assert any("statement line(s) not in the books (2026-03-01 to 2026-03-31)" in line for line in a.lines)
     assert a.last_run.split(" · ", 1)[1].startswith(f"Hands-off preparation {r.batch_id}")
     # Reading priorities and attention changes nothing.
     assert (counts(conn), [tuple(p) for p in review_queue.list_proposals(conn)]) == before

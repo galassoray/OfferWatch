@@ -224,6 +224,7 @@ def _record(ws: Workspace, actor: str, res: HandsOffResult) -> None:
                                 "proposal_ids": s.proposal_ids} for s in res.statements],
                 "export": getattr(res.export, "saved", None) and res.export.saved.name,
                 "export_pdf": getattr(res.export_pdf, "saved", None) and res.export_pdf.saved.name,
-                "period": [res.package.start, res.package.end] if res.package else None, "exceptions": []})
+                "period": [res.package.start, res.package.end] if res.package else None,
+                "readiness": getattr(getattr(res.package, "readiness", None), "label", ""), "exceptions": []})
     finally:
         conn.close()

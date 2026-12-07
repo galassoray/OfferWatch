@@ -110,7 +110,8 @@ def _record(ws: Workspace, actor: str, pack: PackResult) -> None:
                 "outcome": "proposed" if pack.proposal_ids else "completed", "message": pack.message[:500],
                 "proposal_ids": pack.proposal_ids,
                 "sources": ["books: posted entries, reconciliations, review queue, documents, period lock"],
-                "unmatched_lines": len(pack.unmatched), "review_order": [p.proposal_id for p in pack.priority][:200],
+                "unmatched_lines": len(pack.unmatched), "period": list(month_end.month_bounds(pack.month)),
+                "readiness": getattr(getattr(pack.package, "readiness", None), "label", ""), "review_order": [p.proposal_id for p in pack.priority][:200],
                 "export": getattr(pack.export, "saved", None) and pack.export.saved.name,
                 "export_pdf": getattr(pack.export_pdf, "saved", None) and pack.export_pdf.saved.name,
                 "exceptions": []})

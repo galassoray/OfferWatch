@@ -71,6 +71,16 @@ class OpenItems:
 
 
 @dataclass
+class Readiness:
+    """One scannable status for the close (computed in code, read-only)."""
+    level: str          # needs_documents | blocked | review | ready
+    label: str          # "Needs documents" | "Blocked by 3 high-priority items" | "Ready for review (12 items)" | ...
+    summary: str        # the reasons, in one or two sentences
+    blocking: int = 0   # items that block the close outright
+    to_review: int = 0  # items that only need a decision
+
+
+@dataclass
 class ClosePackage:
     start: str
     end: str
@@ -83,6 +93,8 @@ class ClosePackage:
     other_blockers: list[str] = field(default_factory=list)         # blockers that are not proposals
     aging: list[dict] = field(default_factory=list)                 # {"category", "0-7", ..., "amount"}
     as_of: str = ""
+    coverage: list[str] = field(default_factory=list)               # statements that do not cover the period
+    readiness: "Readiness | None" = None
 
     @property
     def headline(self) -> str:
@@ -294,6 +306,8 @@ def next_actions(pkg: ClosePackage) -> list[str]:
     for code in o.unreconciled:
         acts.append(f"Bank Reconciliation: account {code} has postings in the period but no statement was reconciled; "
                     "upload its statement and process it.")
+    for gap in pkg.coverage:
+        acts.append(f"Bank Reconciliation: {gap}; upload the next statement and process it.")
     other = pick(lambda p: p.kind == "review_note" and not p.judged and p.severity != "high" and p.group != 1)
     if other:
         acts.append(f"Review Queue: acknowledge or dismiss the other {len(other)} finding(s) ({_ids(other)}).")
@@ -337,6 +351,48 @@ def default_period(ws: Workspace, today: str | None = None) -> tuple[str, str]:
     return month_end.month_bounds((last or today or date.today().isoformat())[:7])
 
 
+def readiness(pkg: ClosePackage) -> Readiness:
+    """Needs documents > Blocked > Ready for review > Ready to close (the first that applies)."""
+    o = pkg.open_items
+    missing = [f"account {c} has postings in the period but no bank statement" for c in o.unreconciled]
+    missing += pkg.coverage
+    hard = [p for p in pkg.priority if p.group == 1 or p.judged or p.severity == "high"]
+    hard_other = [c for c in pkg.cash if c.stale or c.unexplained_cents] + \
+        [u for u in o.unmatched if not u.get("drafted")]
+    decisions = len(pkg.blockers)
+    if missing:
+        return Readiness("needs_documents", "Needs documents",
+                         "Upload and process: " + "; ".join(missing) + ". The period cannot be reconciled without "
+                         "them.", len(missing), decisions)
+    if hard or hard_other:
+        n = len(hard) + len(hard_other)
+        return Readiness("blocked", f"Blocked by {n} high-priority item{'s' if n != 1 else ''}",
+                         f"{len(hard)} proposal(s) would fail their checks, need your judgment or are high severity"
+                         + (f"; {len(hard_other)} reconciliation issue(s) (stale or unexplained figures, statement "
+                            "lines with no entry)" if hard_other else "")
+                         + f". Start with Home → Review high-priority items. {decisions} item(s) in all must be "
+                         "decided before the close.", n, decisions)
+    if decisions or pkg.priority:
+        n = len(pkg.priority)
+        return Readiness("review", f"Ready for review ({n} item{'s' if n != 1 else ''})",
+                         f"Nothing needs research: {decisions} item(s) change the period's figures or complete the "
+                         f"reconciliation, {n - decisions} are informational. Work down the suggested order.",
+                         0, decisions)
+    return Readiness("ready", "Ready to close",
+                     "Nothing is waiting, every statement line is matched and the cash reconciles. Lock the period "
+                     "yourself on Audit & Controls → Period lock when you are satisfied.", 0, 0)
+
+
+def statement_coverage(conn, start: str, end: str) -> list[str]:
+    """Cash accounts whose latest statement for the period ends before the period end (read-only)."""
+    out = []
+    for acct, run in sorted(month_end.latest_reconciliations(conn, start, end).items()):
+        last = str(run.get("period_end") or "")
+        if last and last < end:
+            out.append(f"the latest statement for account {acct} ends {last}, before the period end {end}")
+    return out
+
+
 def build_package(ws: Workspace, start: str, end: str, priority: list, today: str | None = None) -> ClosePackage:
     from datetime import date
     pkg = ClosePackage(start, end, list(priority))
@@ -345,6 +401,7 @@ def build_package(ws: Workspace, start: str, end: str, priority: list, today: st
     conn = ws.connect()
     try:
         pkg.cash = cash_positions(conn, start, end)
+        pkg.coverage = statement_coverage(conn, start, end)
     finally:
         conn.close()
     for p in pkg.priority:
@@ -355,6 +412,7 @@ def build_package(ws: Workspace, start: str, end: str, priority: list, today: st
     pkg.other_blockers = other_blockers(pkg)
     pkg.aging = aging(pkg)
     pkg.next_actions = next_actions(pkg)
+    pkg.readiness = readiness(pkg)
     return pkg
 
 
@@ -362,7 +420,9 @@ def build_package(ws: Workspace, start: str, end: str, priority: list, today: st
 def csv_sections(pkg: ClosePackage, first: int = 1) -> list[list]:
     """Rows for: open items, cash position, next actions (numbered from ``first``)."""
     o = pkg.open_items
-    rows = [[], [f"{first}. Open items"], ["Item", "Count", "Detail"],
+    r = pkg.readiness
+    rows = [[], ["Close readiness", r.label if r else "", safe_cell(r.summary if r else "")],
+            [], [f"{first}. Open items"], ["Item", "Count", "Detail"],
             ["Waiting for review", sum(o.waiting.values()),
              safe_cell(", ".join(f"{n} {k.replace('_', ' ')}" for k, n in sorted(o.waiting.items())) or "none")],
             ["Fix or reject first", len(o.blocked), safe_cell("; ".join(f"#{b['proposal_id']} {b['what']}"

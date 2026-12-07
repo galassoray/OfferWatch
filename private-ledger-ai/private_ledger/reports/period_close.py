@@ -29,6 +29,8 @@ def render_csv(res, client_name: str, prepared_by: str, generated_at: str, check
     rows += [[], ["2. Bank statements"], ["Statement", "Result", "Proposals", "Notes"]]
     rows += [[safe_cell(s.name), s.status, " ".join(f"#{p}" for p in s.proposal_ids), safe_cell(s.message[:300])]
              for s in prep.statements] or [["(no new statements)"]]
+    rows += [[safe_cell(name), "processed again (entries approved since)", " ".join(f"#{p}" for p in pr.proposal_ids),
+              safe_cell(pr.message[:300])] for _, name, pr in getattr(res, "refreshed", [])]
     rows += [["Workpaper saved", safe_cell(w.saved.name), f"SHA-256 {w.sha256[:16]}"] for w in res.workpapers]
     rows += [[], ["3. Month-end checklists"], ["Month", "Item", "Status", "Detail", "Where to fix it"]]
     rows += [[cl.month, safe_cell(i.title), STATUS_TEXT.get(i.status, i.status), safe_cell(i.detail), i.where]

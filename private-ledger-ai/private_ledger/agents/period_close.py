@@ -12,7 +12,9 @@ One user-triggered run, composed only of existing propose-only pieces:
    anomaly review limited to the range.
 3. **Month-end checklist for every month in the range**, with a review note for each item that
    needs attention (``month_end``).
-4. **Reconciliation workpaper (PDF)** for each statement processed, saved and audited.
+4. **Statements processed again** when entries were approved for their account since they were
+   last processed (so the matches for those entries are proposed in the same click), then the
+   **reconciliation workpaper (PDF)** for each statement processed, saved and audited.
 5. **Close package** for the range (``reports.close_package``): open items, cash position from
    posted entries, suggested next actions, the suggested review order; plus the prepared entries
    dated outside the range (to check they belong to this period).
@@ -57,6 +59,7 @@ class PeriodCloseResult:
     preparation: object = None                # hands_off.HandsOffResult
     checklists: list = field(default_factory=list)          # month_end.Checklist, one per month
     checklist_note_ids: list[int] = field(default_factory=list)
+    refreshed: list = field(default_factory=list)           # statements processed again (books changed since)
     workpapers: list = field(default_factory=list)          # reports.exports.SavedExport (PDF)
     outside_period: list[dict] = field(default_factory=list)  # prepared entries dated outside the range
     priority: list = field(default_factory=list)
@@ -68,7 +71,8 @@ class PeriodCloseResult:
     @property
     def proposal_ids(self) -> list[int]:
         prep = self.preparation.proposal_ids if self.preparation else []
-        return prep + self.checklist_note_ids
+        again = [p for _, _, pr in self.refreshed for p in pr.proposal_ids]
+        return prep + again + self.checklist_note_ids
 
 
 def months_in(start: str, end: str) -> list[str]:
@@ -103,10 +107,12 @@ def prepare_period_close(ws: Workspace, start: str, end: str, *, files: list | N
                          prepare: Callable, checklist_notes: Callable | None, workpaper: Callable | None,
                          export: Callable | None, export_pdf: Callable | None, actor: str,
                          should_stop: Callable[[], bool] | None = None,
-                         progress: Callable[[float, str], None] | None = None) -> PeriodCloseResult:
+                         progress: Callable[[float, str], None] | None = None,
+                         reprocess: Callable | None = None) -> PeriodCloseResult:
     """``prepare(files, account, review_anomalies_range, progress) -> HandsOffResult`` (hands-off for the
     range); ``checklist_notes(checklist) -> ids``; ``workpaper(recon_result) -> SavedExport``;
-    ``export(result)`` / ``export_pdf(result) -> SavedExport``."""
+    ``export(result)`` / ``export_pdf(result) -> SavedExport``; ``reprocess(document_id, account) ->
+    ProcessResult`` runs a statement end to end again."""
     from private_ledger.reports import close_package
 
     should_stop = should_stop or (lambda: False)
@@ -128,6 +134,14 @@ def prepare_period_close(ws: Workspace, start: str, end: str, *, files: list | N
         res.preparation = prepare(files, account, (start, end),
                                   lambda f, d: progress(0.02 + 0.68 * f, d))
         stopped = bool(res.preparation.stopped) or should_stop()
+        if reprocess is not None and not stopped:
+            for doc_id, account, name in stale_statements(ws, start, end,
+                                                          {s.document_id for s in res.preparation.statements}):
+                if should_stop():
+                    stopped = True
+                    break
+                progress(0.7, f"Processing {name} again: entries were approved since it was last processed")
+                res.refreshed.append((doc_id, name, reprocess(doc_id, account)))
         if not stopped:
             for n, month in enumerate(months_in(start, end)):
                 progress(0.72 + 0.08 * n / max(len(months_in(start, end)), 1), f"Month-end checklist for {month}")
@@ -136,10 +150,11 @@ def prepare_period_close(ws: Workspace, start: str, end: str, *, files: list | N
                 if checklist_notes is not None and cl.by_status("attention"):
                     res.checklist_note_ids += list(checklist_notes(cl))
         if workpaper is not None:
-            for s in res.preparation.statements:
-                pr = s.result
-                if s.status == "processed" and getattr(pr, "recon", None) is not None:
-                    progress(0.82, f"Saving the reconciliation workpaper for {s.name}")
+            runs = [(s.name, s.result) for s in res.preparation.statements if s.status == "processed"]
+            runs += [(name, pr) for _, name, pr in res.refreshed if pr.status == "completed"]
+            for name, pr in runs:
+                if getattr(pr, "recon", None) is not None:
+                    progress(0.82, f"Saving the reconciliation workpaper for {name}")
                     res.workpapers.append(workpaper(pr.recon))
         progress(0.88, "Building the close package and the review order")
         res.priority = close_pack.review_order(ws)
@@ -150,8 +165,9 @@ def prepare_period_close(ws: Workspace, start: str, end: str, *, files: list | N
         assembled = sum(a.status == "proposed" for a in prep.assemblies)
         res.message = (f"Period close {res.batch_id} for {start} to {end}: {len(res.proposal_ids)} proposal(s) prepared "
                        f"({assembled} assembled entr{'y' if assembled == 1 else 'ies'}, "
-                       f"{sum(s.status == 'processed' for s in prep.statements)} statement(s) processed, "
-                       f"{len(res.checklist_note_ids)} checklist note(s)); {pkg.headline} "
+                       f"{sum(s.status == 'processed' for s in prep.statements)} statement(s) processed"
+                       + (f", {len(res.refreshed)} processed again" if res.refreshed else "") + ", "
+                       f"{len(res.checklist_note_ids)} checklist note(s)). Close readiness: {pkg.readiness.label}. {pkg.headline} "
                        f"{len(res.workpapers)} workpaper(s) saved."
                        + (" Stopped early at your request." if stopped else "")
                        + " Nothing was approved, posted, matched or locked.")
@@ -162,6 +178,25 @@ def prepare_period_close(ws: Workspace, start: str, end: str, *, files: list | N
         progress(1.0, "Done")
         _record(ws, actor, res)
     return res
+
+
+def stale_statements(ws: Workspace, start: str, end: str, skip: set[int]) -> list[tuple[int, str, str]]:
+    """(document id, account, name) of statements reconciled for the period whose account received
+    postings after that reconciliation ran (read-only): processing them again proposes the matches
+    for entries approved since."""
+    from private_ledger.controls import history
+    conn = ws.connect()
+    try:
+        out = []
+        for acct, run in sorted(month_end.latest_reconciliations(conn, start, end).items()):
+            doc = run.get("document_id")
+            posted = history.last_posted_at(conn, acct)
+            if doc and doc not in skip and posted and posted > str(run.get("_ts") or ""):
+                name = conn.execute("SELECT original_name FROM documents WHERE id = ?", (doc,)).fetchone()
+                out.append((int(doc), acct, name["original_name"] if name else f"#{doc}"))
+        return out
+    finally:
+        conn.close()
 
 
 def _outside(ws: Workspace, proposal_ids: list[int], start: str, end: str) -> list[dict]:
@@ -196,6 +231,8 @@ def _record(ws: Workspace, actor: str, res: PeriodCloseResult) -> None:
                 "sources": ["books: posted entries, reconciliations, review queue, documents, period lock"],
                 "checklist_note_ids": res.checklist_note_ids,
                 "workpapers": [w.saved.name for w in res.workpapers],
+                "refreshed": [doc for doc, _, _ in res.refreshed],
+                "readiness": getattr(getattr(res.package, "readiness", None), "label", ""),
                 "outside_period": [o["proposal_id"] for o in res.outside_period],
                 "export": getattr(res.export, "saved", None) and res.export.saved.name,
                 "export_pdf": getattr(res.export_pdf, "saved", None) and res.export_pdf.saved.name,
