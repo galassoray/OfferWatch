@@ -380,7 +380,8 @@ are replaced with functions that fail the test if called).
 | Month-end checklist | Close & Review → Month-end checklist | queue, reconciliations, balances, documents, lock | optional review notes | no |
 | Document batch (run) | Documents → Process documents automatically | up to 25 documents | summaries; journal entries via the drafter | via the above |
 | Month-end pack (run) | Close & Review → Prepare month-end pack | the month's books, queue, reconciliations | review notes via the above; a CSV pack | no |
-| Hands-off preparation (run) | Home → Prepare everything | new documents and statements | everything the runs above propose | via the above |
+| Hands-off preparation (run) | inside Prepare the period / Prepare period close | new documents and statements | everything the runs above propose | via the above |
+| Alternative sketcher | beside "needs your judgment" notes | the client's posted history | up to two alternative entries (no model) | no |
 | Transaction assembler | Documents → Assemble one entry from several documents; Prepare everything | 2-4 documents of one transaction | one journal entry citing all of them, or a judgment note | yes |
 | Period close (run) | Close & Review → Prepare period close | a date range, new documents and statements | everything the runs above propose, plus checklist notes | via the above |
 
@@ -404,7 +405,7 @@ report files); every item still waits for a named reviewer, and approval re-chec
 - **Close & Review → Prepare month-end pack**: anomaly review for the month, the checklist with a
   review note for each item needing attention, the statement lines still unmatched, a
   **suggested review order** for the whole queue, and one audited CSV pack.
-- **Home → Prepare everything (hands-off)**: upload the files you drop (optional), process every
+- **Hands-off preparation** (the core of **Home → Prepare the period**): upload the files you drop (optional), process every
   new document first, then every new bank statement end to end, then an anomaly review; finally
   the suggested review order and one audited CSV review package. Documents go first so that the
   statement run sees their drafts and does not draft the same transaction again. Up to 25
@@ -423,6 +424,46 @@ what was already queued stays queued and the summary says it stopped early. A ru
 item at a time; start the next run when the first has finished.
 
 ### Preparing the close
+
+**Home → Prepare the period (one click).** Choose From / To (last month by default), drop the
+period's documents and bank statements, click **Prepare the period**. It runs everything below (the
+same run as Close & Review → Prepare period close) and ends with a **close readiness** status:
+
+- **Needs documents**: a cash account with postings has no statement, or the latest statement ends
+  before the period end;
+- **Blocked by N items**: items that would fail their checks, need your judgment or are high
+  severity, or a stale or unexplained reconciliation, or statement lines with no entry;
+- **Ready for review (N items)**: nothing needs research, only decisions;
+- **Ready to close**: nothing waiting, every line matched, cash reconciles: lock the period
+  yourself.
+
+After you approve, click it again: statements whose account received entries since they were last
+processed are processed again, so the newly approved entries get their matches. The button is
+disabled while a run is going. **What needs attention** on Home always describes the period of the
+latest automated run.
+
+**Deeper assembly.** The code works out how related documents fit before the AI is asked: the
+**same amount** on every document; **amounts that add up** (two receipts = one card charge; exactly
+one combination, or it is ambiguous and declined); or a **partial payment** (an invoice, a smaller
+payment citing the same invoice number, optionally a balance note): the invoice and the payment
+become two entries and the balance stays open. It reads the books first (read-only): an invoice
+already recorded is not recorded again, and a transaction already recorded (same amount, the
+documents' reference in the memo) is declined before the AI is asked. Every assembled proposal
+shows **why these documents were grouped** and the related records already in the books.
+
+**Decision support in the package.** Each item says **what approving it will do** (the postings
+and the cash effect; a match or a note changes nothing in the ledger). Items are split into
+**blockers** (decide before closing) and **nice to have**; open items are **aged** (0-7, 8-30, 31-60,
+61+ days); next actions are numbered **steps** with proposal numbers. The PDF is laid out to work
+from: readiness, steps, blockers with their impact, cash, aging, nice to have, review order,
+sign-off. The Review Queue shows **If you approve:** on every pending proposal.
+
+**Judgment notes and alternatives.** A "needs your judgment" note now states the exact figures,
+the most likely readings and the specific check. Beside it, up to two **alternative entries** may
+be drafted from the client's own history (no AI): the account structure of a similar posted entry
+(a distinctive word in common, such as the vendor; generic words like "invoice" or a month do not
+count), the amount and date from the source; each passes the validator, the evidence check and the
+duplicate guard. Approve at most one. Alternatives are never included in bulk approval.
 
 **Assemble one entry from several documents** (Documents tab, and a step of Prepare everything and
 Prepare period close). An invoice and the receipt for its payment, a bill and the payment
@@ -1065,9 +1106,13 @@ summary arithmetic, and that the real web server starts with telemetry off. Over
   cannot be resumed; start it again and it picks up only what is still new. A document is "new"
   until a proposal uses it or a run processed it, so a declined document is not retried by
   *Process all new documents* (tick it to retry).
-- **Assembly**: it needs one amount shown in every document and an entry total shown in every
-  document, so partial payments, discounts or fees netted out become judgment notes rather than
-  entries. The automatic grouping in Prepare everything pairs documents only by equal totals.
+- **Assembly**: three patterns only (same amount, amounts that add up, partial payment with a
+  shared reference or a balance note). Discounts, netted fees, one payment for several invoices and
+  foreign currency become judgment notes. "Already recorded" needs the documents' reference in an
+  entry's memo; otherwise the duplicate guard after drafting is the protection.
+- **Alternatives** follow the client's history only: a new vendor gets no sketch. Two alternatives
+  for one item are mutually exclusive; the app keeps them out of bulk approval and warns, but a
+  reviewer who approves both one by one would record the item twice.
 - **Close package**: the cash position covers asset accounts named like cash or bank (or used in
   a reconciliation); the unexplained difference relies on the latest reconciliation of the period.
 - **High priority** uses fixed thresholds (5,000.00; 14 days), not the client's materiality.

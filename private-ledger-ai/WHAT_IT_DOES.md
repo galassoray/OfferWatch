@@ -25,7 +25,10 @@ nothing in the books until a named person approves it.
 - **Prepare the period close.** For a date range it assembles one entry from related documents (an
   invoice and its receipt), matches the bank statement, builds the checklists and workpapers,
   shows the cash position from posted entries, and tells you what to review first. When it is not
-  sure, it says so in a "needs your judgment" note instead of guessing.
+  sure, it says so in a "needs your judgment" note instead of guessing, with the figures, the
+  likely explanations and, where your history suggests one, an alternative entry to consider.
+- **Tell you how close you are.** One status for the period: needs documents, blocked by N items,
+  ready for review, or ready to close. Each item says what approving it will do.
 - **Produce workpapers.** Reconciliation workpaper (PDF and CSV), trial balance, posted journal,
   and month-end checklist exports. Each export is saved with a checksum and recorded.
 - **Keep a tamper-evident record** of everything that happens. You can verify it at any time, and
