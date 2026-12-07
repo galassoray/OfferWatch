@@ -38,6 +38,31 @@ def test_practice_path_names_the_exact_next_click_at_every_step(settings, tmp_pa
     assert (step, what) == (5, "Practice path complete") and "+ New client" in click
 
 
+def test_the_extra_pass_for_a_drafted_entry_is_explained(settings, tmp_path):
+    import json
+    interest = {"decision": "propose", "entries": [{
+        "date": "2026-03-31", "memo": "March interest earned",
+        "lines": [{"account": "1000", "debit": "1.25"}, {"account": "4000", "credit": "1.25"}],
+        "rationale": "The statement shows interest earned of 1.25.", "citations": ["S1"]}]}
+    svc = Services(settings, embedder=FakeEmbedder(), chat_fn=FakeChat(), complete_fn=lambda m, s: json.dumps(interest))
+    ws = svc.workspace(practice.create_practice_workspace(svc, "RG").client_id)
+    conn = ws.connect()
+    approve_all = lambda: review_queue.approve_batch(conn, [p["id"] for p in review_queue.list_proposals(conn)], "RG")  # noqa
+    approve_all()
+    doc = conn.execute("SELECT id FROM documents").fetchone()["id"]
+    svc.process_statement(ws.id, doc, "1000")
+    assert q.practice_step(ws)[1] == "Approve the 6 proposals the reconciliation made"
+    approve_all()
+    assert q.practice_step(ws)[0] == 4 and "approve it and process once more" in q.practice_step(ws)[2]
+    svc.process_statement(ws.id, doc, "1000")
+    step, what, _ = q.practice_step(ws)
+    assert step == 3 and what.startswith("Approve the 1 new match for the entries you just approved")
+    approve_all()
+    r = svc.process_statement(ws.id, doc, "1000")
+    recon_report.export_pdf(ws, r.recon, "RG", tmp_path)
+    assert q.practice_step(ws)[0] == 5
+
+
 def test_sample_data_pill_and_collapsed_tips():
     html = ui.header_html(ui.HeaderState("Practice Co (sample data)", sample=True))
     assert "Sample data" in html
@@ -105,3 +130,12 @@ def test_readme_quotes_what_the_app_actually_says():
             errors.explain(PermissionError("x")).split(".")[0], ui.SUPPORT_SENTENCE]
     for text in said:
         assert text in readme, text
+
+
+def test_client_switch_blanks_first_then_refreshes():
+    """One instant reset on client.change; every other switch handler is chained after it (switch.then),
+    so a refresh can never be overwritten by the reset (the KPI cards once vanished that way)."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "private_ledger" / "ui" / "app.py").read_text(encoding="utf-8")
+    assert src.count("client.change(") == 1 and "switch = client.change(" in src and "queue=False" in src
+    assert src.count("switch.then(") >= 15

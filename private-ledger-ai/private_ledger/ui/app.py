@@ -157,8 +157,9 @@ def build_app(services: Services) -> gr.Blocks:
                           "do). 2. On Bank Reconciliation, process practice_bank_statement.csv against 1000 - "
                           "Operating cash: you will see one-to-one matches, two split matches, an outstanding check "
                           "and the interest line (if the local AI is running it also drafts an entry for it). "
-                          "3. Approve those proposals. 4. Process the statement again: it now reconciles; download "
-                          "the PDF workpaper. 5. Look at the trial balance and export a backup. Everything you do is "
+                          "3. Approve those proposals. 4. Process the statement again: if the AI drafted an entry in "
+                          "step 2, this run matches it (approve that match and process once more); the statement now "
+                          "reconciles; download the PDF workpaper. 5. Look at the trial balance and export a backup. Everything you do is "
                           "recorded in the audit trail. This client holds sample data only and is separate from your "
                           "real clients.")
             next_html = (ui.banner("success" if step == 5 else "info",
@@ -1904,43 +1905,44 @@ def build_app(services: Services) -> gr.Blocks:
                     gr.DownloadButton(visible=False), [], "", gr.Column(visible=False), gr.Accordion(visible=False),
                     gr.DownloadButton(visible=False))
 
-        client.change(on_switch, [client], [header_box, client_msg])
-        client.change(home, [client], home_outputs)
-        # Instant, outside the queue, no database access: the moment the client changes, every panel
-        # that shows one client's data, and every selection, is blanked. The queued handlers below then
-        # fill each panel with the new client's data. Nothing from the previous client stays on screen.
+        # A client switch first blanks, instantly (outside the queue, no database access), every panel that
+        # shows one client's data and every selection; only THEN do the refresh handlers run (each registered
+        # with switch.then), so a refresh can never be overwritten by the blank and nothing from the previous
+        # client stays on screen.
         hide = lambda: gr.Dataframe(value=[], visible=False)  # noqa: E731
         client_scoped = [pj_summary, pj_empty, pj_table, pj_detail, pj_entry, docs_table, docs_empty, doc_actions,
                          doc_pick, doc_card, queue_table, queue_empty, summary, decision_col, pid, detail_json, rm_table,
                          rm_pick, rm_panel, me_state, me_table, an_table, tb_table, tb_status, audit_table, agent_table,
                          agent_line, agent_ctx, home_kpis, activity, coa_table, picked_exc, exc_panel]
-        client.change(lambda: ("", "", hide(), gr.Column(visible=False), None, hide(), "", gr.Row(visible=False),
+        switch = client.change(lambda: ("", "", hide(), gr.Column(visible=False), None, hide(), "", gr.Row(visible=False),
                                None, "", hide(), "", "", gr.Column(visible=False), None, None, hide(), None,
                                gr.Column(visible=False), None, hide(), hide(), [], "", [], [], None, "", "", "", [],
                                None, gr.Column(visible=False)),
                       None, client_scoped, queue=False)
-        client.change(gates, [client], gate_outputs)
-        client.change(docs_view, [client], [docs_table, docs_empty, docs_title])
-        client.change(lambda c: ([], "", "", ask_hint(c), ""), [client], [chat, sources, ask_msg, ask_info, question])
+        switch.then(on_switch, [client], [header_box, client_msg])
+        switch.then(home, [client], home_outputs)
+        switch.then(gates, [client], gate_outputs)
+        switch.then(docs_view, [client], [docs_table, docs_empty, docs_title])
+        switch.then(lambda c: ([], "", "", ask_hint(c), ""), [client], [chat, sources, ask_msg, ask_info, question])
         # Unsent drafts belong to the previous client: clear them so nothing is submitted to the wrong books.
-        client.change(lambda: (*_blank_form(), "", "", "", gr.Button(visible=False), "", "", gr.Button(visible=False),
+        switch.then(lambda: (*_blank_form(), "", "", "", gr.Button(visible=False), "", "", gr.Button(visible=False),
                                None, "", gr.Dataframe(value=[], visible=False), gr.Button(visible=False), "",
                                gr.Row(visible=False)), None,
                       [form_date, form_memo, line_count, *line_rows, *line_inputs, quick_text, quick_msg, form_msg,
                        form_goto, agent_task, agent_msg, agent_goto, bulk_file, bulk_msg, bulk_table, bulk_goto,
                        manual_msg, revise_row])
-        client.change(entry_accounts, [client], line_inputs[0::4])
-        client.change(lambda c: (lock_banner(c, "Entries"), lock_banner(c, "Journal entries"), lock_panel(c)),
+        switch.then(entry_accounts, [client], line_inputs[0::4])
+        switch.then(lambda c: (lock_banner(c, "Entries"), lock_banner(c, "Journal entries"), lock_panel(c)),
                       [client], [je_lock, rq_lock, lock_status])
-        client.change(lambda c, st, k: queue_view(c, st, k), [client, status_filter, kind_filter], queue_outputs)
-        client.change(lambda: (None, ui.empty_state("Select a proposal", "Click a row in the list above to open it."),
+        switch.then(lambda c, st, k: queue_view(c, st, k), [client, status_filter, kind_filter], queue_outputs)
+        switch.then(lambda: (None, ui.empty_state("Select a proposal", "Click a row in the list above to open it."),
                                None, gr.Column(visible=False), "", ""), None,
                       [pid, summary, detail_json, decision_col, decision_msg, batch_msg])
-        client.change(recon_choices, [client], [recon_doc, recon_acct, rc_hint])
-        client.change(reset_recon, None, recon_clear)
-        client.change(lambda c: (q.audit_rows(ws_of(c)) if c else [], ""), [client], [audit_table, verify_msg])
+        switch.then(recon_choices, [client], [recon_doc, recon_acct, rc_hint])
+        switch.then(reset_recon, None, recon_clear)
+        switch.then(lambda c: (q.audit_rows(ws_of(c)) if c else [], ""), [client], [audit_table, verify_msg])
         tb_outputs = [tb_status, tb_table, tb_dl, tb_msg]
-        client.change(tb_view, [client, tb_from, tb_to], tb_outputs)
+        switch.then(tb_view, [client, tb_from, tb_to], tb_outputs)
         def go_next(cid, target):
             if target != "review" or not cid:
                 return gr.Tabs(selected=target), gr.skip(), gr.skip(), gr.skip()
@@ -2031,7 +2033,7 @@ def build_app(services: Services) -> gr.Blocks:
         pj_reverse_btn.click(reverse_entry, [client, pj_entry],
                              [tabs, je_tabs, quick_msg, form_date, form_memo, line_count, *line_rows, *line_inputs])
         pj_export_btn.click(export_journal, [client], [pj_msg, pj_download])
-        client.change(lambda c: (*journal_view(c, "", None, None), gr.Column(visible=False), None,
+        switch.then(lambda c: (*journal_view(c, "", None, None), gr.Column(visible=False), None,
                                  gr.DownloadButton(visible=False), ""),
                       [client], [*pj_outputs, pj_detail, pj_entry, pj_download, pj_msg])
 
@@ -2039,7 +2041,7 @@ def build_app(services: Services) -> gr.Blocks:
         recon_tab.select(recon_choices, [client], [recon_doc, recon_acct, rc_hint])
         rm_outputs = [rm_table, rm_none, rm_panel, rm_pick, rm_msg]
         recon_tab.select(matches_view, [client], rm_outputs)
-        client.change(matches_view, [client], rm_outputs)
+        switch.then(matches_view, [client], rm_outputs)
         rm_table.select(pick_match, [client], [rm_pick, rm_panel, rm_card])
         rm_btn.click(request_unmatch, [client, rm_pick, rm_reason, rm_by], [rm_msg, rm_reason]).then(
             lambda c: q.match_rows(ws_of(c)) if c else [], [client], [rm_table]).then(
@@ -2068,13 +2070,13 @@ def build_app(services: Services) -> gr.Blocks:
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)
         an_btn.click(review_books, [client, an_from, an_to], [an_msg, an_table]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)
-        client.change(lambda: ("", gr.Dataframe(visible=False), None, "", gr.DownloadButton(visible=False), "",
+        switch.then(lambda: ("", gr.Dataframe(visible=False), None, "", gr.DownloadButton(visible=False), "",
                                gr.Dataframe(visible=False), ""), None,
                       [me_summary, me_table, me_state, me_msg, me_dl, an_msg, an_table, doc_card])
         audit_tab.select(lambda c: q.agent_activity_rows(ws_of(c)) if c else [], [client], [agent_table])
         doc_draft_btn.click(doc_to_drafter, [client, doc_pick],
                             [tabs, je_tabs, agent_doc, agent_task, agent_line, agent_ctx, agent_clear_ctx])
-        client.change(lambda c: (drafter_docs(c), None, "", gr.Button(visible=False), None, gr.Row(visible=False)),
+        switch.then(lambda c: (drafter_docs(c), None, "", gr.Button(visible=False), None, gr.Row(visible=False)),
                       [client], [agent_doc, agent_line, agent_ctx, agent_clear_ctx, doc_pick, doc_actions])
 
         # audit & controls
@@ -2091,7 +2093,7 @@ def build_app(services: Services) -> gr.Blocks:
         coa_btn.click(import_coa, [client, coa_file, coa_by], [coa_msg, coa_rejected, coa_table, coa_file]).then(
             entry_accounts, [client], line_inputs[0::4])
         audit_tab.select(coa_view, [client], [coa_table])
-        client.change(lambda c: (coa_view(c), "", gr.Dataframe(value=[], visible=False)), [client],
+        switch.then(lambda c: (coa_view(c), "", gr.Dataframe(value=[], visible=False)), [client],
                       [coa_table, coa_msg, coa_rejected])
         lock_set_btn.click(lambda c, d, w, r: change_lock(c, d, w, r, False), [client, lock_date, lock_by, lock_reason],
                            [lock_msg, lock_status, header_box, lock_reason])
@@ -2104,7 +2106,7 @@ def build_app(services: Services) -> gr.Blocks:
         verify_install_btn.click(install_check, None, [verify_install_box])
         backup_btn.click(export_backup, [client], [backup_msg, backup_dl, backup_list])
         audit_tab.select(backup_listing, [client], [backup_list])
-        client.change(lambda c: ("", gr.DownloadButton(visible=False), backup_listing(c)), [client],
+        switch.then(lambda c: ("", gr.DownloadButton(visible=False), backup_listing(c)), [client],
                       [backup_msg, backup_dl, backup_list])
         # Each page load reads the client list afresh (clients created since start-up must appear).
         demo.load(lambda: (system_html(), gr.Dropdown(choices=client_choices(), value=None), *home(None)), None,

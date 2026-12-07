@@ -139,6 +139,8 @@ def practice_step(ws: Workspace) -> tuple[int, str, str]:
         last_run = conn.execute("SELECT MAX(seq) FROM audit_log WHERE action = 'agent.run' AND "
                                 "target IN ('agent:reconciliation-matcher', 'agent:statement-processor')").fetchone()[0]
         last_approval = conn.execute("SELECT MAX(seq) FROM audit_log WHERE action = 'proposal.approved'").fetchone()[0]
+        runs = conn.execute("SELECT COUNT(*) FROM audit_log WHERE action = 'agent.run' AND "
+                            "target = 'agent:reconciliation-matcher'").fetchone()[0]
         last_pdf = conn.execute("SELECT MAX(seq) FROM audit_log WHERE action = 'reconciliation.report_saved' "
                                 "AND details LIKE '%\"format\":\"pdf\"%'").fetchone()[0]
     finally:
@@ -151,10 +153,15 @@ def practice_step(ws: Workspace) -> tuple[int, str, str]:
         return 1, f"Approve the {sample_pending} sample journal entries", approve
     if not last_run:
         return 2, "Reconcile the sample bank statement", recon
+    if pending and runs > 1:
+        return 3, (f"Approve the {pending} new match{'es' if pending != 1 else ''} for the entries you just approved "
+                   "(then process the statement once more)"), approve
     if pending:
         return 3, f"Approve the {pending} proposal{'s' if pending != 1 else ''} the reconciliation made", approve
     if not last_pdf or (last_approval and last_pdf < last_approval):
-        return 4, "Reconcile again and download the workpaper", recon + " Then click Download workpaper (PDF)."
+        return 4, "Reconcile again and download the workpaper", recon + (
+            " Then click Download workpaper (PDF). If it proposes a match for an entry you just approved, approve it "
+            "and process once more.")
     return 5, "Practice path complete", ("Try Audit & Controls → Trial balance, then Backup → Export client backup. "
                                          "When ready, click + New client to create your real client.")
 
