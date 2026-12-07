@@ -13,6 +13,10 @@ def render_csv(res, client_name: str, prepared_by: str, generated_at: str, check
     rows = provenance_rows("Hands-off preparation: review package", client_name, generated_at, checkpoint) + [
         ["Prepared by", safe_cell(prepared_by)], ["Run", res.batch_id], ["Summary", safe_cell(res.message)], [],
         ["1. Documents"], ["Document", "Result", "Type", "Proposals", "Notes"]]
+    rows += [[safe_cell(" + ".join(a.names) or " + ".join(f"#{d}" for d in a.document_ids)),
+              "assembled into one entry" if a.status == "proposed" else f"assembly {a.status}", "related documents",
+              " ".join(f"#{p}" for p in a.proposal_ids), safe_cell(a.message[:300])]
+             for a in getattr(res, "assemblies", [])]
     docs = res.documents.outcomes if res.documents else []
     rows += [[safe_cell(o.name), o.status_text, o.doc_type.replace("_", " "), " ".join(f"#{p}" for p in o.proposal_ids),
               safe_cell(o.message[:300])] for o in docs] or [["(no new documents)"]]

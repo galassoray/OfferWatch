@@ -30,7 +30,8 @@ AGENT_NAMES = {"journal-drafter": "Journal drafter", "reconciliation-matcher": "
                "exception-drafter": "Exception drafter", "anomaly-reviewer": "Anomaly reviewer",
                "document-summarizer": "Document summarizer", "month-end-checklist": "Month-end checklist",
                "statement-processor": "Statement processor", "document-batch": "Document batch",
-               "close-pack": "Month-end pack", "hands-off": "Hands-off preparation"}
+               "close-pack": "Month-end pack", "hands-off": "Hands-off preparation",
+               "transaction-assembler": "Transaction assembler"}
 OUTCOME_WORDS = {"proposed": "Proposed for review", "completed": "Completed", "declined": "Declined",
                  "error": "Failed", "summarized": "Summarized"}
 AUDIT_HEADERS = ["#", "Time", "Who", "What happened", "Event", "Details"]

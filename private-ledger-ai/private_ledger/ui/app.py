@@ -594,7 +594,7 @@ def build_app(services: Services) -> gr.Blocks:
         return gr.Dropdown(choices=[("Automatic (one bank account only)", AUTO_ACCOUNT), *accts], value=AUTO_ACCOUNT)
 
     @guarded("preparing everything")
-    def run_hands_off(cid, files, account, progress=gr.Progress()):
+    def run_hands_off(cid, files, account, assemble=True, progress=gr.Progress()):
         hide = gr.Dataframe(value=[], visible=False)
         if not cid:
             return ui.banner("warning", "Select a client first"), hide, hide, gr.DownloadButton(visible=False), gr.skip()
@@ -607,7 +607,8 @@ def build_app(services: Services) -> gr.Blocks:
         try:
             r = services.prepare_everything(cid, [(p, p.name) for p in paths] or None,
                                             None if account in (None, "", AUTO_ACCOUNT) else account,
-                                            progress=lambda f, d: progress(max(f, 0.01), desc=d))
+                                            progress=lambda f, d: progress(max(f, 0.01), desc=d),
+                                            assemble=bool(assemble))
         finally:
             for p in paths:  # uploads are client data: never leave copies in the temp folder
                 try:
@@ -616,6 +617,9 @@ def build_app(services: Services) -> gr.Blocks:
                     pass
         rows = [[u.name, "uploaded" if u.status == "indexed" else u.status, "", u.message] for u in r.uploads]
         rows += [[e.partition(":")[0], "could not be read", "", e.partition(":")[2].strip()] for e in r.upload_errors]
+        rows += [[" + ".join(a.names), "assembled into one entry" if a.status == "proposed" else
+                  "not assembled (drafted one by one)", ", ".join(f"#{i}" for i in a.proposal_ids),
+                  _short_reason(a.message)] for a in r.assemblies]
         rows += [[o.name, o.status_text, ", ".join(f"#{i}" for i in o.proposal_ids), _short_reason(o.message)]
                  for o in (r.documents.outcomes if r.documents else [])]
         rows += [[s.name, "statement " + s.status, ", ".join(f"#{i}" for i in s.proposal_ids), _short_reason(s.message)]
@@ -670,6 +674,35 @@ def build_app(services: Services) -> gr.Blocks:
                         r.message + " In the Review Queue, choose this run under Approve several proposals at once "
                         "to review just its proposals." + audit_note(cid, "agent.run"))
         return msg, gr.Dataframe(value=rows, visible=True), batch_doc_choices(cid)
+
+    def asm_choices(cid):
+        if not cid:
+            return gr.CheckboxGroup(choices=[], value=[])
+        return gr.CheckboxGroup(choices=[(d["original_name"], d["id"]) for d in q.list_documents(ws_of(cid))
+                                         if d["status"] == "indexed"], value=[])
+
+    @guarded("assembling the entry")
+    def run_assembly(cid, selected, instruction, progress=gr.Progress()):
+        if not cid:
+            return ui.banner("warning", "Select a client first"), gr.skip()
+        if not 2 <= len(selected or []) <= 4:
+            return ui.banner("warning", "Tick 2 to 4 documents", "They should all describe the same transaction, "
+                             "for example an invoice and the receipt for its payment."), gr.skip()
+        progress(0.2, desc="Checking the documents share an amount, then drafting one entry…")
+        r = services.assemble_entry(cid, [int(x) for x in selected], instruction or "")
+        note = audit_note(cid, "agent.run")
+        if r.status == "proposed":
+            ev = {"strong": "Strong citations", "moderate": "Moderate evidence"}.get(r.evidence, r.evidence)
+            msg = ui.banner("success", f"One entry assembled from {len(r.names)} documents (proposal #{r.proposal_id})",
+                            f"{r.message} Evidence: {ev}. Open it in the Review Queue to approve or reject." + note)
+        elif r.status == "refused":
+            msg = ui.banner("warning", "Not assembled", r.message + note)
+        elif r.status == "error":
+            msg = ui.banner("danger", "The assembly failed", r.message + note)
+        else:
+            msg = ui.banner("info", "Needs your judgment: no entry was proposed",
+                            r.message + (f" What to check: {r.check}" if r.check else "") + note)
+        return msg, gr.CheckboxGroup(value=[])
 
     def _short_reason(text: str) -> str:
         text = (text or "").removeprefix("No proposal made: ")
@@ -1510,7 +1543,9 @@ def build_app(services: Services) -> gr.Blocks:
                           "everything waiting in a suggested review order. <b>Nothing is approved, posted or matched"
                           "</b>; it all waits in the Review Queue for you.</div>"
                           + ui.tip("What it does and will not do",
-                                   "In order: uploads the files; processes each new document (cited summary, then "
+                                   "In order: uploads the files; if ticked, assembles documents with the same total "
+                                   "(an invoice and its receipt) into one entry citing all of them; processes each "
+                                   "other new document (cited summary, then "
                                    "only the entries it clearly supports, each checked against the accounting rules, "
                                    "the document and the books); processes each new bank statement end to end against "
                                    "the cash account (matches, split matches, diagnosis, review notes, and entries for "
@@ -1526,6 +1561,8 @@ def build_app(services: Services) -> gr.Blocks:
                                               type="filepath")
                         hands_acct = gr.Dropdown(label="Cash account for bank statements", choices=[], value=None,
                                                  info="Leave on Automatic only if this client has one bank account.")
+                        hands_assemble = gr.Checkbox(value=True, label="Assemble related documents (same total, "
+                                                     "e.g. an invoice and its receipt) into one entry first")
                         with gr.Row(elem_classes="pla-actionrow"):
                             hands_btn = gr.Button("Prepare everything", variant="primary", scale=0, min_width=240)
                             hands_stop = gr.Button("Stop after the current step", variant="stop", scale=0,
@@ -1585,6 +1622,27 @@ def build_app(services: Services) -> gr.Blocks:
                                                                 "Evidence", "Notes"], value=[], interactive=False,
                                                        wrap=True, visible=False, show_label=False,
                                                        column_widths=["20%", "15%", "12%", "10%", "11%", "32%"])
+                    with gr.Accordion("Assemble one entry from several documents", open=False):
+                        H('<div class="pla-help">For one transaction told by several documents, for example an '
+                          "invoice and the receipt for its payment, or a bill and the bank statement showing it "
+                          "paid. Drafting each document on its own would record it two or three times; this "
+                          "records it <b>once</b> and cites every document. The entry waits in the Review Queue."
+                          "</div>" + ui.tip("What it checks and when it declines",
+                                            "Before the AI is asked: every document must belong to this client and "
+                                            "at least one amount must appear in all of them. After: exactly one "
+                                            "entry, citing every document, whose total appears in every document, "
+                                            "passing the accounting rules, the evidence check and the duplicate "
+                                            "check. Otherwise nothing is queued except a <b>review note</b> that "
+                                            "says what is missing or conflicting (for example a partial payment) "
+                                            "and what to check. 2 to 4 documents."))
+                        asm_select = gr.CheckboxGroup(choices=[], value=[], label="Documents that describe one "
+                                                      "transaction (2 to 4)")
+                        asm_instr = gr.Textbox(label="Optional instruction", placeholder="e.g. Record invoice 2041 "
+                                               "and its payment as one cash sale", lines=1)
+                        with gr.Row(elem_classes="pla-actionrow"):
+                            asm_btn = gr.Button("Assemble entry from selected documents", variant="primary", scale=0,
+                                                min_width=320)
+                        asm_msg = H()
                     with gr.Accordion("Maintenance", open=False):
                         H('<div class="pla-help">Use these only if documents show "Waiting for AI" or you '
                                 "changed the search model (PLA_EMBED_MODEL).</div>")
@@ -2156,7 +2214,8 @@ def build_app(services: Services) -> gr.Blocks:
         home_tab.select(home, [client], home_outputs)
 
         # documents
-        upload_btn.click(upload, [client, files], [upload_msg, docs_table, docs_empty, docs_title, files])
+        upload_btn.click(upload, [client, files], [upload_msg, docs_table, docs_empty, docs_title, files]).then(
+            lambda c: (asm_choices(c), batch_doc_choices(c)), [client], [asm_select, batch_doc_select])
         retry_btn.click(retry_index, [client], [maint_msg, docs_table, docs_empty, docs_title])
         rebuild_btn.click(rebuild, [client], [maint_msg, docs_table, docs_empty, docs_title])
         docs_tab.select(docs_view, [client], [docs_table, docs_empty, docs_title])
@@ -2169,7 +2228,7 @@ def build_app(services: Services) -> gr.Blocks:
         batch_new_btn.click(lambda c, pr=gr.Progress(): run_batch_docs(c, [], True, pr),
                             [client], [batch_doc_msg, batch_doc_table, batch_doc_select]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)
-        hands_btn.click(run_hands_off, [client, hands_files, hands_acct],
+        hands_btn.click(run_hands_off, [client, hands_files, hands_acct, hands_assemble],
                         [hands_msg, hands_table, hands_order, hands_dl, hands_files]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)
         hands_stop.click(lambda c: (services.stop_automation(c), ui.banner(
@@ -2179,6 +2238,10 @@ def build_app(services: Services) -> gr.Blocks:
         switch.then(lambda c: (hands_accounts(c), "", gr.Dataframe(value=[], visible=False),
                                gr.Dataframe(value=[], visible=False), gr.DownloadButton(visible=False), None),
                     [client], [hands_acct, hands_msg, hands_table, hands_order, hands_dl, hands_files])
+        docs_tab.select(asm_choices, [client], [asm_select])
+        switch.then(lambda c: (asm_choices(c), "", ""), [client], [asm_select, asm_msg, asm_instr])
+        asm_btn.click(run_assembly, [client, asm_select, asm_instr], [asm_msg, asm_select]).then(
+            refresh_queue, [client, status_filter, kind_filter], queue_outputs)
         batch_stop_btn.click(lambda c: (services.stop_automation(c), ui.banner(
             "info", "Stopping after the current document", "Proposals already queued stay in the Review Queue."))[1]
             if c else "", [client], [batch_doc_msg], queue=False)

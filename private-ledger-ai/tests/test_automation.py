@@ -62,6 +62,14 @@ class RouterLLM:
             amount = re.search(r"\d[\d,]*\.\d\d", user.split("[S1]", 1)[-1])
             return json.dumps({"doc_type": kind, "summary": f"A {kind} [S1].",
                                "facts": [{"label": "Amount", "value": amount.group(0), "source": "S1"}] if amount else []})
+        if "junior accountant" in system and "describe ONE transaction" in messages[1]["content"]:
+            listing = messages[1]["content"].split("describe ONE transaction")[1].split("Amounts shown")[0]
+            return json.dumps({"decision": "propose", "entries": [{
+                "date": "2026-04-20", "memo": "Invoice 2041 paid by Smith Co",
+                "lines": [{"account": "1000", "debit": "1080.00"}, {"account": "4000", "credit": "1000.00"},
+                          {"account": "2200", "credit": "80.00"}],
+                "rationale": "The invoice shows 1,000.00 plus 80.00 tax; the receipt shows 1,080.00 received.",
+                "citations": re.findall(r"\bS\d+\b", listing)}]})
         if "junior accountant" in system:
             entry = entry_for(messages[1]["content"])
             return json.dumps({"decision": "propose", "entries": [entry]} if entry else
@@ -372,6 +380,9 @@ AUTOMATED_PATHS = {
         "1000"),
     "month-end pack": lambda svc, ws, files: svc.prepare_month_end_pack(ws.id, "2026-03"),
     "hands-off preparation": lambda svc, ws, files: svc.prepare_everything(ws.id, files),
+    # Two unrelated documents: the assembler declines and queues only a "needs your judgment" note.
+    "transaction assembly": lambda svc, ws, files: svc.assemble_entry(
+        ws.id, [u.document_id for u in svc.ingest(ws.id, files)]),
 }
 
 
@@ -398,7 +409,8 @@ def test_every_automated_path_only_enqueues(path, books, dropped, monkeypatch):
     # Every proposal it queued is traceable to one automated run.
     from private_ledger.controls.priority import proposal_origins
     origins = proposal_origins(conn)
-    assert {origins[p]["batch_id"] for p in new} == {result.batch_id}
+    assert {origins[p]["batch_id"] for p in new} == {getattr(result, "batch_id", None)}
+    assert all(origins[p]["agent"] for p in new)
 
 
 def test_automation_modules_name_no_writer_and_write_no_sql():
@@ -406,7 +418,7 @@ def test_automation_modules_name_no_writer_and_write_no_sql():
     from pathlib import Path
     root = Path(__file__).resolve().parents[1] / "private_ledger"
     files = [root / "agents" / f for f in ("runctx.py", "document_batch.py", "close_pack.py", "hands_off.py",
-                                            "statement_processor.py")]
+                                            "statement_processor.py", "transaction_assembler.py")]
     files += [root / "controls" / "priority.py", root / "reports" / "preparation.py"]
     writer = r"(approve|approve_batch|reject|_post_approved_entry|_record_approved_\w+|set_period_lock|acknowledge)"
     banned = re.compile(rf"(\.{writer}\b|\b{writer}\s*\(|import[^\n]*\b{writer}\b)|\b(INSERT|UPDATE|DELETE|DROP|REPLACE)\b")
@@ -430,3 +442,32 @@ def test_batch_reports_drafts_refused_by_the_checks_as_declined(client, tmp_path
     assert by_name["inv3001.txt"].status == "declined" and "weak evidence" in by_name["inv3001.txt"].message
     assert by_name["memo.txt"].status == "summarized" and by_name["memo.txt"].proposal_ids == []
     assert r.proposal_ids == [] and "1 declined or failed" in r.message
+
+
+PAID = "PAYMENT RECEIPT\nSmith Co paid invoice 2041 in full on April 20, 2026\nAmount received 1,080.00\n"
+
+
+def test_hands_off_assembles_related_documents_into_one_entry(books, tmp_path, monkeypatch):
+    svc, ws, conn = books
+    files = []
+    for name, text in (("inv_2041.txt", INVOICE), ("paid_2041.txt", PAID), ("depot.txt", RECEIPT)):
+        path = tmp_path / name
+        path.write_text(text, encoding="utf-8")
+        files.append((path, name))
+    forbid_writers(monkeypatch)
+    before = counts(conn)
+    r = svc.prepare_everything(ws.id, files)
+    assert counts(conn) == before
+    (a,) = r.assemblies
+    assert a.status == "proposed" and a.names == ["inv_2041.txt", "paid_2041.txt"] and len(a.proposal_ids) == 1
+    # The two assembled documents are not drafted again one by one; the unrelated receipt is.
+    assert [o.name for o in r.documents.outcomes] == ["depot.txt"]
+    p = review_queue.get_proposal(conn, a.proposal_ids[0])
+    assert p["status"] == "pending" and p["source"] == "agent:transaction-assembler"
+    assert a.proposal_ids[0] in r.proposal_ids and "1 entry assembled from 2 related documents" in r.message
+    text = r.export.saved.read_text(encoding="utf-8-sig")
+    assert "inv_2041.txt + paid_2041.txt,assembled into one entry" in text
+    from private_ledger.controls.priority import proposal_origins
+    assert proposal_origins(conn)[a.proposal_ids[0]]["batch_id"] == r.batch_id
+    # Assembly is optional.
+    assert svc.prepare_everything(ws.id, assemble=False).assemblies == []

@@ -9,8 +9,9 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from private_ledger.agents import (anomaly_reviewer, close_pack, document_batch, document_summarizer, exception_drafter, hands_off,
-                                   journal_drafter, month_end, reconciliation_matcher, runctx, statement_processor)
+from private_ledger.agents import (anomaly_reviewer, close_pack, document_batch, document_summarizer,
+                                   exception_drafter, hands_off, journal_drafter, month_end, reconciliation_matcher,
+                                   runctx, statement_processor, transaction_assembler)
 from private_ledger.agents import proposals as agent_proposals
 from private_ledger.config import Settings
 from private_ledger.controls import audit, review_notes
@@ -95,6 +96,16 @@ class Services:
             document_id=document_id, statement_line=statement_line,
         )
 
+    def assemble_entry(self, client_id: str, document_ids: list[int], instruction: str = "",
+                       raise_note: bool = True) -> transaction_assembler.AssemblyResult:
+        """One journal entry proposal from 2-4 documents about the same transaction (every document
+        cited, every amount checked). A decline can raise a "needs your judgment" review note."""
+        ws = self.workspace(client_id)
+        return transaction_assembler.assemble_entry(
+            ws, document_ids, complete=self._complete_fn, chat_model=self.settings.chat_model, actor=self.actor,
+            instruction=instruction,
+            raise_note=self._note_raiser(ws, transaction_assembler.AGENT_NAME) if raise_note else None)
+
     def suggest_exception_entries(self, client_id: str, exceptions: list[dict], account: str):
         """Draft one journal proposal per statement exception that is missing from the books (each
         through the journal drafter's statement-line mode). Never records a match or posts."""
@@ -143,7 +154,7 @@ class Services:
             progress=progress)
 
     def prepare_everything(self, client_id: str, files: list | None = None, account: str | None = None,
-                           progress=None):
+                           progress=None, assemble: bool = True):
         """Hands-off preparation: upload, documents, statements, anomaly review, review package.
         Everything it produces is a proposal for human review (or an audited report)."""
         from private_ledger.reports import preparation
@@ -157,7 +168,8 @@ class Services:
             process_statement=lambda d, a: self.process_statement(client_id, d, a, progress=progress),
             review_anomalies=lambda: self.review_anomalies(client_id),
             export=lambda res: preparation.export_csv(ws, res, self.actor, dl, audit.utc_now()),
-            actor=self.actor, should_stop=lambda: runctx.stop_requested(client_id), progress=progress)
+            actor=self.actor, should_stop=lambda: runctx.stop_requested(client_id), progress=progress,
+            assemble=(lambda ids: self.assemble_entry(client_id, ids, raise_note=False)) if assemble else None)
 
     def prepare_month_end_pack(self, client_id: str, month: str, raise_checklist_notes: bool = True, progress=None):
         """Anomaly notes, checklist (and notes for items needing attention), unmatched lines, review

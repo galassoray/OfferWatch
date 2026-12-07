@@ -146,6 +146,11 @@ def _citations(citations: list) -> list[str]:
         if c.get("type") == "reversal_of":
             out.append(f"- ↩ Reverses journal entry #{_cell(c.get('journal_entry_id'))} ({_cell(c.get('entry_date'))}, "
                        f"\"{_cell(c.get('memo'))}\", {_cell(c.get('amount'))})")
+        elif c.get("type") == "assembly":
+            docs = ", ".join(_cell(d) for d in c.get("documents") or [])
+            out.append(f"- 🧩 One entry assembled from {len(c.get('documents') or [])} documents: {docs}"
+                       + (f" (amount in every document: {_cell((c.get('shared_amounts') or [''])[0])})"
+                          if c.get("shared_amounts") else ""))
         elif c.get("type") in ("match", "evidence"):
             continue                      # shown in their own sections
         elif c.get("type") == "ledger":

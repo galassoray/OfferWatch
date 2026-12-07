@@ -5,13 +5,17 @@ One user-triggered run, composed only of existing propose-only agents:
 1. **Upload** the files given, through the normal upload path (fingerprinted originals, duplicates
    recognised, each file indexed on its own).
 2. **Sort** the client's new documents into statements and everything else (deterministic).
-3. **Documents first**: the document batch summarizes each one and drafts the entries it clearly
+3. **Related documents** (optional): new documents with the same total (an invoice and its
+   receipt) are assembled into ONE entry citing all of them (``transaction_assembler``); those
+   documents are then not drafted again one by one. A declined assembly changes nothing: its
+   documents go through the next step as usual.
+4. **Documents first**: the document batch summarizes each one and drafts the entries it clearly
    supports (validator, evidence and duplicate checks). Doing this before the statement means those
    drafts are already waiting when the statement is reconciled, so the duplicate guard sees them.
-4. **Statements**: each one is processed end to end against the cash account (matches and splits,
+5. **Statements**: each one is processed end to end against the cash account (matches and splits,
    diagnosis, review notes, entries for missing lines only when the statement was read completely).
-5. **Anomaly review** of the books -> review notes.
-6. **Review package**: everything waiting in the Review Queue in a suggested order, with where each
+6. **Anomaly review** of the books -> review notes.
+7. **Review package**: everything waiting in the Review Queue in a suggested order, with where each
    item came from, as a table and one audited CSV.
 
 What it refuses to do:
@@ -31,7 +35,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from private_ledger.agents import close_pack, document_batch, runctx
+from private_ledger.agents import close_pack, document_batch, runctx, transaction_assembler
 from private_ledger.agents.statement_processor import check_statement
 from private_ledger.controls import audit
 from private_ledger.db import transaction
@@ -51,10 +55,20 @@ class StatementOutcome:
 
 
 @dataclass
+class AssemblyOutcome:
+    document_ids: list[int]
+    names: list[str]
+    status: str                 # proposed | declined | refused | error
+    message: str
+    proposal_ids: list[int] = field(default_factory=list)
+
+
+@dataclass
 class HandsOffResult:
     batch_id: str = ""
     uploads: list = field(default_factory=list)          # ingest results
     upload_errors: list[str] = field(default_factory=list)
+    assemblies: list[AssemblyOutcome] = field(default_factory=list)
     documents: object = None                              # document_batch.BatchResult
     statements: list[StatementOutcome] = field(default_factory=list)
     anomaly_ids: list[int] = field(default_factory=list)
@@ -66,7 +80,8 @@ class HandsOffResult:
     @property
     def proposal_ids(self) -> list[int]:
         docs = self.documents.proposal_ids if self.documents else []
-        return docs + [p for s in self.statements for p in s.proposal_ids] + self.anomaly_ids
+        return ([p for a in self.assemblies for p in a.proposal_ids] + docs
+                + [p for s in self.statements for p in s.proposal_ids] + self.anomaly_ids)
 
 
 def cash_accounts(ws: Workspace) -> list[str]:
@@ -83,10 +98,11 @@ def cash_accounts(ws: Workspace) -> list[str]:
 def prepare_everything(ws: Workspace, *, files: list | None, account: str | None, ingest: Callable,
                        process_documents: Callable, process_statement: Callable, review_anomalies: Callable,
                        export: Callable | None, actor: str, should_stop: Callable[[], bool] | None = None,
-                       progress: Callable[[float, str], None] | None = None) -> HandsOffResult:
+                       progress: Callable[[float, str], None] | None = None,
+                       assemble: Callable | None = None) -> HandsOffResult:
     """``ingest(files) -> [IngestResult]``; ``process_documents(ids) -> BatchResult``;
     ``process_statement(doc_id, account) -> ProcessResult``; ``review_anomalies() -> AnomalyResult``;
-    ``export(result) -> SavedExport``."""
+    ``export(result) -> SavedExport``; ``assemble(ids) -> AssemblyResult`` (optional)."""
     should_stop = should_stop or (lambda: False)
     progress = progress or (lambda f, d: None)
     res = HandsOffResult()
@@ -104,7 +120,21 @@ def prepare_everything(ws: Workspace, *, files: list | None, account: str | None
         for doc_id in new:
             (statements if check_statement(ws, doc_id)[0] else others).append(doc_id)
         progress(0.1, f"Found {len(others)} new document(s) and {len(statements)} new statement(s)")
-        if others and not should_stop():
+        if assemble is not None and len(others) > 1:
+            for group, _total in transaction_assembler.candidate_groups(ws, others):
+                if should_stop():
+                    res.stopped = True
+                    break
+                progress(0.12, f"Assembling one entry from {len(group)} related documents")
+                try:
+                    a = assemble(group)
+                    out = AssemblyOutcome(group, list(a.names), a.status, a.message, list(a.proposal_ids))
+                except Exception as exc:
+                    out = AssemblyOutcome(group, [], "error", f"Assembly failed: {exc}")
+                res.assemblies.append(out)
+                if out.status == "proposed":           # recorded once: not drafted again one by one
+                    others = [d for d in others if d not in group]
+        if others and not res.stopped and not should_stop():
             res.documents = process_documents(others)
             res.stopped = res.documents.stopped
         names = _names(ws)
@@ -138,9 +168,12 @@ def prepare_everything(ws: Workspace, *, files: list | None, account: str | None
         progress(0.95, "Ordering everything waiting for review")
         res.priority = close_pack.review_order(ws)
         docs = res.documents
+        assembled = [a for a in res.assemblies if a.status == "proposed"]
         res.message = (f"Hands-off preparation {res.batch_id}: {len(res.uploads)} file(s) uploaded"
                        + (f" ({len(res.upload_errors)} could not be read)" if res.upload_errors else "") + "; "
-                       f"{len(docs.outcomes) if docs else 0} document(s) processed "
+                       + (f"{len(assembled)} entr{'y' if len(assembled) == 1 else 'ies'} assembled from "
+                          f"{sum(len(a.document_ids) for a in assembled)} related documents; " if assembled else "")
+                       + f"{len(docs.outcomes) if docs else 0} document(s) processed "
                        f"({len(docs.proposal_ids) if docs else 0} journal proposal(s)); "
                        f"{sum(s.status == 'processed' for s in res.statements)} statement(s) processed "
                        f"({sum(len(s.proposal_ids) for s in res.statements)} proposal(s)); "
@@ -173,6 +206,8 @@ def _record(ws: Workspace, actor: str, res: HandsOffResult) -> None:
                 "sources": [f"document:{o.document_id}" for o in (res.documents.outcomes if res.documents else [])]
                 + [f"document:{s.document_id}" for s in res.statements],
                 "uploads": [getattr(u, "name", "") for u in res.uploads][:50], "upload_errors": res.upload_errors[:50],
+                "assemblies": [{"document_ids": a.document_ids, "status": a.status, "proposal_ids": a.proposal_ids}
+                               for a in res.assemblies],
                 "statements": [{"document_id": s.document_id, "name": s.name, "status": s.status,
                                 "proposal_ids": s.proposal_ids} for s in res.statements],
                 "export": getattr(res.export, "saved", None) and res.export.saved.name, "exceptions": []})
