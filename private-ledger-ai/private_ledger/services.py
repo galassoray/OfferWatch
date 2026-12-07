@@ -9,6 +9,8 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
+from private_ledger.agents import proposals as agent_proposals
+from private_ledger.controls import review_notes
 from private_ledger.agents import (anomaly_reviewer, document_batch, document_summarizer, exception_drafter,
                                    journal_drafter, month_end, reconciliation_matcher, runctx, statement_processor)
 from private_ledger.config import Settings
@@ -139,7 +141,7 @@ class Services:
             chat_model=self.settings.chat_model, should_stop=lambda: runctx.stop_requested(client_id),
             progress=progress)
 
-    def process_statement(self, client_id: str, document_id: int, account: str):
+    def process_statement(self, client_id: str, document_id: int, account: str, progress=None):
         """End-to-end: check, extract and match, diagnose, draft missing entries (only when the extraction
         is proven complete), report. Everything it produces is a proposal for human review."""
         ws = self.workspace(client_id)
@@ -147,7 +149,21 @@ class Services:
             ws, int(document_id), account,
             reconcile=lambda d, a: self.reconcile(client_id, d, a),
             suggest=lambda ex, a: self.suggest_exception_entries(client_id, ex, a),
-            actor=self.actor, chat_model=self.settings.chat_model)
+            raise_note=self._note_raiser(ws, statement_processor.AGENT_NAME),
+            actor=self.actor, chat_model=self.settings.chat_model, progress=progress)
+
+    @staticmethod
+    def _note_raiser(ws, agent_name: str):
+        """Queue a review note unless the same finding is already waiting or was acknowledged."""
+        def raise_note(payload: dict, rationale: str, citations: list | None = None) -> int | None:
+            conn = ws.connect()
+            try:
+                if review_notes.fingerprint(payload) in review_notes.raised_findings(conn):
+                    return None
+            finally:
+                conn.close()
+            return agent_proposals.submit_review_note(ws, agent_name, payload, rationale, citations or [])
+        return raise_note
 
     def reconcile(self, client_id: str, document_id: int, account: str) -> reconciliation_matcher.ReconResult:
         """Run the reconciliation-matcher agent. It can only queue bank_match proposals."""

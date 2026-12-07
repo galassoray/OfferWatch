@@ -58,8 +58,9 @@ def test_end_to_end_run_only_queues_proposals(ready, monkeypatch):
     assert counts(conn) == before                                       # nothing recorded or posted
     assert len(r.match_proposal_ids) == 5 and len(r.entry_proposal_ids) == 1
     assert [s.name for s in r.steps] == ["Check the document", "Extract and match", "Diagnose exceptions",
-                                         "Draft missing entries", "Next steps"]
-    assert all(s.status == "done" for s in r.steps)
+                                         "Draft missing entries", "Raise review notes", "Next steps"]
+    assert {s.name: s.status for s in r.steps}["Raise review notes"] == "skipped"   # only a missing line here
+    assert all(s.status == "done" for s in r.steps if s.name != "Raise review notes")
     entry = review_queue.get_proposal(conn, r.entry_proposal_ids[0])
     assert entry["kind"] == "journal_entry" and entry["status"] == "pending"
     kinds = {review_queue.get_proposal(conn, p)["kind"] for p in r.match_proposal_ids}

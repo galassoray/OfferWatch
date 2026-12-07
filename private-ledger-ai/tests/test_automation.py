@@ -149,3 +149,40 @@ def test_batch_never_reads_another_clients_documents(client, settings):
     r = svc.process_documents(other.id, document_batch.new_document_ids(ws))
     assert all(o.status == "skipped" for o in r.outcomes) and len(llm.calls) == calls
     assert review_queue.list_proposals(other.connect()) == []
+
+
+# ---------------------------------------------------------------------- 2. end-to-end statement
+def test_end_to_end_raises_review_notes_for_lines_that_point_at_existing_entries(settings, tmp_path, monkeypatch):
+    from test_recon_depth import BOOKED, STATEMENT, post
+
+    svc = Services(settings, embedder=FakeEmbedder(), chat_fn=FakeChat(), complete_fn=RouterLLM())
+    ws = svc.workspaces.create("Depth Co")
+    conn = ws.connect()
+    for b in BOOKED:
+        post(conn, *b)
+    path = tmp_path / "march.csv"
+    path.write_text(STATEMENT, encoding="utf-8")
+    doc = svc.ingest(ws.id, [(path, path.name)])[0].document_id
+    forbid_writers(monkeypatch)
+    before = counts(conn)
+    steps = []
+    r = svc.process_statement(ws.id, doc, "1000", progress=lambda f, d: steps.append((f, d)))
+    assert counts(conn) == before and r.status == "completed"
+    notes = [review_queue.get_proposal(conn, p) for p in r.note_proposal_ids]
+    rules = sorted(json.loads(n["payload"])["rule"] for n in notes)
+    assert rules == ["reconciliation:booked_backwards", "reconciliation:other_account",
+                     "reconciliation:possible_duplicate", "reconciliation:timing", "reconciliation:transposed_digits"]
+    assert all(n["kind"] == "review_note" and n["status"] == "pending" for n in notes)
+    dup = next(json.loads(n["payload"]) for n in notes if "duplicate" in json.loads(n["payload"])["rule"])
+    assert dup["severity"] == "high" and dup["entry_ids"] == [5] and dup["document_ids"] == [doc]
+    assert len(r.entry_proposal_ids) == 1                          # interest earned, the only missing line
+    assert [d for _, d in steps][0].startswith("Step 1 of 5") and steps[-1] == (1.0, "Done")
+    assert [s.name for s in r.steps][4] == "Raise review notes"
+    # Every child run of this end-to-end run carries its batch id.
+    tagged = {t for t, d in runs(conn) if d.get("batch_id") == r.batch_id}
+    assert {"agent:reconciliation-matcher", "agent:exception-drafter", "agent:journal-drafter",
+            "agent:statement-processor"} <= tagged
+    # A second run does not raise the same notes again.
+    again = svc.process_statement(ws.id, doc, "1000")
+    assert again.note_proposal_ids == [] and "already raised earlier" in next(
+        s.detail for s in again.steps if s.name == "Raise review notes")

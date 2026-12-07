@@ -1030,7 +1030,8 @@ def build_app(services: Services) -> gr.Blocks:
         if end_to_end:
             progress(0.1, desc="Processing the statement end to end: matching, diagnosing exceptions and drafting "
                                "entries for lines missing from the books (can take a few minutes)…")
-            pr = services.process_statement(cid, int(document_id), account)
+            pr = services.process_statement(cid, int(document_id), account,
+                                            progress=lambda f, d: progress(max(f, 0.05), desc=d))
             icon = {"done": "✅", "skipped": "⏭️", "refused": "⛔", "failed": "❌"}
             items = [f"{icon.get(st.status, '')} {st.name}: {st.detail}" for st in pr.steps]
             if pr.suggestions is not None:

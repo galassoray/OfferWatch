@@ -59,10 +59,12 @@ class ProcessResult:
     suggestions: object = None              # exception_drafter.SuggestResult
     match_proposal_ids: list[int] = field(default_factory=list)
     entry_proposal_ids: list[int] = field(default_factory=list)
+    note_proposal_ids: list[int] = field(default_factory=list)
+    batch_id: str = ""
 
     @property
     def proposal_ids(self) -> list[int]:
-        return self.match_proposal_ids + self.entry_proposal_ids
+        return self.match_proposal_ids + self.entry_proposal_ids + self.note_proposal_ids
 
 
 def check_statement(ws: Workspace, document_id: int) -> tuple[bool, str]:
@@ -81,23 +83,73 @@ def check_statement(ws: Workspace, document_id: int) -> tuple[bool, str]:
     return False, f"'{sources[0].document}' does not look like a bank statement: {found}"
 
 
+NOTE_RULES = {  # category -> (severity, title, suggested action)
+    "possible_duplicate": ("high", "possible duplicate bank charge",
+                           "Compare with the statement; if the bank charged twice, ask for a refund. Do not book it twice."),
+    "booked_backwards": ("high", "entry booked on the wrong side",
+                         "Reverse the related entry (Posted journal -> Reverse this entry) and book it on the right side."),
+    "transposed_digits": ("medium", "possible transposed digits",
+                          "Check the amount on the source document; reverse and re-enter the related entry if it is wrong."),
+    "other_account": ("medium", "booked through another account",
+                      "If it was paid from this bank account, correct the related entry instead of booking it again."),
+    "timing": ("low", "timing difference or wrong entry date",
+               "Confirm the date on the related entry; no new entry is needed."),
+    "ambiguous": ("medium", "several entries fit this line",
+                  "Decide which posted entry this line is, then match it on the next run or by hand."),
+    "unverifiable": ("medium", "line could not be verified in the statement",
+                     "Check the printed statement; the line was left out of the reconciliation totals."),
+}
+
+
+def exception_notes(exceptions: list[dict], document_id: int) -> list[tuple[dict, dict]]:
+    """(review-note payload, statement citation) for every exception that is NOT simply missing from
+    the books (pure)."""
+    notes = []
+    for e in exceptions:
+        rule = NOTE_RULES.get(e.get("category"))
+        if not rule:
+            continue
+        severity, label, action = rule
+        related = e.get("related_entry_id")
+        finding = e.get("explanation") or e.get("reason") or label
+        notes.append(({"title": f"Statement {e.get('date')} {str(e.get('description', ''))[:60]} {e.get('amount')}: "
+                               f"{label}"[:160],
+                      "severity": severity, "finding": finding[:2000], "rule": f"reconciliation:{e.get('category')}",
+                      "entry_ids": [related] if isinstance(related, int) else [], "document_ids": [document_id],
+                      "suggested_action": action, "period": f"{e.get('date')} {e.get('line_ref', '')}".strip()},
+                      {"type": "document", "chunk_id": e.get("chunk_id"), "document": e.get("document", ""),
+                       "locator": e.get("locator", ""), "excerpt": finding[:240]}))
+    return notes
+
+
 def process_statement(ws: Workspace, document_id: int, account: str, *, reconcile: Callable, suggest: Callable,
-                      actor: str, chat_model: str) -> ProcessResult:
-    """``reconcile(document_id, account) -> ReconResult``; ``suggest(exceptions, account) -> SuggestResult``."""
+                      actor: str, chat_model: str, raise_note: Callable | None = None,
+                      progress: Callable[[float, str], None] | None = None) -> ProcessResult:
+    """``reconcile(document_id, account) -> ReconResult``; ``suggest(exceptions, account) -> SuggestResult``;
+    ``raise_note(payload, rationale, citations) -> proposal id`` queues a review note."""
+    with runctx.batch(AGENT_NAME) as run:
+        res = _process(ws, document_id, account, reconcile, suggest, raise_note, progress or (lambda f, d: None))
+        res.batch_id = run["batch_id"]
+        return _finish(ws, actor, document_id, account, res, chat_model)
+
+
+def _process(ws, document_id, account, reconcile, suggest, raise_note, progress) -> ProcessResult:
     res = ProcessResult("completed", "")
     try:
+        progress(0.05, "Step 1 of 5: checking the document")
         ok, why = check_statement(ws, document_id)
         res.steps.append(Step("Check the document", "done" if ok else "refused", why))
         if not ok:
             res.status, res.message = "refused", f"Not processed: {why}."
-            return _finish(ws, actor, document_id, account, res, chat_model)
+            return res
 
+        progress(0.15, "Step 2 of 5: reading every statement line and matching it with posted cash entries")
         r = reconcile(document_id, account)
         res.recon = r
         if r.status != "completed":
             res.steps.append(Step("Extract and match", "failed" if r.status == "error" else "refused", r.message))
             res.status, res.message = ("error" if r.status == "error" else "refused"), r.message
-            return _finish(ws, actor, document_id, account, res, chat_model)
+            return res
         res.match_proposal_ids = sorted({p["proposal_id"] for p in r.proposals})
         n_split = len({p["proposal_id"] for p in r.proposals if p.get("split")})
         res.steps.append(Step("Extract and match", "done",
@@ -105,6 +157,7 @@ def process_statement(ws: Workspace, document_id: int, account: str, *, reconcil
                               f"proposal(s) queued ({n_split} split); {r.already_claimed} already matched or waiting. "
                               f"{r.completeness}"))
 
+        progress(0.45, "Step 3 of 5: explaining every unmatched line from the books")
         cats: dict[str, int] = {}
         for e in r.exceptions:
             cats[e.get("category", "other")] = cats.get(e.get("category", "other"), 0) + 1
@@ -114,6 +167,7 @@ def process_statement(ws: Workspace, document_id: int, account: str, *, reconcil
                                                                                 for c, n in sorted(cats.items()))
                                                                       or "none") + "."))
 
+        progress(0.55, f"Step 4 of 5: drafting entries for {missing} line(s) missing from the books")
         if not missing:
             res.steps.append(Step("Draft missing entries", "skipped", "No statement line is missing from the books."))
         elif not r.complete_verified:
@@ -130,7 +184,23 @@ def process_statement(ws: Workspace, document_id: int, account: str, *, reconcil
                                   f"{len(res.entry_proposal_ids)} journal proposal(s) queued for {missing} missing "
                                   f"line(s)" + (f"; {len(declined)} not drafted (see the list)" if declined else "")
                                   + ". Lines pointing at existing entries were not drafted, so nothing is counted twice."))
+        progress(0.85, "Step 5 of 5: raising review notes for lines that point at existing entries")
+        notes = exception_notes(r.exceptions, document_id)
+        if notes and raise_note is not None:
+            raised = 0
+            for payload, cite in notes:
+                pid = raise_note(payload, f"Statement exception diagnosed in code: {payload['finding']}"[:1000], [cite])
+                if pid:
+                    res.note_proposal_ids.append(pid)
+                    raised += 1
+            res.steps.append(Step("Raise review notes", "done",
+                                  f"{raised} review note(s) queued for lines that point at an existing entry or need a "
+                                  f"decision ({len(notes) - raised} already raised earlier)."))
+        else:
+            res.steps.append(Step("Raise review notes", "skipped", "No unmatched line needs a review note."))
         nxt = []
+        if res.note_proposal_ids:
+            nxt.append("acknowledge or dismiss the review notes after correcting the entries they point at")
         if res.match_proposal_ids:
             nxt.append("approve or reject the match proposals")
         if res.entry_proposal_ids:
@@ -140,13 +210,14 @@ def process_statement(ws: Workspace, document_id: int, account: str, *, reconcil
             nxt.append(f"correct the {other} exception(s) that point at existing entries")
         res.steps.append(Step("Next steps", "done", ("In the Review Queue: " + "; ".join(nxt) + ".") if nxt else
                               "Nothing is waiting: the statement is fully matched."))
-        res.message = (f"Processed '{r.document_name}': {len(res.match_proposal_ids)} match proposal(s) and "
-                       f"{len(res.entry_proposal_ids)} journal proposal(s) queued for review. Nothing was approved, "
-                       "posted or matched.")
+        res.message = (f"Processed '{r.document_name}': {len(res.match_proposal_ids)} match proposal(s), "
+                       f"{len(res.entry_proposal_ids)} journal proposal(s) and {len(res.note_proposal_ids)} review "
+                       "note(s) queued for review. Nothing was approved, posted or matched.")
+        progress(1.0, "Done")
     except Exception as exc:
         res.status, res.message = "error", f"Processing failed: {exc}"
         res.steps.append(Step("Stopped", "failed", str(exc)))
-    return _finish(ws, actor, document_id, account, res, chat_model)
+    return res
 
 
 def _finish(ws, actor, document_id, account, res: ProcessResult, chat_model) -> ProcessResult:
@@ -160,6 +231,7 @@ def _finish(ws, actor, document_id, account, res: ProcessResult, chat_model) -> 
                 "outcome": {"completed": "proposed" if res.proposal_ids else "completed"}.get(res.status, res.status),
                 "message": res.message[:500], "proposal_ids": res.proposal_ids,
                 "match_proposal_ids": res.match_proposal_ids, "entry_proposal_ids": res.entry_proposal_ids,
+                "note_proposal_ids": res.note_proposal_ids, "batch": True,
                 "sources": [f"document:{document_id}"], "source_labels": [name], "document_id": document_id,
                 "exceptions": [],
                 "steps": [{"name": s.name, "status": s.status, "detail": s.detail[:300]} for s in res.steps],
