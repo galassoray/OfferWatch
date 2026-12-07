@@ -95,9 +95,9 @@ Do these once, in order. Each step names the exact button you will see.
   Queue, then on Bank Reconciliation choose `practice_bank_statement.csv` and **1000 -
   Operating cash** and click **Process end to end**. Expect *5 match proposal(s) and 1 journal
   proposal(s) queued*, and a reconciliation that agrees (*Unexplained difference 0.00*).
-- [ ] **Create your real client:** **+ New client** (or, on a fresh install, the box on Home),
-  type the name and click **Create client workspace**. The header now shows the client's name
-  and **No period lock**.
+- [ ] **Create your real client:** click **+ New client**, type the name and click **Create
+  workspace** (on a fresh install you can also use the box on Home and **Create client
+  workspace**). The header now shows the client's name and **No period lock**.
 - [ ] **Documents:** drop a bank statement (PDF or CSV) on the upload area and click **Upload
   and index**. The list shows status **Ready**. Click the row, then **Summarize and classify**
   to check the app read it correctly.

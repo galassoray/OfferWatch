@@ -230,7 +230,13 @@ def _databases(settings) -> list[Check]:
 
 def _privacy() -> Check:
     from private_ledger.privacy import OFFLINE_ENV
-    off = [k for k, v in OFFLINE_ENV.items() if os.environ.get(k) != v]
+    truthy, falsy = {"1", "true", "yes", "on"}, {"0", "false", "no", "off"}
+
+    def same(actual, wanted) -> bool:     # libraries may rewrite "1" as "True" (Gradio does): same meaning
+        a, w = str(actual or "").strip().lower(), wanted.strip().lower()
+        return a == w or (a in truthy and w in truthy) or (a in falsy and w in falsy)
+
+    off = [k for k, v in OFFLINE_ENV.items() if not same(os.environ.get(k), v)]
     return Check("Offline settings", OK if not off else WARN,
                  "telemetry and update checks are switched off" if not off else f"not applied: {', '.join(off)}",
                  "" if not off else "Start the app with run.bat (it applies them).")

@@ -1874,6 +1874,19 @@ def build_app(services: Services) -> gr.Blocks:
 
         client.change(on_switch, [client], [header_box, client_msg])
         client.change(home, [client], home_outputs)
+        # Instant, outside the queue, no database access: the moment the client changes, every panel
+        # that shows one client's data, and every selection, is blanked. The queued handlers below then
+        # fill each panel with the new client's data. Nothing from the previous client stays on screen.
+        hide = lambda: gr.Dataframe(value=[], visible=False)  # noqa: E731
+        client_scoped = [pj_summary, pj_empty, pj_table, pj_detail, pj_entry, docs_table, docs_empty, doc_actions,
+                         doc_pick, doc_card, queue_table, queue_empty, summary, decision_col, pid, detail_json, rm_table,
+                         rm_pick, rm_panel, me_state, me_table, an_table, tb_table, tb_status, audit_table, agent_table,
+                         agent_line, agent_ctx, home_kpis, activity, coa_table, picked_exc, exc_panel]
+        client.change(lambda: ("", "", hide(), gr.Column(visible=False), None, hide(), "", gr.Row(visible=False),
+                               None, "", hide(), "", "", gr.Column(visible=False), None, None, hide(), None,
+                               gr.Column(visible=False), None, hide(), hide(), [], "", [], [], None, "", "", "", [],
+                               None, gr.Column(visible=False)),
+                      None, client_scoped, queue=False)
         client.change(gates, [client], gate_outputs)
         client.change(docs_view, [client], [docs_table, docs_empty, docs_title])
         client.change(lambda c: ([], "", "", ask_hint(c), ""), [client], [chat, sources, ask_msg, ask_info, question])
