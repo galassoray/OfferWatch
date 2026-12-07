@@ -9,11 +9,11 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from private_ledger.agents import proposals as agent_proposals
-from private_ledger.controls import review_notes
-from private_ledger.agents import (anomaly_reviewer, document_batch, document_summarizer, exception_drafter,
+from private_ledger.agents import (anomaly_reviewer, close_pack, document_batch, document_summarizer, exception_drafter,
                                    journal_drafter, month_end, reconciliation_matcher, runctx, statement_processor)
+from private_ledger.agents import proposals as agent_proposals
 from private_ledger.config import Settings
+from private_ledger.controls import audit, review_notes
 from private_ledger.ingest import pipeline
 from private_ledger.llm.ollama import OllamaClient, OllamaError
 from private_ledger.privacy import GUARD, blocked_attempts
@@ -140,6 +140,19 @@ class Services:
             draft=lambda d: self.draft_entry(client_id, "", document_id=d), actor=self.actor,
             chat_model=self.settings.chat_model, should_stop=lambda: runctx.stop_requested(client_id),
             progress=progress)
+
+    def prepare_month_end_pack(self, client_id: str, month: str, raise_checklist_notes: bool = True, progress=None):
+        """Anomaly notes, checklist (and notes for items needing attention), unmatched lines, review
+        order, and one audited CSV. Only review notes are queued."""
+        from private_ledger.reports import month_end as month_end_report
+
+        ws = self.workspace(client_id)
+        dl = self.settings.upload_tmp_dir / "reports"
+        return close_pack.prepare_pack(
+            ws, month, review_anomalies=lambda f, t: self.review_anomalies(client_id, f, t),
+            checklist_notes=(lambda cl: self.month_end_notes(client_id, cl)) if raise_checklist_notes else None,
+            export=lambda pack: month_end_report.export_pack(ws, pack, self.actor, dl, audit.utc_now()),
+            actor=self.actor, progress=progress)
 
     def process_statement(self, client_id: str, document_id: int, account: str, progress=None):
         """End-to-end: check, extract and match, diagnose, draft missing entries (only when the extraction

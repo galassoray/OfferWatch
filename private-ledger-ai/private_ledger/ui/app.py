@@ -513,6 +513,26 @@ def build_app(services: Services) -> gr.Blocks:
         return head, gr.Dataframe(value=rows, visible=True), tag(cid, cl), "", gr.DownloadButton(visible=False)
 
     @guarded("exporting the checklist")
+    @guarded("preparing the month-end pack")
+    def prepare_pack(cid, month, progress=gr.Progress()):
+        hide = gr.Dataframe(value=[], visible=False)
+        if not cid:
+            return ui.banner("warning", "Select a client first"), hide, hide, gr.DownloadButton(visible=False)
+        if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", (month or "").strip()):
+            return (ui.banner("warning", "Enter the month as YYYY-MM, e.g. 2026-03"), hide, hide,
+                    gr.DownloadButton(visible=False))
+        pack = services.prepare_month_end_pack(cid, month.strip(), progress=lambda f, d: progress(max(f, 0.05), desc=d))
+        order = [[p.rank, p.proposal_id, p.group_name, p.kind.replace("_", " "), p.what, p.reason, p.origin]
+                 for p in pack.priority]
+        unmatched = [[u["account"], u["date"], u["description"], u["amount"], u["category"].replace("_", " "),
+                      u["explanation"]] for u in pack.unmatched]
+        msg = ui.banner("success", f"Month-end pack {pack.batch_id} for {pack.month} is ready", pack.message +
+                        " Work through the Review Queue in the order below; each item is still checked again when you "
+                        "approve it." + audit_note(cid, "agent.run"))
+        return (msg, gr.Dataframe(value=order, visible=bool(order)), gr.Dataframe(value=unmatched, visible=bool(unmatched)),
+                gr.DownloadButton(value=str(pack.export.download), visible=True) if pack.export else
+                gr.DownloadButton(visible=False))
+
     def export_month_end(cid, cl):
         cl = mine(cid, cl)
         if not cid or cl is None:
@@ -1794,6 +1814,26 @@ def build_app(services: Services) -> gr.Blocks:
                             me_msg = H()
                             me_dl = gr.DownloadButton("Download checklist (CSV)", visible=False)
                             me_state = gr.State(None)
+                            H(ui.section("Prepare the whole month-end pack") +
+                              '<div class="pla-help">One run for the month above: the anomaly review (findings '
+                              "become review notes), the checklist, a review note for each item that needs attention, "
+                              "the statement lines still unmatched, and a <b>suggested order</b> for everything waiting "
+                              "in the Review Queue, all in one audited CSV. It only prepares: nothing is approved, "
+                              "posted or locked.</div>")
+                            with gr.Row(elem_classes="pla-actionrow"):
+                                pack_btn = gr.Button("Prepare month-end pack", variant="primary", scale=0,
+                                                     min_width=260)
+                                pack_dl = gr.DownloadButton("Download month-end pack (CSV)", visible=False, scale=0,
+                                                            min_width=300)
+                            pack_msg = H()
+                            pack_order = gr.Dataframe(headers=["Order", "Proposal #", "Group", "Type", "What",
+                                                               "Why here", "From run"], value=[], interactive=False,
+                                                      wrap=True, visible=False, label="Suggested review order",
+                                                      column_widths=["6%", "9%", "14%", "10%", "25%", "24%", "12%"])
+                            pack_unmatched = gr.Dataframe(headers=["Account", "Date", "Description", "Amount",
+                                                                   "Diagnosis", "Explanation"], value=[],
+                                                          interactive=False, wrap=True, visible=False,
+                                                          label="Statement lines still unmatched")
                         with gr.Tab("Anomaly review"):
                             H('<div class="pla-help">Checks posted entries and documents with fixed rules: duplicate '
                               "entries, postings into a period that had been closed, negative cash at a month end, "
@@ -2139,6 +2179,10 @@ def build_app(services: Services) -> gr.Blocks:
             lambda c, pk: summary_card(c, (mine(c, pk) or (None,))[0]), [client, doc_pick], [doc_card])
         doc_sum_btn.click(summarize_doc, [client, doc_pick], [doc_card, docs_table])
         me_btn.click(build_month_end, [client, me_month], [me_summary, me_table, me_state, me_msg, me_dl])
+        pack_btn.click(prepare_pack, [client, me_month], [pack_msg, pack_order, pack_unmatched, pack_dl]).then(
+            refresh_queue, [client, status_filter, kind_filter], queue_outputs)
+        switch.then(lambda: ("", gr.Dataframe(value=[], visible=False), gr.Dataframe(value=[], visible=False),
+                             gr.DownloadButton(visible=False)), None, [pack_msg, pack_order, pack_unmatched, pack_dl])
         me_export.click(export_month_end, [client, me_state], [me_msg, me_dl])
         me_notes_btn.click(month_end_notes, [client, me_state], [me_msg]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)

@@ -186,3 +186,56 @@ def test_end_to_end_raises_review_notes_for_lines_that_point_at_existing_entries
     again = svc.process_statement(ws.id, doc, "1000")
     assert again.note_proposal_ids == [] and "already raised earlier" in next(
         s.detail for s in again.steps if s.name == "Raise review notes")
+
+
+# -------------------------------------------------------------------------- 3. month-end pack
+def test_month_end_pack_prepares_everything_and_only_queues_review_notes(client, tmp_path, monkeypatch):
+    svc, ws, conn, llm = client
+    review_queue.approve_batch(conn, [p["id"] for p in review_queue.list_proposals(conn)], "RG")
+    doc = conn.execute("SELECT id FROM documents WHERE original_name = 'practice_bank_statement.csv'").fetchone()["id"]
+    svc.reconcile(ws.id, doc, "1000")                  # matches proposed, interest line left open
+    forbid_writers(monkeypatch)
+    before = counts(conn)
+    pending_before = {p["id"] for p in review_queue.list_proposals(conn)}
+    pack = svc.prepare_month_end_pack(ws.id, "2026-03")
+    assert counts(conn) == before
+    new = [review_queue.get_proposal(conn, p) for p in pack.proposal_ids]
+    assert new and all(p["kind"] == "review_note" and p["status"] == "pending" for p in new)
+    assert {p["id"] for p in review_queue.list_proposals(conn)} == pending_before | set(pack.proposal_ids)
+    assert [u["description"] for u in pack.unmatched] == ["Interest earned"]
+    assert pack.priority and [p.rank for p in pack.priority] == list(range(1, len(pack.priority) + 1))
+    assert {p.proposal_id for p in pack.priority} == {p["id"] for p in review_queue.list_proposals(conn)}
+    text = pack.export.saved.read_text(encoding="utf-8-sig")
+    for section in ("1. Checklist", "2. Statement lines still unmatched", "3. Suggested review order",
+                    "4. Findings raised by this run", "Generated locally by Private Ledger AI", pack.batch_id):
+        assert section in text, section
+    assert audit.recent(conn, 1)[0]["action"] == "agent.run"
+    assert any(e["action"] == "month_end.pack_exported" for e in audit.recent(conn, 5))
+    tagged = {t for t, d in runs(conn) if d.get("batch_id") == pack.batch_id}
+    assert {"agent:anomaly-reviewer", "agent:month-end-checklist", "agent:close-pack"} <= tagged
+
+
+def test_review_order_puts_decisions_first_and_quick_approvals_later(services):
+    from private_ledger.controls import period
+    from private_ledger.controls.priority import review_priority
+    from private_ledger.entries.common import read_chart
+
+    ws = services.workspaces.create("Order Co")
+    conn = ws.connect()
+    fee = {"date": "2026-03-10", "memo": "Fee", "lines": [{"account": "6100", "debit": "5.00"},
+                                                         {"account": "1000", "credit": "5.00"}]}
+    posted = review_queue.approve(conn, review_queue.enqueue(conn, source="user:JD", kind="journal_entry",
+                                                             payload={**fee, "date": "2026-04-02"}), "RG")
+    low = review_queue.enqueue(conn, source="user:JD", kind="review_note",
+                               payload={"title": "Low note", "severity": "low", "finding": "Something minor here"})
+    manual = review_queue.enqueue(conn, source="user:JD", kind="journal_entry", payload={**fee, "date": "2026-04-05"})
+    locked = review_queue.enqueue(conn, source="user:JD", kind="journal_entry", payload=fee)
+    high = review_queue.enqueue(conn, source="user:JD", kind="review_note",
+                                payload={"title": "High note", "severity": "high", "finding": "Something serious here"})
+    from private_ledger.controls import corrections
+    reversal = corrections.propose_reversal(conn, posted.journal_entry_id, "2026-04-20", "JD", "Wrong account used")
+    period.set_period_lock(conn, "2026-03-31", "RG", "March closed")
+    order = [p.proposal_id for p in review_priority(conn, read_chart(ws), period.get_period_lock(conn))]
+    assert order == [locked, high, reversal, manual, low]
+    groups = {p.proposal_id: p.group_name for p in review_priority(conn, read_chart(ws), "2026-03-31")}
+    assert groups[locked] == "Fix or reject first" and groups[manual] == "Entry: quick approval"

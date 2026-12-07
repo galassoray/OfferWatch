@@ -288,6 +288,9 @@ def describe_event(action: str, target: str, details_json: str) -> str:
         return f"AI agent {agent} ran ({outcome}); nothing was queued"
     if action == "document.summarized":
         return f"Summarized document {num} as {str(d.get('doc_type', '?')).replace('_', ' ')} (verified citations)"
+    if action == "month_end.pack_exported":
+        return (f"Exported the {d.get('month', '')} month-end pack ({d.get('review_order', 0)} item(s) in review order, "
+                f"checksum {str(d.get('sha256', ''))[:12]})")
     if action == "month_end.exported":
         return (f"Exported the {d.get('month', '')} month-end checklist ({d.get('attention', 0)} need attention, "
                 f"checksum {str(d.get('sha256', ''))[:12]})")

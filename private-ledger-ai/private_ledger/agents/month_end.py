@@ -63,6 +63,41 @@ def _money(c: int) -> str:
     return f"{c / 100:,.2f}"
 
 
+def latest_reconciliations(conn, start: str, end: str) -> dict[str, dict]:
+    """account -> details of its latest completed reconciliation run covering any part of start..end."""
+    runs = {}
+    for r in conn.execute("SELECT seq, details FROM audit_log WHERE action = 'agent.run' AND "
+                          "target = 'agent:reconciliation-matcher' ORDER BY seq"):
+        d = json.loads(r["details"])
+        if d.get("outcome") == "completed" and (d.get("period_end") or "") >= start and \
+                (d.get("period_start") or "9999") <= end:
+            runs[d.get("account")] = d
+    return runs
+
+
+def open_lines(conn, run: dict) -> list[dict]:
+    """Statement lines of a reconciliation run that are still not matched or waiting for review."""
+    status = statement_line_status(conn, run.get("document_id"))
+    return [e for e in run.get("exceptions", []) if e.get("line_ref") not in status
+            and not str(e.get("reason", "")).startswith("not verifiable")]
+
+
+def unmatched_statement_lines(ws: Workspace, month: str) -> list[dict]:
+    """Every statement line still open for the month, across cash accounts (read-only)."""
+    start, end = month_bounds(month)
+    conn = ws.connect()
+    try:
+        out = []
+        for acct, run in sorted(latest_reconciliations(conn, start, end).items()):
+            for e in open_lines(conn, run):
+                out.append({"account": acct, "document": e.get("document", ""), "date": e.get("date", ""),
+                            "description": e.get("description", ""), "amount": e.get("amount", ""),
+                            "category": e.get("category", ""), "explanation": e.get("explanation") or e.get("reason", "")})
+        return out
+    finally:
+        conn.close()
+
+
 def build_checklist(ws: Workspace, month: str, now: str | None = None) -> Checklist:
     start, end = month_bounds(month)
     now = now or datetime.now(timezone.utc).isoformat()
@@ -102,13 +137,7 @@ def build_checklist(ws: Workspace, month: str, now: str | None = None) -> Checkl
         entries = history.posted_entry_details(conn, start, end)
         cash = sorted({ln["account"] for e in entries for ln in e["lines"]
                        if ln["type"] == "asset" and CASHY.search(ln["name"] or "")})
-        runs = {}
-        for r in conn.execute("SELECT seq, details FROM audit_log WHERE action = 'agent.run' AND "
-                              "target = 'agent:reconciliation-matcher' ORDER BY seq"):
-            d = json.loads(r["details"])
-            if d.get("outcome") == "completed" and (d.get("period_end") or "") >= start and \
-                    (d.get("period_start") or "9999") <= end:
-                runs[d.get("account")] = d
+        runs = latest_reconciliations(conn, start, end)
         for acct in cash:
             run = runs.get(acct)
             if run is None:
@@ -116,9 +145,7 @@ def build_checklist(ws: Workspace, month: str, now: str | None = None) -> Checkl
                          f"Account {acct} has activity in {month} but no bank statement covering it was reconciled.",
                          "recon"))
                 continue
-            status = statement_line_status(conn, run.get("document_id"))
-            open_exc = [e for e in run.get("exceptions", []) if e.get("line_ref") not in status
-                        and not str(e.get("reason", "")).startswith("not verifiable")]
+            open_exc = open_lines(conn, run)
             text = (f"Statement {run.get('period_start')} to {run.get('period_end')}: {len(open_exc)} exception(s) "
                     "still open.")
             add(Item(f"recon:{acct}", f"Reconcile account {acct}", ATTENTION if open_exc else DONE, text, "recon",
