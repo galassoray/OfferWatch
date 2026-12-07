@@ -14,7 +14,8 @@ from private_ledger.ingest.pipeline import list_documents
 from private_ledger.ui.components import actor_label, describe_event, fmt_ts, money
 from private_ledger.workspaces import Workspace
 
-STATUS_FILTERS = {"Pending": "pending", "Approved": "approved", "Rejected": "rejected", "All": None}
+STATUS_FILTERS = {"High priority": "pending", "Pending": "pending", "Approved": "approved", "Rejected": "rejected",
+                  "All": None}
 KIND_FILTERS = {"All types": None, "Journal entries": ("journal_entry",),
                 "Bank matches": ("bank_match", "bank_match_group"), "Undo match": ("bank_unmatch",),
                 "Review notes": ("review_note",)}
@@ -174,7 +175,22 @@ def queue_counts(ws: Workspace) -> dict:
             "approved": db.approved, "rejected": db.rejected}
 
 
+def priority_items(ws: Workspace, today: str | None = None) -> list:
+    """Every pending proposal in the suggested review order (controls.priority; read-only)."""
+    from private_ledger.controls.priority import review_priority
+    conn = ws.connect()
+    try:
+        return review_priority(conn, ledger.load_chart(conn), get_period_lock(conn), today)
+    finally:
+        conn.close()
+
+
 def queue_rows(ws: Workspace, status_label: str = "Pending", kind_label: str = "All types") -> list[list]:
+    """Rows for the Review Queue table. "High priority": pending items flagged high, in the suggested
+    review order; every other view is by proposal number."""
+    if status_label == "High priority":
+        rows = {r[0]: r for r in queue_rows(ws, "Pending", kind_label)}
+        return [rows[p.proposal_id] for p in priority_items(ws) if p.high and p.proposal_id in rows]
     status = STATUS_FILTERS.get(status_label, "pending")
     kind = KIND_FILTERS.get(kind_label)
     conn = ws.connect()
@@ -553,3 +569,57 @@ def journal_rows(entries: list[dict]) -> list[list]:
 def journal_line_rows(entry: dict) -> list[list]:
     return [[ln["line_no"], ln["account"], ln["name"], money(ln["debit_cents"]) if ln["debit_cents"] else "",
              money(ln["credit_cents"]) if ln["credit_cents"] else "", ln["memo"]] for ln in entry["lines"]]
+
+
+@dataclass
+class Attention:
+    high: int = 0
+    lines: list[str] = field(default_factory=list)       # plain-language items, most important first
+    first_high: int | None = None
+    last_run: str = ""                                   # latest automated run: "when · what"
+
+
+def attention(ws: Workspace) -> Attention:
+    """"What needs attention" for the Home screen, recomputed from the books, the queue and the latest
+    automated run every time it is shown (read-only)."""
+    from private_ledger.controls.priority import GROUPS
+    from private_ledger.reports import close_package
+    items = priority_items(ws)
+    high = [p for p in items if p.high]
+    a = Attention(high=len(high), first_high=high[0].proposal_id if high else None)
+    by_group: dict[int, int] = {}
+    for p in high:
+        by_group[p.group] = by_group.get(p.group, 0) + 1
+    for g in sorted(by_group):
+        if g <= 4:
+            a.lines.append(f"{by_group[g]} × {GROUPS[g].lower()}")
+    blocks = sum(p.blocks_reconciliation for p in items)
+    if blocks:
+        a.lines.append(f"{blocks} entr{'y' if blocks == 1 else 'ies'} holding up a bank reconciliation (approve, then "
+                       "process the statement again)")
+    large = sum(1 for p in items if p.kind == "journal_entry" and p.signals and any(
+        s.startswith("a large amount") for s in p.signals))
+    if large:
+        a.lines.append(f"{large} large entr{'y' if large == 1 else 'ies'} (5,000.00 or more)")
+    start, end = close_package.default_period(ws)
+    pkg = close_package.build_package(ws, start, end, items)
+    if pkg.open_items.unmatched:
+        a.lines.append(f"{len(pkg.open_items.unmatched)} statement line(s) not in the books ({start[:7]})")
+    for c in pkg.cash:
+        if c.stale:
+            a.lines.append(f"Account {c.account}: entries posted since its statement was processed; process it again")
+        elif c.unexplained_cents:
+            a.lines.append(f"Account {c.account}: unexplained difference of {money(c.unexplained_cents)}")
+    for code in pkg.open_items.unreconciled:
+        a.lines.append(f"Account {code}: postings in {start[:7]} but no statement reconciled")
+    conn = ws.connect()
+    try:
+        row = conn.execute("SELECT ts, target, details FROM audit_log WHERE action = 'agent.run' AND "
+                           "details LIKE '%\"batch\":true%' ORDER BY seq DESC LIMIT 1").fetchone()
+    finally:
+        conn.close()
+    if row:
+        d = json.loads(row["details"])
+        if d.get("batch_kind", row["target"].partition(":")[2]) == row["target"].partition(":")[2]:
+            a.last_run = f"{fmt_ts(row['ts'])} · {(d.get('message') or '')[:300]}"
+    return a

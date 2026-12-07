@@ -8,14 +8,20 @@
 Order: (1) items that would fail their checks now (reject or redo them), (2) high-severity review
 notes, (3) corrections (reversals, undoing a match), (4) entries that need care (moderate evidence
 or a possible duplicate), (5) entries ready for a quick approval, (6) bank matches, (7) other review
-notes. Oldest first within each group.
+notes. Within a group: items that hold up a bank reconciliation first (an entry that records a
+statement line not yet in the books), then larger amounts, then the oldest.
+
+**High priority** (what the Home screen asks you to review first): groups 1-4, anything that holds
+up a reconciliation, entries of ``LARGE_AMOUNT_CENTS`` or more, and medium-severity findings
+waiting more than ``STALE_DAYS`` days. Every item carries its reasons in plain words.
 """
 
 from __future__ import annotations
 
 import json
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import date, datetime, timezone
 
 from private_ledger.controls.reconciliation import validate_bank_proposal
 from private_ledger.controls.review_notes import note_context, validate_review_note
@@ -23,6 +29,8 @@ from private_ledger.controls.validation import validate_journal_entry
 
 RUN_LABELS = {"document-batch": "Document batch", "statement-processor": "End-to-end statement",
               "close-pack": "Month-end pack", "hands-off": "Hands-off preparation"}
+LARGE_AMOUNT_CENTS = 500000          # 5,000.00
+STALE_DAYS = 14
 GROUPS = {1: "Fix or reject first", 2: "High-priority finding", 3: "Correction", 4: "Entry: check carefully",
           5: "Entry: quick approval", 6: "Bank match", 7: "Finding"}
 
@@ -58,14 +66,51 @@ class PriorityItem:
     what: str
     reason: str
     origin: str
+    amount_cents: int = 0
+    age_days: int = 0
+    blocks_reconciliation: bool = False
+    high: bool = False
+    signals: list[str] = field(default_factory=list)
 
     @property
     def group_name(self) -> str:
         return GROUPS[self.group]
 
+    @property
+    def amount(self) -> str:
+        return f"{self.amount_cents / 100:,.2f}" if self.amount_cents else ""
 
-def review_priority(conn: sqlite3.Connection, chart: dict, lock: str | None) -> list[PriorityItem]:
+
+def _cents(text) -> int:
+    t = str(text or "").replace(",", "").strip().lstrip("-")
+    whole, _, frac = t.partition(".")
+    try:
+        return int(whole or 0) * 100 + int((frac + "00")[:2])
+    except ValueError:
+        return 0
+
+
+def _amount(kind: str, payload: dict) -> int:
+    if kind == "journal_entry":
+        return sum(_cents(ln.get("debit")) for ln in payload.get("lines") or [] if isinstance(ln, dict))
+    if kind in ("bank_match", "bank_match_group"):
+        lines = payload.get("bank_lines") or [payload.get("bank_line") or {}]
+        return sum(_cents(b.get("amount")) for b in lines if isinstance(b, dict))
+    return 0
+
+
+def _age_days(created_at: str, today: date) -> int:
+    try:
+        made = datetime.fromisoformat(str(created_at).replace("Z", "+00:00")).date()
+    except ValueError:
+        return 0
+    return max((today - made).days, 0)
+
+
+def review_priority(conn: sqlite3.Connection, chart: dict, lock: str | None,
+                    today: str | None = None) -> list[PriorityItem]:
     origins = proposal_origins(conn)
+    day = date.fromisoformat(today) if today else datetime.now(timezone.utc).date()
     items = []
     for r in conn.execute("SELECT id, kind, created_at, payload, citations FROM proposals WHERE status = 'pending' "
                           "ORDER BY id"):
@@ -105,8 +150,28 @@ def review_priority(conn: sqlite3.Connection, chart: dict, lock: str | None) -> 
             lines = payload.get("bank_lines") or [payload.get("bank_line") or {}]
             what = " + ".join(f"{b.get('date', '')} {b.get('description', '')} {b.get('amount', '')}".strip()
                               for b in lines if isinstance(b, dict))
-        items.append((group, r["created_at"], r["id"], r["kind"], what[:160], reason,
-                      origins.get(r["id"], {}).get("label", "Entered by a person")))
-    items.sort(key=lambda x: (x[0], x[1], x[2]))
-    return [PriorityItem(n, pid, g, kind, what, reason, origin)
-            for n, (g, _, pid, kind, what, reason, origin) in enumerate(items, 1)]
+        amount = _amount(r["kind"], payload)
+        age = _age_days(r["created_at"], day)
+        blocks = r["kind"] == "journal_entry" and bool(evidence) and any(
+            str(n).startswith("records statement line") for n in evidence.get("notes", []))
+        signals = []
+        if blocks:
+            signals.append("records a bank-statement line not yet in the books: approving it lets the "
+                           "reconciliation complete")
+        if r["kind"] == "journal_entry" and amount >= LARGE_AMOUNT_CENTS:
+            signals.append(f"a large amount ({amount / 100:,.2f})")
+        stale_note = r["kind"] == "review_note" and payload.get("severity") == "medium" and age > STALE_DAYS
+        if age > STALE_DAYS:
+            signals.append(f"waiting {age} days")
+        high = group <= 4 or blocks or bool(r["kind"] == "journal_entry" and amount >= LARGE_AMOUNT_CENTS) or stale_note
+        full = reason + ("; " + "; ".join(signals) if signals else "")
+        items.append(((group, not blocks, -amount, r["created_at"], r["id"]),
+                      dict(proposal_id=r["id"], group=group, kind=r["kind"], what=what[:160], reason=full,
+                           origin=origins.get(r["id"], {}).get("label", "Entered by a person"), amount_cents=amount,
+                           age_days=age, blocks_reconciliation=blocks, high=high, signals=signals)))
+    items.sort(key=lambda x: x[0])
+    return [PriorityItem(rank=n, **fields) for n, (_, fields) in enumerate(items, 1)]
+
+
+def high_priority(items: list[PriorityItem]) -> list[PriorityItem]:
+    return [p for p in items if p.high]

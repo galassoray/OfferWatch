@@ -351,3 +351,14 @@ def close_package_html(pkg) -> str:
             "outstanding items and statement lines not yet in the books (0.00 = reconciled; <b>re-run</b> = entries were "
             "posted after the statement was processed). <b>Waiting</b> counts "
             "proposals for the account that are not in any balance until approved.</div></div>")
+
+
+def attention_card(high: int, lines: list[str], last_run: str = "") -> str:
+    """Home: what needs attention now. ``lines`` and ``last_run`` are escaped."""
+    if not lines and not last_run:
+        return ('<div class="pla-attn ok"><div class="t">What needs attention</div><div>Nothing urgent: no '
+                "high-priority items, statements reconciled or not yet processed.</div></div>")
+    body = "".join(f"<li>{esc(x)}</li>" for x in lines) or "<li>Nothing urgent.</li>"
+    run = (f'<div class="run">Latest automated run: {esc(last_run)}</div>' if last_run else "")
+    title = f"What needs attention · {plural(high, 'high-priority item')}" if high else "What needs attention"
+    return f'<div class="pla-attn{" hot" if high else ""}"><div class="t">{esc(title)}</div><ul>{body}</ul>{run}</div>'

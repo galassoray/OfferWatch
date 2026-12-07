@@ -147,6 +147,13 @@ def build_app(services: Services) -> gr.Blocks:
                    f"{ui.fmt_ts(last[0])[11:]} · {ui.actor_label(last[1])}" if last else "nothing yet"),
         ]
         nxt = q.next_step(d)
+        att = q.attention(ws_of(cid))
+        if d.pending and att.high and d.audit_ok:
+            nxt = (f"{ui.plural(att.high, 'high-priority item')} to review first",
+                   f"Out of {d.pending} waiting: items that would fail their checks, high-severity findings, "
+                   "corrections, entries needing care, entries holding up a reconciliation and large amounts. "
+                   "They open in the suggested order.", f"Review {ui.plural(att.high, 'high-priority item')}",
+                   "review_high")
         next_html = ui.banner("warning" if d.pending else "info", nxt[0], nxt[1])
         if not d.audit_ok:
             next_html = ui.banner("danger", "The audit trail failed verification",
@@ -168,7 +175,8 @@ def build_app(services: Services) -> gr.Blocks:
                          + next_html)
         title = ui.page_title(d.client_name, "Overview of this client workspace")
         return (title, ui.kpi_grid(cards), next_html, gr.Button(value=nxt[2], visible=True), nxt[3],
-                ui.section("Recent activity") + ui.activity_list(d.recent), gr.Column(visible=False),
+                ui.attention_card(att.high, att.lines, att.last_run)
+                + ui.section("Recent activity") + ui.activity_list(d.recent), gr.Column(visible=False),
                 gr.Column(visible=True))
 
     @guarded("creating the client")
@@ -862,11 +870,16 @@ def build_app(services: Services) -> gr.Blocks:
         return ui.banner("danger", f"Proposal #{d.proposal_id}: approval blocked by the validator. Nothing was posted.",
                          items=entries_common.describe_errors(d.validation.errors))
 
-    def next_pending(cid, current, decision_html, auto: bool):
-        """After a decision, open the next pending proposal (if the user asked for that)."""
+    def next_pending(cid, current, decision_html, auto: bool, status_label: str = "Pending"):
+        """After a decision, open the next pending proposal (if the user asked for that). In the High
+        priority view, the next one in the suggested order."""
         if not cid or not auto or "pla-banner success" not in (decision_html or "") and \
                 "pla-banner info" not in (decision_html or ""):
             return gr.skip()
+        if status_label == "High priority":
+            high = [r[0] for r in q.queue_rows(ws_of(cid), "High priority", "All types")]
+            if high:
+                return high[0]
         ids = [r[0] for r in q.queue_rows(ws_of(cid), "Pending", "All types")]
         later = [i for i in ids if i > int(current or 0)]
         return (later or ids or [None])[0] if (later or ids) else gr.skip()
@@ -1835,8 +1848,8 @@ def build_app(services: Services) -> gr.Blocks:
                         auto_next = gr.Checkbox(value=True, label="After each decision, open the next pending proposal",
                                                 scale=2)
                     with gr.Row():
-                        status_filter = gr.Radio(["Pending", "Approved", "Rejected", "All"], value="Pending",
-                                                 label="Show", scale=2)
+                        status_filter = gr.Radio(list(q.STATUS_FILTERS), value="Pending", label="Show", scale=2,
+                                                 info="High priority: what to review first, in the suggested order")
                         kind_filter = gr.Radio(list(q.KIND_FILTERS), value="All types", label="Type", scale=2)
                     queue_empty = H()
                     queue_table = gr.Dataframe(headers=q.QUEUE_HEADERS, value=[], interactive=False, wrap=True,
@@ -2214,6 +2227,10 @@ def build_app(services: Services) -> gr.Blocks:
         tb_outputs = [tb_status, tb_table, tb_dl, tb_msg]
         switch.then(tb_view, [client, tb_from, tb_to], tb_outputs)
         def go_next(cid, target):
+            if target == "review_high" and cid:
+                high = [p for p in q.priority_items(ws_of(cid)) if p.high]
+                return (gr.Tabs(selected="review"), "High priority", "All types",
+                        high[0].proposal_id if high else gr.skip())
             if target != "review" or not cid:
                 return gr.Tabs(selected=target), gr.skip(), gr.skip(), gr.skip()
             pending = q.queue_rows(ws_of(cid), "Pending", "All types")
@@ -2240,7 +2257,7 @@ def build_app(services: Services) -> gr.Blocks:
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)
         hands_btn.click(run_hands_off, [client, hands_files, hands_acct, hands_assemble],
                         [hands_msg, hands_table, hands_order, hands_dl, hands_files, hands_pdf, hands_card]).then(
-            refresh_queue, [client, status_filter, kind_filter], queue_outputs)
+            refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs)
         hands_stop.click(lambda c: (services.stop_automation(c), ui.banner(
             "info", "Stopping after the current step", "Proposals already queued stay in the Review Queue."))[1]
                          if c else "", [client], [hands_msg], queue=False)
@@ -2310,7 +2327,7 @@ def build_app(services: Services) -> gr.Blocks:
                 load_proposal, [client, pid], [summary, detail_json, decision_col]).then(
                 refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(
                 lambda: "", None, [note]).then(
-                next_pending, [client, pid, decision_msg, auto_next], [pid])
+                next_pending, [client, pid, decision_msg, auto_next, status_filter], [pid])
         batch_all_btn.click(lambda c, k: [r[0] for r in q.queue_rows(ws_of(c), "Pending", k)] if c else [],
                             [client, kind_filter], [batch_select])
         batch_none_btn.click(lambda: [], None, [batch_select])
