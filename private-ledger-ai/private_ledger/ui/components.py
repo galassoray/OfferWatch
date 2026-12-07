@@ -340,7 +340,29 @@ def close_package_html(pkg) -> str:
              kpi("Statement lines not in the books", str(len(o.unmatched)),
                  f"{drafted} with a drafted entry waiting" if drafted else "after matching"),
              kpi("Reversals waiting", str(len(o.pending_reversals)), "corrections to approve or reject")]
-    acts = "".join(f"<li>{esc(a)}</li>" for a in pkg.next_actions)
+    acts = "".join(f"<li>{esc(a.split('. ', 1)[1] if a.startswith('Step ') else a)}</li>" for a in pkg.next_actions)
+    blockers = getattr(pkg, "blockers", [])
+    others = getattr(pkg, "other_blockers", [])
+    blist = "".join(f"<li><b>#{b['proposal_id']}</b> {esc(b['what'])}" + (f" ({esc(b['amount'])})" if b["amount"] else "")
+                    + f" · <i>{esc(b['why'])}</i><br><span class='pla-impact'>If approved: {esc(b['impact'])}</span></li>"
+                    for b in blockers[:25]) + "".join(f"<li><b>Not a proposal:</b> {esc(x)}</li>" for x in others)
+    nice = getattr(pkg, "nice", [])
+    aging_rows = "".join(
+        f"<tr><td>{esc(a['category'].split(' (')[0])}</td>" + "".join(
+            f"<td class='n'>{a[b]}</td>" for b in ('0-7 days', '8-30 days', '31-60 days', '61+ days'))
+        + f"<td class='n'>{money(a['amount_cents'])}</td></tr>" for a in getattr(pkg, "aging", []))
+    extra = ""
+    if blockers or others:
+        extra += (f"<details class='pla-tip' open><summary>Blockers: decide these before the period closes "
+                  f"({len(blockers) + len(others)})</summary><ol>{blist}</ol></details>")
+    if nice:
+        extra += (f"<details class='pla-tip'><summary>Nice to have ({len(nice)}): the period can close without them"
+                  "</summary><ol>" + "".join(f"<li><b>#{n['proposal_id']}</b> {esc(n['what'])} · <i>{esc(n['why'])}</i>"
+                                              "</li>" for n in nice[:25]) + "</ol></details>")
+    if aging_rows:
+        extra += ("<div class='pla-section'>Aging of open items (days outstanding)</div><table class='pla-cash'>"
+                  "<thead><tr><th>Open item</th><th>0-7</th><th>8-30</th><th>31-60</th><th>61+</th><th>Amount</th>"
+                  f"</tr></thead><tbody>{aging_rows}</tbody></table>")
     rows = "".join(
         f"<tr><td>{esc(c.account)} {esc(c.name)}</td><td class='n'>{money(c.opening_cents)}</td>"
         f"<td class='n'>{money(c.in_cents)}</td><td class='n'>{money(c.out_cents)}</td>"
@@ -351,7 +373,8 @@ def close_package_html(pkg) -> str:
              "</th><th>Closing (books)</th><th>Statement</th><th>Unexplained</th><th>Waiting</th></tr></thead>"
              f"<tbody>{rows}</tbody></table>") if pkg.cash else "<div class='pla-help'>No cash account.</div>"
     return (f'<div class="pla-closepack"><div class="pla-section">Close package · {esc(pkg.start)} to {esc(pkg.end)}'
-            f"</div>{kpi_grid(cards)}<div class='pla-section'>Suggested next actions</div><ol>{acts}</ol>"
+            f"</div>{readiness_html(getattr(pkg, 'readiness', None))}{kpi_grid(cards)}"
+            f"<div class='pla-section'>Suggested next actions, in order</div><ol>{acts}</ol>{extra}"
             "<div class='pla-section'>Cash position (posted entries only)</div>" + table +
             "<div class='pla-help'>Balances come from posted entries only. <b>Unexplained</b> is what remains after "
             "outstanding items and statement lines not yet in the books (0.00 = reconciled; <b>re-run</b> = entries were "
@@ -368,3 +391,11 @@ def attention_card(high: int, lines: list[str], last_run: str = "") -> str:
     run = (f'<div class="run">Latest automated run: {esc(last_run)}</div>' if last_run else "")
     title = f"What needs attention · {plural(high, 'high-priority item')}" if high else "What needs attention"
     return f'<div class="pla-attn{" hot" if high else ""}"><div class="t">{esc(title)}</div><ul>{body}</ul>{run}</div>'
+
+
+def readiness_html(r) -> str:
+    """The close readiness line (``reports.close_package.Readiness``); empty when not computed."""
+    if r is None:
+        return ""
+    kind = {"ready": "success", "review": "info", "blocked": "warning", "needs_documents": "warning"}.get(r.level, "info")
+    return banner(kind, f"Close readiness: {r.label}", r.summary)

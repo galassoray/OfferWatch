@@ -67,6 +67,7 @@ class OpenItems:
     blocked: list[dict] = field(default_factory=list)               # {"proposal_id", "what", "reason"}
     waiting: dict[str, int] = field(default_factory=dict)           # kind -> pending count
     unreconciled: list[str] = field(default_factory=list)           # cash accounts with no statement for the period
+    outstanding: list[dict] = field(default_factory=list)           # in the books, not yet on a statement
 
 
 @dataclass
@@ -77,6 +78,11 @@ class ClosePackage:
     open_items: OpenItems = field(default_factory=OpenItems)
     cash: list[CashPosition] = field(default_factory=list)
     next_actions: list[str] = field(default_factory=list)
+    blockers: list[dict] = field(default_factory=list)              # must be decided before closing
+    nice: list[dict] = field(default_factory=list)                  # informational; close without them if you wish
+    other_blockers: list[str] = field(default_factory=list)         # blockers that are not proposals
+    aging: list[dict] = field(default_factory=list)                 # {"category", "0-7", ..., "amount"}
+    as_of: str = ""
 
     @property
     def headline(self) -> str:
@@ -143,6 +149,10 @@ def open_items(ws: Workspace, start: str, end: str, priority: list) -> OpenItems
         items = OpenItems()
         runs = month_end.latest_reconciliations(conn, start, end)
         for acct, run in sorted(runs.items()):
+            for o in run.get("outstanding") or []:
+                items.outstanding.append({"account": acct, "date": o.get("date", ""), "amount": o.get("amount", ""),
+                                          "description": o.get("description") or o.get("memo", ""),
+                                          "entry_id": o.get("entry_id")})
             for e in month_end.open_lines(conn, run):
                 items.unmatched.append({"account": acct, "document": e.get("document", ""), "date": e.get("date", ""),
                                         "description": e.get("description", ""), "amount": e.get("amount", ""),
@@ -175,25 +185,98 @@ def open_items(ws: Workspace, start: str, end: str, priority: list) -> OpenItems
     return items
 
 
+BUCKETS = (("0-7 days", 0, 7), ("8-30 days", 8, 30), ("31-60 days", 31, 60), ("61+ days", 61, 10 ** 6))
+
+
+def _days(a: str, b: str) -> int | None:
+    from datetime import date
+    try:
+        return (date.fromisoformat(b[:10]) - date.fromisoformat(a[:10])).days
+    except (TypeError, ValueError):
+        return None
+
+
+def aging(pkg: ClosePackage) -> list[dict]:
+    """Open items by days outstanding (as of the period end, or today if earlier)."""
+    rows = []
+
+    def add(category: str, items: list[tuple[int | None, int]]):
+        row = {"category": category, **{b: 0 for b, _, _ in BUCKETS}, "count": 0, "amount_cents": 0}
+        for days, cents in items:
+            if days is None:
+                continue
+            for b, lo, hi in BUCKETS:
+                if lo <= max(days, 0) <= hi:
+                    row[b] += 1
+            row["count"] += 1
+            row["amount_cents"] += abs(cents)
+        rows.append(row)
+
+    add("Waiting for review (since proposed)", [(p.age_days, p.amount_cents) for p in pkg.priority])
+    add("Statement lines not in the books (since the line date)",
+        [(_days(u["date"], pkg.as_of), parse_signed_cents(str(u["amount"]).replace(" ", "")) or 0)
+         for u in pkg.open_items.unmatched])
+    add("Outstanding items: in the books, not yet on the statement (since the entry date)",
+        [(_days(o["date"], pkg.as_of), parse_signed_cents(str(o["amount"]).replace(" ", "")) or 0)
+         for o in pkg.open_items.outstanding])
+    return rows
+
+
+def tier(p, start: str, end: str) -> tuple[str, str]:
+    """("blocker" | "nice", why) for a review item: blockers must be decided before the period closes."""
+    if p.group == 1:
+        return "blocker", "would fail its checks now"
+    if p.judged:
+        return "blocker", "needs your judgment"
+    if p.severity == "high":
+        return "blocker", "high-severity finding"
+    if p.kind == "journal_entry":
+        if p.date and not start <= p.date <= end:
+            return "nice", "dated outside the period: check it belongs here, or leave it for its own period"
+        return "blocker", "changes the period's figures"
+    if p.kind in ("bank_match", "bank_match_group", "bank_unmatch"):
+        return "blocker", "the reconciliation is not complete until it is decided"
+    return "nice", "a finding to acknowledge or dismiss"
+
+
+def _ids(items, n: int = 6) -> str:
+    ids = [f"#{p.proposal_id}" for p in items]
+    return ", ".join(ids[:n]) + (f" and {len(ids) - n} more" if len(ids) > n else "")
+
+
 def next_actions(pkg: ClosePackage) -> list[str]:
-    """Plain-language next steps, in the order a reviewer should take them. Suggestions only."""
-    o, acts = pkg.open_items, []
-    if o.blocked:
-        acts.append(f"Review Queue: reject or redo the {len(o.blocked)} item(s) that would fail their checks now "
-                    "(top of the review order).")
-    if o.high_notes:
-        acts.append(f"Review Queue: decide on the {len(o.high_notes)} high-severity finding(s) before approving related "
-                    "work.")
-    if o.pending_reversals:
-        acts.append(f"Review Queue: approve or reject the {len(o.pending_reversals)} reversal(s) waiting.")
-    entries = o.waiting.get("journal_entry", 0)
-    quick = sum(1 for p in pkg.priority if p.group == 5)
-    if entries:
-        acts.append(f"Review Queue: approve or reject {entries} journal entr{'y' if entries == 1 else 'ies'}"
-                    + (f" ({quick} ready for a quick approval: strong citations)" if quick else "") + ".")
-    matches = o.waiting.get("bank_match", 0) + o.waiting.get("bank_match_group", 0)
+    """The close, step by step, in the order a reviewer should take it. Suggestions only: every step
+    is done by a person; the app never approves, posts, matches or locks."""
+    o, pr, acts = pkg.open_items, pkg.priority, []
+
+    def pick(cond):
+        return [p for p in pr if cond(p)]
+
+    fail = pick(lambda p: p.group == 1)
+    if fail:
+        acts.append(f"Review Queue: reject or redo the {len(fail)} item(s) that would fail their checks now "
+                    f"({_ids(fail)}); they are at the top of the review order.")
+    decide = pick(lambda p: p.group != 1 and (p.judged or p.severity == "high"))
+    if decide:
+        acts.append(f"Review Queue: decide the {len(decide)} finding(s) that need your judgment or are high "
+                    f"severity ({_ids(decide)}). Each says what to check; approve an alternative entry drafted "
+                    "beside it if one fits, or record the transaction by hand.")
+    corr = pick(lambda p: p.group == 3)
+    if corr:
+        acts.append(f"Review Queue: approve or reject the {len(corr)} correction(s) ({_ids(corr)}): reversals and "
+                    "undone matches.")
+    care = pick(lambda p: p.group == 4)
+    if care:
+        acts.append(f"Review Queue: read the evidence check of the {len(care)} entr{'y' if len(care) == 1 else 'ies'} "
+                    f"needing care ({_ids(care)}): moderate evidence or a possible duplicate.")
+    quick = pick(lambda p: p.group == 5)
+    if quick:
+        acts.append(f"Review Queue: approve or reject the {len(quick)} entr{'y' if len(quick) == 1 else 'ies'} with "
+                    f"strong citations ({_ids(quick)}); Approve several proposals at once is fastest (each is still "
+                    "checked again).")
+    matches = pick(lambda p: p.group == 6)
     if matches:
-        acts.append(f"Review Queue: approve the {matches} bank match(es) that are right.")
+        acts.append(f"Review Queue: approve the {len(matches)} bank match(es) that are right ({_ids(matches)}).")
     if o.unmatched:
         drafted = sum(1 for u in o.unmatched if u.get("drafted"))
         acts.append(f"Bank Reconciliation: {len(o.unmatched)} statement line(s) are not in the books yet"
@@ -211,13 +294,30 @@ def next_actions(pkg: ClosePackage) -> list[str]:
     for code in o.unreconciled:
         acts.append(f"Bank Reconciliation: account {code} has postings in the period but no statement was reconciled; "
                     "upload its statement and process it.")
-    notes = o.waiting.get("review_note", 0) - len(o.high_notes)
-    if notes > 0:
-        acts.append(f"Review Queue: acknowledge or dismiss the other {notes} finding(s).")
+    other = pick(lambda p: p.kind == "review_note" and not p.judged and p.severity != "high" and p.group != 1)
+    if other:
+        acts.append(f"Review Queue: acknowledge or dismiss the other {len(other)} finding(s) ({_ids(other)}).")
     if not acts:
         acts.append("Nothing is waiting and every statement line is matched. When you are satisfied, lock the period "
                     "yourself on Audit & Controls → Period lock (the app never locks it for you).")
-    return acts
+    else:
+        acts.append("Then download this package again for the file and, when nothing blocks the close, lock the "
+                    "period yourself on Audit & Controls → Period lock (the app never locks it for you).")
+    return [f"Step {n}. {a}" for n, a in enumerate(acts, 1)]
+
+
+def other_blockers(pkg: ClosePackage) -> list[str]:
+    out = []
+    for c in pkg.cash:
+        if c.stale:
+            out.append(f"Account {c.account}: entries posted after its statement was processed (run it again)")
+        elif c.unexplained_cents:
+            out.append(f"Account {c.account}: unexplained difference of {_money(c.unexplained_cents)}")
+    out += [f"Account {code}: postings in the period but no statement reconciled" for code in pkg.open_items.unreconciled]
+    undrafted = [u for u in pkg.open_items.unmatched if not u.get("drafted")]
+    out += [f"Statement line {u['date']} {u['description']} {u['amount']} ({u['account']}): not in the books and no "
+            "entry drafted" for u in undrafted[:10]]
+    return out
 
 
 def default_period(ws: Workspace, today: str | None = None) -> tuple[str, str]:
@@ -237,14 +337,23 @@ def default_period(ws: Workspace, today: str | None = None) -> tuple[str, str]:
     return month_end.month_bounds((last or today or date.today().isoformat())[:7])
 
 
-def build_package(ws: Workspace, start: str, end: str, priority: list) -> ClosePackage:
+def build_package(ws: Workspace, start: str, end: str, priority: list, today: str | None = None) -> ClosePackage:
+    from datetime import date
     pkg = ClosePackage(start, end, list(priority))
+    pkg.as_of = min(end, today or date.today().isoformat())
     pkg.open_items = open_items(ws, start, end, pkg.priority)
     conn = ws.connect()
     try:
         pkg.cash = cash_positions(conn, start, end)
     finally:
         conn.close()
+    for p in pkg.priority:
+        t, why = tier(p, start, end)
+        row = {"proposal_id": p.proposal_id, "rank": p.rank, "kind": p.kind, "what": p.what, "amount": p.amount,
+               "why": why, "impact": p.impact}
+        (pkg.blockers if t == "blocker" else pkg.nice).append(row)
+    pkg.other_blockers = other_blockers(pkg)
+    pkg.aging = aging(pkg)
     pkg.next_actions = next_actions(pkg)
     return pkg
 
@@ -279,6 +388,18 @@ def csv_sections(pkg: ClosePackage, first: int = 1) -> list[list]:
               _money(c.pending_net_cents) if c.pending_count else ""] for c in pkg.cash] or [["(no cash account)"]]
     rows += [[], [f"{first + 2}. Suggested next actions"], ["#", "Action"]]
     rows += [[n, safe_cell(a)] for n, a in enumerate(pkg.next_actions, 1)]
+    rows += [[], [f"{first + 3}. Blockers: decide these before the period closes"],
+             ["Proposal #", "Review order", "Type", "What", "Amount", "Why it blocks", "What approving it will do"]]
+    rows += [[b["proposal_id"], b["rank"], b["kind"].replace("_", " "), safe_cell(b["what"]), b["amount"],
+              safe_cell(b["why"]), safe_cell(b["impact"])] for b in pkg.blockers] or [["(no proposal blocks the close)"]]
+    rows += [["Not a proposal", "", "", safe_cell(x), "", "blocks the close", ""] for x in pkg.other_blockers]
+    rows += [[], [f"{first + 4}. Nice to have: informational, the period can close without them"],
+             ["Proposal #", "Review order", "Type", "What", "Amount", "Why", "What approving it will do"]]
+    rows += [[n["proposal_id"], n["rank"], n["kind"].replace("_", " "), safe_cell(n["what"]), n["amount"],
+              safe_cell(n["why"]), safe_cell(n["impact"])] for n in pkg.nice] or [["(none)"]]
+    rows += [[], [f"{first + 5}. Aging of open items (days outstanding as of {pkg.as_of})"],
+             ["Open item", *[b for b, _, _ in BUCKETS], "Count", "Amount"]]
+    rows += [[a["category"], *[a[b] for b, _, _ in BUCKETS], a["count"], _money(a["amount_cents"])] for a in pkg.aging]
     return rows
 
 
@@ -312,11 +433,22 @@ def render_pdf(pkg: ClosePackage, *, title: str, client_name: str, prepared_by: 
                                   "every item waits in the Review Queue for a named reviewer."),
                    new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.ln(2)
+    if getattr(pkg, "readiness", None) is not None:
+        r = pkg.readiness
+        pdf.set_font("Helvetica", "B", 12)
+        pdf.set_text_color(*READINESS_COLORS.get(r.level, INK))
+        pdf.multi_cell(0, 6, latin1(f"Close readiness: {r.label}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_text_color(*INK)
+        pdf.set_font("Helvetica", "", 9)
+        pdf.multi_cell(0, 4.6, latin1(r.summary), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.ln(2)
     _heading(pdf, "Suggested next actions")
     pdf.set_font("Helvetica", "", 9)
-    for n, a in enumerate(pkg.next_actions, 1):
-        pdf.multi_cell(0, 4.6, latin1(f"{n}. {a}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    for a in pkg.next_actions:
+        pdf.multi_cell(0, 4.6, latin1(a), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.ln(2)
+    _items(pdf, f"Blockers: decide these before the period closes ({len(pkg.blockers) + len(pkg.other_blockers)})",
+           pkg.blockers, pkg.other_blockers, limit=30)
     _table(pdf, "Cash position (posted entries only)", ["Account", "Opening", "In", "Out", "Closing", "Statement",
                                                         "Difference"],
            [0.24, 0.12, 0.12, 0.12, 0.14, 0.13, 0.13],
@@ -337,6 +469,11 @@ def render_pdf(pkg: ClosePackage, *, title: str, client_name: str, prepared_by: 
            [[u["account"], u["date"], u["description"], u["amount"],
              f"entry drafted #{u['drafted']}" if u.get("drafted") else u["category"].replace("_", " ")]
             for u in o.unmatched], 14, "Every statement line is matched or waiting for review.")
+    _table(pdf, "Aging of open items (days outstanding)", ["Open item", *[b for b, _, _ in BUCKETS], "Amount"],
+           [0.4, 0.11, 0.11, 0.11, 0.11, 0.16],
+           [[a["category"].split(" (")[0], *[a[b] for b, _, _ in BUCKETS], _money(a["amount_cents"])] for a in pkg.aging],
+           5, "Nothing is open.")
+    _items(pdf, f"Nice to have ({len(pkg.nice)})", pkg.nice, [], limit=20)
     _table(pdf, "Suggested review order", ["#", "Proposal", "Group", "What", "Amount"],
            [0.06, 0.1, 0.22, 0.5, 0.12],
            [[p.rank, f"#{p.proposal_id}", p.group_name, p.what, getattr(p, "amount", "")] for p in pkg.priority],
@@ -351,3 +488,38 @@ def render_pdf(pkg: ClosePackage, *, title: str, client_name: str, prepared_by: 
     pdf.multi_cell(0, 3.6, latin1(f"Integrity: {INTEGRITY} Audit checkpoint: {checkpoint or 'not available'}."),
                    new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     return bytes(pdf.output())
+
+
+READINESS_COLORS = {"ready": (22, 120, 70), "review": (60, 90, 150), "blocked": (176, 70, 20),
+                    "needs_documents": (150, 110, 20)}
+
+
+def _items(pdf, title: str, rows: list[dict], extra: list[str], limit: int) -> None:
+    """A wrapped list: '#id what (amount) - why' then 'If approved: impact' (readable on paper)."""
+    from private_ledger.reports.recon_pdf import INK, MUTED, _heading, latin1
+    if pdf.get_y() > pdf.h - 45:
+        pdf.add_page()
+    _heading(pdf, title)
+    if not rows and not extra:
+        pdf.set_font("Helvetica", "", 8.5)
+        pdf.set_text_color(*MUTED)
+        pdf.cell(0, 5, "None.", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_text_color(*INK)
+        pdf.ln(1.5)
+        return
+    for r in rows[:limit]:
+        pdf.set_font("Helvetica", "B", 8.5)
+        pdf.multi_cell(0, 4.2, latin1(f"#{r['proposal_id']}  {r['what']}" + (f"  ({r['amount']})" if r["amount"] else "")
+                                      + f"  - {r['why']}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_font("Helvetica", "", 8)
+        pdf.set_text_color(*MUTED)
+        pdf.multi_cell(0, 3.9, latin1(f"If approved: {r['impact']}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_text_color(*INK)
+        pdf.ln(0.8)
+    if len(rows) > limit:
+        pdf.set_font("Helvetica", "I", 8)
+        pdf.cell(0, 5, f"... and {len(rows) - limit} more: see the CSV package.", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    for x in extra:
+        pdf.set_font("Helvetica", "B", 8.5)
+        pdf.multi_cell(0, 4.2, latin1(f"Not a proposal: {x}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.ln(2)

@@ -210,9 +210,14 @@ def proposal_summary_md(row: dict, chart: dict, ledger_line: dict | None = None,
         parts += ["#### Undo a recorded match", *_unmatch_block(payload, context.get("match"))]
     else:
         parts += ["#### The entry", *_journal_table(payload, chart)]
+    all_cites = json.loads(row.get("citations") or "[]")
+    if row["status"] == "pending":
+        from private_ledger.controls.priority import impact
+        what = impact(row["kind"], payload if isinstance(payload, dict) else {}, all_cites, chart)
+        if what:
+            parts += ["", f"**If you approve:** {_cell(what)}"]
     if (row.get("rationale") or "").strip():
         parts += ["", "#### Why", f"> {_cell(row['rationale'])}"]
-    all_cites = json.loads(row.get("citations") or "[]")
     check = next((c for c in all_cites if isinstance(c, dict) and c.get("type") == "evidence"), None)
     if check:
         icon = {"strong": "🟢", "moderate": "🟡", "weak": "🔴"}.get(check.get("strength"), "⚪")

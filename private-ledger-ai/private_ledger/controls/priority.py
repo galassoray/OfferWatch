@@ -72,6 +72,10 @@ class PriorityItem:
     blocks_reconciliation: bool = False
     high: bool = False
     signals: list[str] = field(default_factory=list)
+    impact: str = ""                    # what approving it will do, in plain words
+    date: str = ""                      # the date the item is about (entry date, statement line date)
+    judged: bool = False                # a "needs your judgment" note
+    severity: str = ""                  # review notes
 
     @property
     def group_name(self) -> str:
@@ -98,6 +102,54 @@ def _amount(kind: str, payload: dict) -> int:
         lines = payload.get("bank_lines") or [payload.get("bank_line") or {}]
         return sum(_cents(b.get("amount")) for b in lines if isinstance(b, dict))
     return 0
+
+
+CASH_WORDS = ("cash", "bank", "checking", "operating", "savings")
+
+
+def impact(kind: str, payload: dict, cites: list, chart: dict) -> str:
+    """What approving the proposal will do, in plain words (pure)."""
+    if kind == "journal_entry":
+        rev = next((c for c in cites if isinstance(c, dict) and c.get("type") == "reversal_of"), None)
+        parts, cash = [], 0
+        for ln in payload.get("lines") or []:
+            if not isinstance(ln, dict):
+                continue
+            code = str(ln.get("account", ""))
+            acct = chart.get(code)
+            name = getattr(acct, "name", "") or ""
+            debit, credit = _cents(ln.get("debit")), _cents(ln.get("credit"))
+            parts.append(f"{'Dr' if debit else 'Cr'} {code} {name} {(debit or credit) / 100:,.2f}".replace("  ", " "))
+            if acct is not None and getattr(acct, "type", "") == "asset" and any(w in name.lower() for w in CASH_WORDS):
+                cash += debit - credit
+        head = (f"Posts the reversal of journal entry #{rev.get('journal_entry_id')} (the original stays; its effect "
+                f"is cancelled) dated {payload.get('date', '')}: " if rev else
+                f"Posts an entry dated {payload.get('date', '')} to the ledger: ")
+        tail = (f"; cash goes {'up' if cash > 0 else 'down'} by {abs(cash) / 100:,.2f}" if cash else
+                "; no cash account changes")
+        return head + ", ".join(parts) + tail + ". It cannot be edited afterwards, only reversed."
+    if kind in ("bank_match", "bank_match_group"):
+        n = len(payload.get("bank_lines") or [1])
+        return (f"Records that {'this statement line is' if n == 1 else f'these {n} statement lines are'} matched to "
+                "posted entries: they stop showing as open in the reconciliation. Nothing in the ledger changes.")
+    if kind == "bank_unmatch":
+        return ("Marks the recorded match as undone: its statement lines become open again. The match stays in the "
+                "history; nothing in the ledger changes.")
+    if kind == "review_note":
+        return ("Acknowledges the finding (records that you reviewed it, with your name). Nothing in the books "
+                "changes; any correction is a separate proposal. Rejecting dismisses it.")
+    return ""
+
+
+def _item_date(kind: str, payload: dict) -> str:
+    if kind == "journal_entry":
+        return str(payload.get("date", ""))
+    if kind in ("bank_match", "bank_match_group"):
+        lines = payload.get("bank_lines") or [payload.get("bank_line") or {}]
+        return str((lines[0] if lines and isinstance(lines[0], dict) else {}).get("date", ""))
+    if kind == "review_note":
+        return str(payload.get("period", ""))[:10]
+    return ""
 
 
 def _age_days(created_at: str, today: date) -> int:
@@ -176,7 +228,10 @@ def review_priority(conn: sqlite3.Connection, chart: dict, lock: str | None,
         items.append(((group, not blocks, -amount, r["created_at"], r["id"]),
                       dict(proposal_id=r["id"], group=group, kind=r["kind"], what=what[:160], reason=full,
                            origin=origins.get(r["id"], {}).get("label", "Entered by a person"), amount_cents=amount,
-                           age_days=age, blocks_reconciliation=blocks, high=high, signals=signals)))
+                           age_days=age, blocks_reconciliation=blocks, high=high, signals=signals,
+                           impact=impact(r["kind"], payload, cites, chart), date=_item_date(r["kind"], payload),
+                           judged=judged, severity=str(payload.get("severity", "")) if r["kind"] == "review_note"
+                           else "")))
     items.sort(key=lambda x: x[0])
     return [PriorityItem(rank=n, **fields) for n, (_, fields) in enumerate(items, 1)]
 

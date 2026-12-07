@@ -50,7 +50,9 @@ def test_month_end_pack_carries_the_close_package_and_changes_nothing(processed,
     assert pkg.open_items.waiting["journal_entry"] == 1
     assert any("1 already have a drafted entry waiting" in a for a in pkg.next_actions)
     assert not any("unexplained difference" in a for a in pkg.next_actions)
-    assert pkg.next_actions[0].startswith("Review Queue: approve or reject 1 journal entry")
+    assert pkg.next_actions[0].startswith("Step 1. Review Queue: approve or reject the 1 entry with strong "
+                                          f"citations (#{first.entry_proposal_ids[0]})")
+    assert pkg.next_actions[-1].startswith(f"Step {len(pkg.next_actions)}. Then download this package again")
     text = pack.export.saved.read_text(encoding="utf-8-sig")
     for section in ("5. Open items", "6. Cash position (2026-03-01 to 2026-03-31, posted entries only)",
                     "7. Suggested next actions"):
@@ -87,7 +89,7 @@ def test_an_unexplained_difference_is_a_next_action():
     pkg.cash = [close_package.CashPosition("1000", "Operating cash", 0, 10000, 0, 10000, 9000)]
     assert pkg.cash[0].unexplained_cents == -1000
     assert close_package.next_actions(pkg)[0] == (
-        "Bank Reconciliation: account 1000 has an unexplained difference of -10.00 after outstanding items and "
+        "Step 1. Bank Reconciliation: account 1000 has an unexplained difference of -10.00 after outstanding items and "
         "statement lines not yet in the books; find it before closing.")
 
 

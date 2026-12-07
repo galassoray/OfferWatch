@@ -195,6 +195,7 @@ footer { display: none !important; }
 .pla-attn.hot { border-color: var(--pla-warning-bd); background: var(--pla-warning-bg); }
 .pla-attn .t { font-weight: 650; margin-bottom: 4px; } .pla-attn ul { margin: 4px 0 4px 20px; }
 .pla-attn .run { font-size: 13px; color: var(--pla-text-2); margin-top: 6px; }
+.pla-impact { font-size: 13px; color: var(--pla-text-2); }
 .pla-closepack ol { margin: 6px 0 10px 20px; } .pla-closepack li { margin: 3px 0; }
 .pla-cash { width: 100%; border-collapse: collapse; font-size: 14px; margin: 4px 0 6px; }
 .pla-cash th, .pla-cash td { border-bottom: 1px solid var(--pla-border); padding: 5px 8px; text-align: left; }
