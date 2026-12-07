@@ -183,6 +183,10 @@ def review_priority(conn: sqlite3.Connection, chart: dict, lock: str | None,
             group, reason = 2, "a high-severity finding: decide on it before approving related work"
         elif is_reversal or r["kind"] == "bank_unmatch":
             group, reason = 3, "a correction of something already in the books"
+        elif r["kind"] == "journal_entry" and any(isinstance(c, dict) and c.get("type") == "alternative"
+                                                  for c in cites):
+            group, reason = 4, ("an alternative drafted from the client's history beside a 'needs your judgment' "
+                                "note, not a confident draft: approve at most one alternative, or none")
         elif r["kind"] == "journal_entry" and evidence and (
                 evidence.get("strength") != "strong" or any("possible duplicate" in n for n in evidence.get("notes", []))):
             group, reason = 4, ("moderate evidence or a possible duplicate: read the evidence check before approving")

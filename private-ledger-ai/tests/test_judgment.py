@@ -55,6 +55,8 @@ def test_a_receipt_with_no_entry_gets_a_note_and_a_memo_does_not(settings, tmp_p
     assert note["status"] == "pending" and payload["title"] == "Needs your judgment: coffee.txt"
     assert payload["finding"].startswith("No entry was proposed for coffee.txt (receipt): the AI found no entry")
     assert payload["document_ids"] == [ids["coffee.txt"]] and payload["severity"] == "medium"
+    assert "Figures: coffee.txt shows no amount, dated 2026-04-02" in payload["finding"]
+    assert "Most likely: it records a transaction the AI could not classify" in payload["finding"]
 
 
 def test_a_missing_statement_line_the_drafter_cannot_support_becomes_a_note(settings, monkeypatch):

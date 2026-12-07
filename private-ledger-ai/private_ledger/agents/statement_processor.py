@@ -60,11 +60,12 @@ class ProcessResult:
     match_proposal_ids: list[int] = field(default_factory=list)
     entry_proposal_ids: list[int] = field(default_factory=list)
     note_proposal_ids: list[int] = field(default_factory=list)
+    alternative_proposal_ids: list[int] = field(default_factory=list)   # sketches beside judgment notes
     batch_id: str = ""
 
     @property
     def proposal_ids(self) -> list[int]:
-        return self.match_proposal_ids + self.entry_proposal_ids + self.note_proposal_ids
+        return self.match_proposal_ids + self.entry_proposal_ids + self.alternative_proposal_ids + self.note_proposal_ids
 
 
 def check_statement(ws: Workspace, document_id: int) -> tuple[bool, str]:
@@ -124,16 +125,19 @@ def exception_notes(exceptions: list[dict], document_id: int) -> list[tuple[dict
 
 def process_statement(ws: Workspace, document_id: int, account: str, *, reconcile: Callable, suggest: Callable,
                       actor: str, chat_model: str, raise_note: Callable | None = None,
-                      progress: Callable[[float, str], None] | None = None) -> ProcessResult:
+                      progress: Callable[[float, str], None] | None = None,
+                      sketch: Callable | None = None) -> ProcessResult:
     """``reconcile(document_id, account) -> ReconResult``; ``suggest(exceptions, account) -> SuggestResult``;
-    ``raise_note(payload, rationale, citations) -> proposal id`` queues a review note."""
+    ``raise_note(payload, rationale, citations) -> proposal id`` queues a review note;
+    ``sketch(statement_line, account) -> [alternatives.Sketch]`` drafts alternatives beside a note."""
     with runctx.batch(AGENT_NAME) as run:
-        res = _process(ws, document_id, account, reconcile, suggest, raise_note, progress or (lambda f, d: None))
+        res = _process(ws, document_id, account, reconcile, suggest, raise_note, progress or (lambda f, d: None),
+                       sketch)
         res.batch_id = run["batch_id"]
         return _finish(ws, actor, document_id, account, res, chat_model)
 
 
-def _process(ws, document_id, account, reconcile, suggest, raise_note, progress) -> ProcessResult:
+def _process(ws, document_id, account, reconcile, suggest, raise_note, progress, sketch=None) -> ProcessResult:
     res = ProcessResult("completed", "")
     try:
         progress(0.05, "Step 1 of 5: checking the document")
@@ -191,7 +195,20 @@ def _process(ws, document_id, account, reconcile, suggest, raise_note, progress)
             for o in out.outcomes:          # a missing line the drafter could not support: ask a person
                 why = judgment.explain(o.result) if o.status == "declined" and o.result is not None else None
                 if why and raise_note is not None:
-                    pid = raise_note(*judgment.statement_line_note(o.exception, document_id, *why))
+                    e = o.exception
+                    alts = list(sketch(e, account)) if sketch is not None else []
+                    res.alternative_proposal_ids += [a.proposal_id for a in alts]
+                    figures = [f"statement line {e.get('date', '')} '{e.get('description', '')}' {e.get('amount', '')} "
+                               f"on account {account}"]
+                    used = judgment.amounts_mentioned(getattr(o.result, "message", ""))
+                    if used:
+                        figures.append("the AI's draft used " + ", ".join(used))
+                    hint = e.get("hint") or ""
+                    readings = ([f"it looks like {hint}"] if hint else []) + judgment.READINGS.get(
+                        judgment.category(o.result), [])
+                    pid = raise_note(*judgment.statement_line_note(
+                        e, document_id, *why, figures, readings[:3],
+                        [f"#{a.proposal_id} {a.description}" for a in alts]))
                     if pid:
                         res.note_proposal_ids.append(pid)
                         judged += 1
@@ -199,6 +216,9 @@ def _process(ws, document_id, account, reconcile, suggest, raise_note, progress)
                                   f"{len(res.entry_proposal_ids)} journal proposal(s) queued for {missing} missing "
                                   f"line(s)" + (f"; {len(declined)} not drafted (see the list)" if declined else "")
                                   + (f"; {judged} \"needs your judgment\" review note(s) explain why" if judged else "")
+                                  + (f", with {len(res.alternative_proposal_ids)} alternative entr"
+                                     f"{'y' if len(res.alternative_proposal_ids) == 1 else 'ies'} from past entries"
+                                     if res.alternative_proposal_ids else "")
                                   + ". Lines pointing at existing entries were not drafted, so nothing is counted twice."))
         progress(0.85, "Step 5 of 5: raising review notes for lines that point at existing entries")
         notes = exception_notes(r.exceptions, document_id)
@@ -247,7 +267,8 @@ def _finish(ws, actor, document_id, account, res: ProcessResult, chat_model) -> 
                 "outcome": {"completed": "proposed" if res.proposal_ids else "completed"}.get(res.status, res.status),
                 "message": res.message[:500], "proposal_ids": res.proposal_ids,
                 "match_proposal_ids": res.match_proposal_ids, "entry_proposal_ids": res.entry_proposal_ids,
-                "note_proposal_ids": res.note_proposal_ids, "batch": True,
+                "note_proposal_ids": res.note_proposal_ids, "alternative_proposal_ids": res.alternative_proposal_ids,
+                "batch": True,
                 "sources": [f"document:{document_id}"], "source_labels": [name], "document_id": document_id,
                 "exceptions": [],
                 "steps": [{"name": s.name, "status": s.status, "detail": s.detail[:300]} for s in res.steps],

@@ -9,7 +9,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from private_ledger.agents import (anomaly_reviewer, close_pack, document_batch, document_summarizer,
+from private_ledger.agents import (alternatives, anomaly_reviewer, close_pack, document_batch, document_summarizer,
                                    exception_drafter, hands_off, journal_drafter, month_end, period_close,
                                    reconciliation_matcher, runctx, statement_processor, transaction_assembler)
 from private_ledger.agents import proposals as agent_proposals
@@ -151,7 +151,8 @@ class Services:
             ws, ids, summarize=lambda d: self.summarize_document(client_id, d),
             draft=lambda d: self.draft_entry(client_id, "", document_id=d), actor=self.actor,
             chat_model=self.settings.chat_model, should_stop=lambda: runctx.stop_requested(client_id),
-            progress=progress, raise_note=self._note_raiser(ws, document_batch.AGENT_NAME))
+            progress=progress, raise_note=self._note_raiser(ws, document_batch.AGENT_NAME),
+            sketch=lambda d: alternatives.sketch_for_document(ws, d, self.actor))
 
     def prepare_everything(self, client_id: str, files: list | None = None, account: str | None = None,
                            progress=None, assemble: bool = True):
@@ -221,7 +222,8 @@ class Services:
             reconcile=lambda d, a: self.reconcile(client_id, d, a),
             suggest=lambda ex, a: self.suggest_exception_entries(client_id, ex, a),
             raise_note=self._note_raiser(ws, statement_processor.AGENT_NAME),
-            actor=self.actor, chat_model=self.settings.chat_model, progress=progress)
+            actor=self.actor, chat_model=self.settings.chat_model, progress=progress,
+            sketch=lambda line, a: alternatives.sketch_for_statement_line(ws, line, a, self.actor))
 
     @staticmethod
     def _note_raiser(ws, agent_name: str):

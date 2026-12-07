@@ -54,6 +54,7 @@ class DocOutcome:
     evidence: str = ""
     message: str = ""
     note_proposal_id: int | None = None        # a "needs your judgment" review note, when one was raised
+    alternative_ids: list[int] = field(default_factory=list)   # alternative entries drafted beside the note
 
     @property
     def status_text(self) -> str:
@@ -76,9 +77,13 @@ class BatchResult:
         return [o.note_proposal_id for o in self.outcomes if o.note_proposal_id]
 
     @property
+    def alternative_ids(self) -> list[int]:
+        return [p for o in self.outcomes for p in o.alternative_ids]
+
+    @property
     def proposal_ids(self) -> list[int]:
-        """Everything this run queued: journal entries, then judgment notes."""
-        return self.entry_proposal_ids + self.note_proposal_ids
+        """Everything this run queued: journal entries, alternatives, then judgment notes."""
+        return self.entry_proposal_ids + self.alternative_ids + self.note_proposal_ids
 
     def count(self, status: str) -> int:
         return sum(o.status == status for o in self.outcomes)
@@ -115,9 +120,10 @@ def new_document_ids(ws: Workspace) -> list[int]:
 def process_documents(ws: Workspace, document_ids: list[int], *, summarize: Callable, draft: Callable, actor: str,
                       chat_model: str, should_stop: Callable[[], bool] | None = None,
                       progress: Callable[[float, str], None] | None = None,
-                      raise_note: Callable | None = None) -> BatchResult:
+                      raise_note: Callable | None = None, sketch: Callable | None = None) -> BatchResult:
     """``summarize(document_id) -> SummaryResult``; ``draft(document_id) -> AgentResult``;
-    ``raise_note(payload, rationale, citations) -> id | None`` for "needs your judgment" notes."""
+    ``raise_note(payload, rationale, citations) -> id | None`` for "needs your judgment" notes;
+    ``sketch(document_id) -> [alternatives.Sketch]`` drafts alternatives beside such a note."""
     should_stop = should_stop or (lambda: False)
     progress = progress or (lambda f, d: None)
     result = BatchResult()
@@ -176,8 +182,17 @@ def process_documents(ws: Workspace, document_ids: list[int], *, summarize: Call
                     # Prefer a clear "needs your judgment" note over silence: drafts the checks refused,
                     # or a document that normally records a transaction but got no entry.
                     why = judgment.explain(d)
+                    if not out.doc_type:        # the summary failed: classify by keywords (code, no model)
+                        from private_ledger.agents.document_summarizer import keyword_type
+                        from private_ledger.rag.answer import document_sources
+                        out.doc_type = keyword_type("\n".join(x.text for x in document_sources(ws, doc_id))) or ""
                     if raise_note is not None and why and (refused or out.doc_type in judgment.TRANSACTION_TYPES):
-                        out.note_proposal_id = raise_note(*judgment.document_note(doc_id, name, out.doc_type, *why))
+                        cat = judgment.category(d)
+                        alts = list(sketch(doc_id)) if sketch is not None else []
+                        out.alternative_ids = [a.proposal_id for a in alts]
+                        out.note_proposal_id = raise_note(*judgment.document_note(
+                            doc_id, name, out.doc_type, *why, _doc_figures(ws, doc_id, name, d, cat),
+                            judgment.READINGS.get(cat, []), [f"#{a.proposal_id} {a.description}" for a in alts]))
                 else:
                     out.status, out.message = "error", d.message
             except Exception as exc:  # one failing document never stops the others
@@ -188,12 +203,29 @@ def process_documents(ws: Workspace, document_ids: list[int], *, summarize: Call
                           f"{len(result.entry_proposal_ids)} journal proposal(s) queued for review, "
                           + (f"{len(result.note_proposal_ids)} \"needs your judgment\" note(s), "
                              if result.note_proposal_ids else "")
+                          + (f"{len(result.alternative_ids)} alternative entr"
+                             f"{'y' if len(result.alternative_ids) == 1 else 'ies'} beside them, "
+                             if result.alternative_ids else "")
                           + f"{result.count('statement')} statement(s) to reconcile, "
                           f"{result.count('declined') + result.count('error')} declined or failed"
                           + (", stopped early at your request" if result.stopped else "") + ". Nothing was approved "
                           "or posted.")
         _record(ws, actor, result, chat_model)
     return result
+
+
+def _doc_figures(ws: Workspace, doc_id: int, name: str, draft, cat: str) -> list[str]:
+    from private_ledger.agents.alternatives import first_date
+    from private_ledger.agents.transaction_assembler import amounts_in
+    from private_ledger.rag.answer import document_sources
+    text = "\n".join(s.text for s in document_sources(ws, doc_id))
+    found = sorted(amounts_in(text), reverse=True)[:5]
+    out = [f"{name} shows " + (", ".join(f"{c / 100:,.2f}" for c in found) or "no amount")
+           + (f", dated {first_date(text)}" if first_date(text) else ", no date found")]
+    used = judgment.amounts_mentioned(getattr(draft, "message", ""))
+    if cat == "weak_evidence" and used:
+        out.append("the AI's draft used " + ", ".join(used))
+    return out
 
 
 def _record(ws: Workspace, actor: str, result: BatchResult, chat_model: str) -> None:
@@ -211,7 +243,7 @@ def _record(ws: Workspace, actor: str, result: BatchResult, chat_model: str) -> 
                 "stopped": result.stopped,
                 "documents": [{"document_id": o.document_id, "name": o.name[:80], "status": o.status,
                                "doc_type": o.doc_type, "proposal_ids": o.proposal_ids, "message": o.message[:200],
-                               "note_proposal_id": o.note_proposal_id}
+                               "note_proposal_id": o.note_proposal_id, "alternative_ids": o.alternative_ids}
                               for o in result.outcomes],
                 "chat_model": chat_model,
             })

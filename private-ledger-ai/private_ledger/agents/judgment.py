@@ -13,6 +13,8 @@ simply records no transaction (a memo).
 
 from __future__ import annotations
 
+import re
+
 # Document types that normally record a transaction (from the document summarizer).
 TRANSACTION_TYPES = {"invoice", "bill", "receipt", "payroll_report"}
 
@@ -35,8 +37,9 @@ def explain(result) -> tuple[str, str] | None:
         return None
     if "weak_evidence" in codes:
         return (f"the AI's draft used amounts that are not in the document ({_short(message)})",
-                "Compare the document's figures with what should be recorded. If the document supports an entry, "
-                "enter it on the voucher form (Journal Entries → Enter an entry).")
+                "Open the document and find the amount actually paid or billed (the total line). If it supports an "
+                "entry, approve an alternative drafted beside this note or enter it on the voucher form (Journal "
+                "Entries → Enter an entry); if it is not a transaction, dismiss this note.")
     if "period_locked" in codes:
         return ("the transaction is dated in a locked period",
                 "Decide whether it belongs in the next open period (a correcting entry) or whether the period "
@@ -57,29 +60,81 @@ def explain(result) -> tuple[str, str] | None:
     return None
 
 
+READINGS = {
+    "weak_evidence": ["the AI misread or invented a figure", "the right amount is computed (tax, a total, a "
+                      "discount) and not printed in the document", "the document is a quote, a reminder or a copy, "
+                      "not a transaction"],
+    "period_locked": ["it belongs in the next open period: redate it there", "the closed period must be reopened: "
+                      "only you can lift the lock"],
+    "account": ["the AI used the wrong code: choose the right account", "the client needs a new account"],
+    "statement_line": ["the line belongs to another cash account", "the amount or direction was misread"],
+    "invalid": ["the document is hard to read: check it by eye", "it holds several transactions: draft them one "
+                "by one"],
+    "no_entry": ["it records a transaction the AI could not classify", "it is not a transaction (a quote, a "
+                 "statement, a reminder): dismiss this note"],
+}
+
+
+def category(result) -> str:
+    codes = {e.get("code") for e in getattr(result, "errors", []) or [] if isinstance(e, dict)}
+    if "weak_evidence" in codes:
+        return "weak_evidence"
+    if "period_locked" in codes:
+        return "period_locked"
+    if codes & _ACCOUNT:
+        return "account"
+    if "statement_line_mismatch" in codes or "statement_line_not_cited" in codes:
+        return "statement_line"
+    if codes & _SHAPE or "citations" in codes or "no_rationale" in codes:
+        return "invalid"
+    return "no_entry"
+
+
+def amounts_mentioned(text: str) -> list[str]:
+    """Money amounts written in a decline message (the figures the draft used)."""
+    return list(dict.fromkeys(re.findall(r"(?<![\d.,])\d[\d,]*\.\d\d(?!\d)", text or "")))[:6]
+
+
+def detail(finding: str, figures: list[str], readings: list[str], alternatives: list[str]) -> str:
+    """The finding text of a judgment note: what happened, the figures, the likely readings, alternatives."""
+    out = finding.rstrip(".") + "."
+    if figures:
+        out += " Figures: " + "; ".join(figures) + "."
+    if readings:
+        out += " Most likely: " + "; or ".join(readings) + "."
+    if alternatives:
+        out += (" Alternative entries drafted beside this note (approve at most one, or none): "
+                + "; ".join(alternatives) + ".")
+    return out[:2000]
+
+
 def _short(text: str, n: int = 300) -> str:
     text = " ".join(str(text).split())
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
-def document_note(document_id: int, name: str, doc_type: str, what: str, check: str) -> tuple[dict, str, list]:
+def document_note(document_id: int, name: str, doc_type: str, what: str, check: str, figures: list[str] | None = None,
+                  readings: list[str] | None = None, alternatives: list[str] | None = None) -> tuple[dict, str, list]:
+    finding = (f"No entry was proposed for {name}"
+               + (f" ({doc_type.replace('_', ' ')})" if doc_type and doc_type != "other" else "") + f": {what}")
     payload = {"title": f"Needs your judgment: {name}"[:160], "severity": "medium",
                "rule": "document:needs_judgment", "entry_ids": [], "document_ids": [int(document_id)],
-               "finding": (f"No entry was proposed for {name}"
-                           + (f" ({doc_type.replace('_', ' ')})" if doc_type and doc_type != "other" else "")
-                           + f": {what}.")[:2000],
+               "finding": detail(finding, figures or [], readings or [], alternatives or []),
                "suggested_action": check[:500]}
     return payload, "Automation could not propose an entry with confidence; a person should decide.", [
         {"type": "document", "document": name, "locator": "whole document"}]
 
 
-def statement_line_note(line: dict, document_id: int | None, what: str, check: str) -> tuple[dict, str, list]:
+def statement_line_note(line: dict, document_id: int | None, what: str, check: str,
+                        figures: list[str] | None = None, readings: list[str] | None = None,
+                        alternatives: list[str] | None = None) -> tuple[dict, str, list]:
     desc = f"{line.get('date', '')} '{line.get('description', '')}' {line.get('amount', '')}".strip()
+    finding = f"Statement line {desc} is not in the books, and no entry was proposed: {what}"
     payload = {"title": f"Needs your judgment: statement line {desc}"[:160], "severity": "medium",
                "rule": "reconciliation:needs_judgment", "entry_ids": [],
                "document_ids": [int(document_id)] if document_id else [],
                "period": f"{line.get('date', '')} {line.get('line_ref', '')}".strip(),
-               "finding": (f"Statement line {desc} is not in the books, and no entry was proposed: {what}.")[:2000],
+               "finding": detail(finding, figures or [], readings or [], alternatives or []),
                "suggested_action": check[:500]}
     return payload, "The line is missing from the books and automation could not draft it with confidence.", [
         {"type": "document", "document": line.get("document", ""), "locator": line.get("line_ref", "statement line")}]

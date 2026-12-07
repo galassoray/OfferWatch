@@ -422,7 +422,7 @@ def test_automation_modules_name_no_writer_and_write_no_sql():
     from pathlib import Path
     root = Path(__file__).resolve().parents[1] / "private_ledger"
     files = [root / "agents" / f for f in ("runctx.py", "document_batch.py", "close_pack.py", "hands_off.py",
-                                            "statement_processor.py", "transaction_assembler.py", "judgment.py")]
+                                            "statement_processor.py", "transaction_assembler.py", "judgment.py", "alternatives.py")]
     files += [root / "agents" / "period_close.py", root / "controls" / "priority.py", root / "reports" / "preparation.py",
               root / "reports" / "close_package.py", root / "reports" / "period_close.py"]
     writer = r"(approve|approve_batch|reject|_post_approved_entry|_record_approved_\w+|set_period_lock|acknowledge)"
