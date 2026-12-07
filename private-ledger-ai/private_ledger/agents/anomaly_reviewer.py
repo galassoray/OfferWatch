@@ -28,6 +28,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
+from private_ledger.agents import runctx
 from private_ledger.agents.journal_drafter import read_chart
 from private_ledger.agents.proposals import submit_journal_entry_proposal, submit_review_note
 from private_ledger.controls import audit, history
@@ -270,7 +271,7 @@ def _record(ws, actor, date_from, date_to, result: AnomalyResult) -> None:
     conn = ws.connect()
     try:
         with transaction(conn):
-            audit.record(conn, actor, "agent.run", f"agent:{AGENT_NAME}", {
+            audit.record(conn, actor, "agent.run", f"agent:{AGENT_NAME}", {**runctx.tag(),
                 "instruction": f"Review posted entries and documents ({date_from or 'start'} to {date_to or 'latest'})",
                 "outcome": result.status, "message": result.message[:500], "proposal_ids": result.proposal_ids,
                 "sources": ["books: posted entries, period-lock history, documents list"],

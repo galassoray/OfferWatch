@@ -1,0 +1,151 @@
+"""Automated runs only prepare work: every proposal they produce is pending in the Review Queue,
+no approval, posting or matching writer is reachable, and every proposal is traceable to its run."""
+
+import json
+import re
+
+import pytest
+
+from conftest import FakeChat, FakeEmbedder
+from private_ledger import practice
+from private_ledger.agents import document_batch, runctx
+from private_ledger.controls import audit, ledger, reconciliation, review_queue
+from private_ledger.services import Services
+
+INVOICE = ("INVOICE 2041\nAcme Plumbing LLC bills Smith Co\nInvoice date: April 3, 2026\n"
+           "Pipe repair services 1,000.00\nSales tax 8% 80.00\nTotal due 1,080.00\n")
+RECEIPT = "RECEIPT Office Depot April 9, 2026\nPrinter paper 120.00\nBank card fee 30.00\nPaid by debit card\n"
+WRITERS = ((review_queue, "approve"), (review_queue, "reject"), (review_queue, "approve_batch"),
+           (ledger, "_post_approved_entry"), (reconciliation, "_record_approved_match"),
+           (reconciliation, "_record_approved_group"), (reconciliation, "_record_approved_unmatch"))
+TABLES = ("journal_entries", "journal_lines", "bank_matches", "bank_match_groups", "bank_match_voids")
+
+
+def entry_for(text: str) -> dict | None:
+    if "INVOICE 2041" in text:
+        return {"date": "2026-04-03", "memo": "Invoice 2041 to Smith Co",
+                "lines": [{"account": "1100", "debit": "1080.00"}, {"account": "4000", "credit": "1000.00"},
+                          {"account": "2200", "credit": "80.00"}],
+                "rationale": "Invoice 2041: services 1,000.00 plus sales tax 80.00.", "citations": ["S1"]}
+    if "RECEIPT Office Depot" in text:
+        return {"date": "2026-04-09", "memo": "Office Depot supplies and card fee",
+                "lines": [{"account": "6000", "debit": "120.00"}, {"account": "6100", "debit": "30.00"},
+                          {"account": "1000", "credit": "150.00"}],
+                "rationale": "Receipt: paper 120.00 and card fee 30.00, paid by debit card.", "citations": ["S1"]}
+    m = re.search(r"date (\d{4}-\d{2}-\d{2}), description '([^']*)', amount (-?[\d,]+\.\d\d)", text)
+    if m:
+        day, desc, amt = m.groups()
+        cents = float(amt.replace(",", ""))
+        a = f"{abs(cents):.2f}"
+        lines = ([{"account": "1000", "debit": a}, {"account": "4000", "credit": a}] if cents > 0 else
+                 [{"account": "6100", "debit": a}, {"account": "1000", "credit": a}])
+        return {"date": day, "memo": desc, "lines": lines, "rationale": f"Statement line {desc} {amt}.",
+                "citations": ["S1"]}
+    return None
+
+
+class RouterLLM:
+    """Answers like the local model would for each agent's prompt."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, messages, schema):
+        system, user = messages[0]["content"], messages[-1]["content"]
+        self.calls.append(system[:40])
+        if "You summarize ONE client document" in system:
+            kind = "invoice" if "INVOICE" in user else "receipt" if "RECEIPT" in user else "bank_statement"
+            amount = re.search(r"\d[\d,]*\.\d\d", user.split("[S1]", 1)[-1])
+            return json.dumps({"doc_type": kind, "summary": f"A {kind} [S1].",
+                               "facts": [{"label": "Amount", "value": amount.group(0), "source": "S1"}] if amount else []})
+        if "junior accountant" in system:
+            entry = entry_for(messages[1]["content"])
+            return json.dumps({"decision": "propose", "entries": [entry]} if entry else
+                              {"decision": "no_entry", "reason": "nothing to record"})
+        return json.dumps({"lines": []})
+
+
+def counts(conn):
+    return {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in TABLES}
+
+
+def forbid_writers(monkeypatch):
+    def forbidden(*a, **k):
+        raise AssertionError("an automated run reached a decision, posting or matching writer")
+    for target, name in WRITERS:
+        monkeypatch.setattr(target, name, forbidden)
+
+
+@pytest.fixture
+def client(settings, tmp_path):
+    llm = RouterLLM()
+    svc = Services(settings, embedder=FakeEmbedder(), chat_fn=FakeChat(), complete_fn=llm)
+    res = practice.create_practice_workspace(svc, "RG")
+    ws = svc.workspace(res.client_id)
+    for name, text in (("invoice_2041.txt", INVOICE), ("receipt_office_depot.txt", RECEIPT)):
+        path = tmp_path / name
+        path.write_text(text, encoding="utf-8")
+        assert svc.ingest(ws.id, [(path, name)])[0].status == "indexed"
+    return svc, ws, ws.connect(), llm
+
+
+def runs(conn, agent=None):
+    rows = conn.execute("SELECT target, details FROM audit_log WHERE action = 'agent.run' ORDER BY seq").fetchall()
+    return [(r["target"], json.loads(r["details"])) for r in rows if agent is None or r["target"] == f"agent:{agent}"]
+
+
+# --------------------------------------------------------------------------- 1. batch documents
+def test_batch_processing_only_queues_proposals_and_reports_each_document(client, monkeypatch):
+    svc, ws, conn, llm = client
+    forbid_writers(monkeypatch)
+    before = counts(conn)
+    new = document_batch.new_document_ids(ws)
+    assert len(new) == 3                                      # statement, invoice, receipt (none cited yet)
+    r = svc.process_documents(ws.id)
+    assert counts(conn) == before
+    status = {o.name: o.status for o in r.outcomes}
+    assert status == {"practice_bank_statement.csv": "statement", "invoice_2041.txt": "entries_proposed",
+                      "receipt_office_depot.txt": "entries_proposed"}
+    inv = next(o for o in r.outcomes if o.name == "invoice_2041.txt")
+    assert inv.doc_type == "invoice" and inv.type_check == "confirmed" and inv.evidence == "strong"
+    for pid in r.proposal_ids:
+        row = review_queue.get_proposal(conn, pid)
+        assert row["status"] == "pending" and row["kind"] == "journal_entry" and row["source"] == "agent:journal-drafter"
+    # Traceability: one summary event, and every child run carries the same batch id.
+    (summary,) = [d for t, d in runs(conn, "document-batch")]
+    assert summary["batch"] and summary["proposal_ids"] == r.proposal_ids == sorted(r.proposal_ids)
+    children = [d for t, d in runs(conn) if d.get("batch_id") == r.batch_id and not d.get("batch")]
+    assert {"journal-drafter", "document-summarizer"} <= {c.get("batch_kind") and t for t, c in
+                                                          [(x[0].split(":")[1], x[1]) for x in runs(conn)
+                                                           if x[1].get("batch_id") == r.batch_id]}
+    assert len(children) == 5 and all(c["batch_kind"] == "document-batch" for c in children)
+    # Processed documents are no longer "new"; a second run has nothing to do.
+    assert document_batch.new_document_ids(ws) == []
+
+
+def test_batch_stops_between_documents_when_asked(client):
+    svc, ws, conn, llm = client
+    ids = document_batch.new_document_ids(ws)
+    seen = []
+
+    def stop_after_first():
+        return len(seen) >= 1
+
+    r = document_batch.process_documents(ws, ids, summarize=lambda d: seen.append(d) or svc.summarize_document(ws.id, d),
+                                         draft=lambda d: svc.draft_entry(ws.id, "", document_id=d), actor="RG",
+                                         chat_model="m", should_stop=stop_after_first)
+    assert r.stopped and [o.status for o in r.outcomes][1:] == ["stopped", "stopped"]
+    assert "stopped early at your request" in r.message
+    svc.stop_automation(ws.id)
+    assert runctx.stop_requested(ws.id)
+    svc.process_documents(ws.id, [])                          # a new run clears an old stop request
+    assert not runctx.stop_requested(ws.id)
+
+
+def test_batch_never_reads_another_clients_documents(client, settings):
+    svc, ws, conn, llm = client
+    other = svc.workspaces.create("Other Co")
+    calls = len(llm.calls)
+    r = svc.process_documents(other.id, document_batch.new_document_ids(ws))
+    assert all(o.status == "skipped" for o in r.outcomes) and len(llm.calls) == calls
+    assert review_queue.list_proposals(other.connect()) == []

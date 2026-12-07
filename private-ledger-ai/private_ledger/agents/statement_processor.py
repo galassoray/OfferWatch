@@ -32,6 +32,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from private_ledger.agents import runctx
 from private_ledger.agents.document_summarizer import keyword_type
 from private_ledger.controls import audit
 from private_ledger.db import transaction
@@ -154,7 +155,7 @@ def _finish(ws, actor, document_id, account, res: ProcessResult, chat_model) -> 
     name = row["original_name"] if row else f"#{document_id}"
     try:
         with transaction(conn):
-            audit.record(conn, actor, "agent.run", f"agent:{AGENT_NAME}", {
+            audit.record(conn, actor, "agent.run", f"agent:{AGENT_NAME}", {**runctx.tag(),
                 "instruction": f"Process statement '{name}' end to end against account {account}",
                 "outcome": {"completed": "proposed" if res.proposal_ids else "completed"}.get(res.status, res.status),
                 "message": res.message[:500], "proposal_ids": res.proposal_ids,

@@ -19,6 +19,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from private_ledger.agents import runctx
 from private_ledger.controls import audit
 from private_ledger.controls.evidence import date_appears_in
 from private_ledger.controls.reconciliation import amount_appears_in, parse_signed_cents
@@ -203,7 +204,7 @@ def _record(ws, actor, result: SummaryResult, chat_model: str) -> None:
                     "document": result.document, "doc_type": result.doc_type, "type_check": result.type_check,
                     "summary": result.summary, "facts": result.facts, "dropped_facts": result.dropped_facts,
                     "cited": result.cited, "chat_model": chat_model, "requested_by": actor})
-            audit.record(conn, actor, "agent.run", f"agent:{AGENT_NAME}", {
+            audit.record(conn, actor, "agent.run", f"agent:{AGENT_NAME}", {**runctx.tag(),
                 "instruction": f"Summarize and classify document #{result.document_id}", "document_id": result.document_id,
                 "outcome": result.status, "message": result.message[:500], "proposal_ids": [], "exceptions": [],
                 "sources": [c["chunk_id"] for c in result.cited], "doc_type": result.doc_type,

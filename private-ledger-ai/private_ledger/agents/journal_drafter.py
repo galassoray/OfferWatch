@@ -33,6 +33,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
 
+from private_ledger.agents import runctx
 from private_ledger.agents.proposals import submit_journal_entry_proposal
 from private_ledger.controls import audit, evidence, history
 from private_ledger.controls.period import get_period_lock
@@ -520,7 +521,7 @@ def _record_run(ws: Workspace, actor: str, instruction: str, result: AgentResult
     conn = ws.connect()
     try:
         with transaction(conn):
-            audit.record(conn, actor, "agent.run", f"agent:{AGENT_NAME}", {
+            audit.record(conn, actor, "agent.run", f"agent:{AGENT_NAME}", {**runctx.tag(),
                 "instruction": instruction[:500],
                 "mode": result.mode,
                 "document_id": document_id,

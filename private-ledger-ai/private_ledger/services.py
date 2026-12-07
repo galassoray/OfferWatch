@@ -9,8 +9,8 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from private_ledger.agents import (anomaly_reviewer, document_summarizer, exception_drafter, journal_drafter,
-                                   month_end, reconciliation_matcher, statement_processor)
+from private_ledger.agents import (anomaly_reviewer, document_batch, document_summarizer, exception_drafter,
+                                   journal_drafter, month_end, reconciliation_matcher, runctx, statement_processor)
 from private_ledger.config import Settings
 from private_ledger.ingest import pipeline
 from private_ledger.llm.ollama import OllamaClient, OllamaError
@@ -122,6 +122,22 @@ class Services:
 
     def month_end_notes(self, client_id: str, checklist) -> list[int]:
         return month_end.queue_notes_for_open_items(self.workspace(client_id), checklist, actor=self.actor)
+
+    # --------------------------------------------------- automated runs (propose-only)
+    def stop_automation(self, client_id: str) -> None:
+        """Ask this client's running automated run to stop after its current item."""
+        runctx.request_stop(client_id)
+
+    def process_documents(self, client_id: str, document_ids: list[int] | None = None, progress=None):
+        """Summarize each document and draft the entries it supports (None = every new document)."""
+        ws = self.workspace(client_id)
+        runctx.clear_stop(client_id)
+        ids = document_batch.new_document_ids(ws) if document_ids is None else list(document_ids)
+        return document_batch.process_documents(
+            ws, ids, summarize=lambda d: self.summarize_document(client_id, d),
+            draft=lambda d: self.draft_entry(client_id, "", document_id=d), actor=self.actor,
+            chat_model=self.settings.chat_model, should_stop=lambda: runctx.stop_requested(client_id),
+            progress=progress)
 
     def process_statement(self, client_id: str, document_id: int, account: str):
         """End-to-end: check, extract and match, diagnose, draft missing entries (only when the extraction

@@ -16,6 +16,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
+from private_ledger.agents import runctx
 from private_ledger.agents.journal_drafter import read_chart
 from private_ledger.agents.proposals import submit_review_note
 from private_ledger.controls import audit, history
@@ -212,7 +213,7 @@ def _record(ws, actor, cl: Checklist, outcome: str, ids: list[int], error: str =
     conn = ws.connect()
     try:
         with transaction(conn):
-            audit.record(conn, actor, "agent.run", f"agent:{AGENT_NAME}", {
+            audit.record(conn, actor, "agent.run", f"agent:{AGENT_NAME}", {**runctx.tag(),
                 "instruction": f"Month-end checklist for {cl.month}", "outcome": outcome, "proposal_ids": ids,
                 "sources": ["books: review queue, reconciliations, balances, documents, audit trail, period lock"],
                 "exceptions": [], "items": [{"key": i.key, "status": i.status, "count": i.count} for i in cl.items],

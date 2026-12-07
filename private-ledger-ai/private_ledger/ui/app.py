@@ -26,6 +26,7 @@ from private_ledger.reports import journal as journal_report
 from private_ledger.reports import reconciliation as recon_report
 from private_ledger.reports import trial_balance as tb_report
 from private_ledger import backup, practice
+from private_ledger.agents import document_batch
 from private_ledger.services import Services
 from private_ledger.ui import agent_view
 from private_ledger.ui.errors import explain as errors_explain
@@ -565,6 +566,42 @@ def build_app(services: Services) -> gr.Blocks:
         return (None, ui.banner("info", f"Reading from {name}", "Click Draft proposals. Add an instruction to focus "
                                 "the AI on one transaction, or leave it empty to draft every entry the document "
                                 "supports."), gr.Button(visible=False))
+
+    def batch_doc_choices(cid):
+        if not cid:
+            return gr.CheckboxGroup(choices=[], value=[])
+        new = set(document_batch.new_document_ids(ws_of(cid)))
+        docs = [(f"{d['original_name']}" + (" (new)" if d["id"] in new else ""), d["id"])
+                for d in q.list_documents(ws_of(cid)) if d["status"] == "indexed"]
+        return gr.CheckboxGroup(choices=docs, value=[])
+
+    @guarded("processing the documents")
+    def run_batch_docs(cid, selected, only_new: bool, progress=gr.Progress()):
+        hide = gr.Dataframe(value=[], visible=False)
+        if not cid:
+            return ui.banner("warning", "Select a client first"), hide, gr.skip()
+        if not only_new and not selected:
+            return ui.banner("warning", "Tick the documents to process first",
+                             "Or click Process all new documents."), hide, gr.skip()
+        ids = None if only_new else [int(x) for x in selected]
+        if only_new and not document_batch.new_document_ids(ws_of(cid)):
+            return (ui.banner("info", "No new documents", "Every searchable document is already used by a proposal or "
+                              "was processed before. Tick documents to process them again."), hide, gr.skip())
+        progress(0.02, desc="Starting: each document is summarized, then drafted (one at a time)…")
+        r = services.process_documents(cid, ids, progress=lambda f, d: progress(max(f, 0.02), desc=d))
+        ev = {"strong": "Strong citations", "moderate": "Moderate evidence"}
+        rows = [[o.name, o.status_text, o.doc_type.replace("_", " "), ", ".join(f"#{i}" for i in o.proposal_ids),
+                 ev.get(o.evidence, ""), (o.summary + " " if o.summary else "") + _short_reason(o.message)]
+                for o in r.outcomes]
+        kind = "success" if r.proposal_ids else "info"
+        msg = ui.banner(kind, f"Document run {r.batch_id}: {len(r.proposal_ids)} journal proposal(s) queued",
+                        r.message + " In the Review Queue, choose this run under Approve several proposals at once "
+                        "to review just its proposals." + audit_note(cid, "agent.run"))
+        return msg, gr.Dataframe(value=rows, visible=True), batch_doc_choices(cid)
+
+    def _short_reason(text: str) -> str:
+        text = (text or "").removeprefix("No proposal made: ")
+        return text if len(text) <= 220 else text[:217] + "…"
 
     def doc_to_drafter(cid, pick):
         pick = mine(cid, pick)
@@ -1407,6 +1444,30 @@ def build_app(services: Services) -> gr.Blocks:
                                                   min_width=300)
                     doc_card = H()
                     doc_pick = gr.State(None)
+                    with gr.Accordion("Process documents automatically", open=False) as batch_docs_acc:
+                        H('<div class="pla-help">For each document: a cited summary and its type, then the journal '
+                          "entries it clearly supports, each checked before it is queued (accounting rules, every "
+                          "amount in the document, not already in the books). Everything lands in the Review Queue "
+                          "for you to approve; nothing is posted.</div>"
+                          + ui.tip("What it does and will not do",
+                                   "Bank and card statements are recognised and left to Bank Reconciliation → Process "
+                                   "end to end, which knows which lines are already in the books. <b>All new "
+                                   "documents</b> means searchable documents that no proposal uses yet and no earlier "
+                                   "run processed. Up to 25 documents per run, one at a time; <b>Stop after the current "
+                                   "document</b> ends the run cleanly and keeps what was already queued. It needs the "
+                                   "local AI; without it each document is reported as failed and nothing is queued."))
+                        batch_doc_select = gr.CheckboxGroup(choices=[], value=[], label="Documents to process")
+                        with gr.Row(elem_classes="pla-actionrow"):
+                            batch_doc_btn = gr.Button("Process selected documents", variant="primary", scale=0,
+                                                      min_width=260)
+                            batch_new_btn = gr.Button("Process all new documents", scale=0, min_width=240)
+                            batch_stop_btn = gr.Button("Stop after the current document", variant="stop", scale=0,
+                                                       min_width=260)
+                        batch_doc_msg = H()
+                        batch_doc_table = gr.Dataframe(headers=["Document", "Result", "Type", "Proposals",
+                                                                "Evidence", "Notes"], value=[], interactive=False,
+                                                       wrap=True, visible=False, show_label=False,
+                                                       column_widths=["20%", "15%", "12%", "10%", "11%", "32%"])
                     with gr.Accordion("Maintenance", open=False):
                         H('<div class="pla-help">Use these only if documents show "Waiting for AI" or you '
                                 "changed the search model (PLA_EMBED_MODEL).</div>")
@@ -1958,6 +2019,18 @@ def build_app(services: Services) -> gr.Blocks:
         retry_btn.click(retry_index, [client], [maint_msg, docs_table, docs_empty, docs_title])
         rebuild_btn.click(rebuild, [client], [maint_msg, docs_table, docs_empty, docs_title])
         docs_tab.select(docs_view, [client], [docs_table, docs_empty, docs_title])
+        docs_tab.select(batch_doc_choices, [client], [batch_doc_select])
+        switch.then(lambda c: (batch_doc_choices(c), "", gr.Dataframe(value=[], visible=False)), [client],
+                    [batch_doc_select, batch_doc_msg, batch_doc_table])
+        batch_doc_btn.click(lambda c, sel, pr=gr.Progress(): run_batch_docs(c, sel, False, pr),
+                            [client, batch_doc_select], [batch_doc_msg, batch_doc_table, batch_doc_select]).then(
+            refresh_queue, [client, status_filter, kind_filter], queue_outputs)
+        batch_new_btn.click(lambda c, pr=gr.Progress(): run_batch_docs(c, [], True, pr),
+                            [client], [batch_doc_msg, batch_doc_table, batch_doc_select]).then(
+            refresh_queue, [client, status_filter, kind_filter], queue_outputs)
+        batch_stop_btn.click(lambda c: (services.stop_automation(c), ui.banner(
+            "info", "Stopping after the current document", "Proposals already queued stay in the Review Queue."))[1]
+            if c else "", [client], [batch_doc_msg], queue=False)
 
         # ask
         ask_btn.click(ask, [client, question, chat], [chat, question, ask_msg, sources])

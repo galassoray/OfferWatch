@@ -28,6 +28,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
+from private_ledger.agents import runctx
 from private_ledger.agents.proposals import submit_bank_match_proposal
 from private_ledger.controls import audit
 from private_ledger.controls.reconciliation import (
@@ -630,7 +631,7 @@ def _record_run(ws: Workspace, actor: str, document_id: int, account: str, resul
     conn = ws.connect()
     try:
         with transaction(conn):
-            audit.record(conn, actor, "agent.run", f"agent:{AGENT_NAME}", {
+            audit.record(conn, actor, "agent.run", f"agent:{AGENT_NAME}", {**runctx.tag(),
                 "instruction": f"Match statement '{result.document_name or document_id}' against account {account}",
                 "source_labels": [result.document_name] if result.document_name else [],
                 "sources": [f"document:{document_id}"],

@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from private_ledger.agents import runctx
 from private_ledger.controls import audit
 from private_ledger.controls.reconciliation import NOT_IN_BOOKS
 from private_ledger.db import transaction
@@ -92,7 +93,7 @@ def _record(ws: Workspace, actor: str, account: str, result: SuggestResult, chat
     conn = ws.connect()
     try:
         with transaction(conn):
-            audit.record(conn, actor, "agent.run", f"agent:{AGENT_NAME}", {
+            audit.record(conn, actor, "agent.run", f"agent:{AGENT_NAME}", {**runctx.tag(),
                 "instruction": f"Suggest entries for {len(result.outcomes)} statement exception(s) on {account}",
                 "outcome": "proposed" if result.proposal_ids else "declined",
                 "proposal_ids": result.proposal_ids,
