@@ -28,6 +28,8 @@ from private_ledger.reports import trial_balance as tb_report
 from private_ledger import backup, practice
 from private_ledger.services import Services
 from private_ledger.ui import agent_view
+from private_ledger.ui.errors import explain as errors_explain
+from private_ledger.ui.errors import guarded, set_log_dir
 from private_ledger.ui import components as ui
 from private_ledger.ui import queries as q
 from private_ledger.ui.review_view import proposal_summary_md
@@ -35,6 +37,7 @@ from private_ledger.ui.theme import CSS, HEAD_JS, TOGGLE_JS, build_theme
 from private_ledger.workspaces import WorkspaceError
 
 MATCH_HEADERS = ["Proposal #", "Statement date", "Description", "Amount", "Matched to journal entry"]
+MAX_FILES_PER_UPLOAD = 20
 EXC_HEADERS = ["Statement date", "Description", "Amount", "Diagnosis", "What the books show", "Source"]
 EXC_CATEGORY = {"not_in_books": "Missing from the books", "booked_backwards": "Booked on the wrong side",
                 "timing": "Timing / entry date", "other_account": "Booked through another account",
@@ -65,10 +68,15 @@ def H(value="", **kwargs) -> gr.HTML:
 
 def build_app(services: Services) -> gr.Blocks:
     s = services.settings
+    set_log_dir(s.data_dir / "logs")      # unexpected errors: details saved here, plain message on screen
 
     # ================================================================ shared helpers
     def ws_of(cid):
         return services.workspace(cid)
+
+    # Selections that drive actions remember the client they were made in, so a selection can
+    # never act on another client after a switch (entry #5 of one client is not entry #5 of another).
+    tag, mine = ui.tag_for, ui.owned_by
 
     def client_choices():
         return [(w.name, w.id) for w in services.workspaces.list()]
@@ -100,6 +108,7 @@ def build_app(services: Services) -> gr.Blocks:
         return f" Recorded in the audit trail as event #{seq}." if seq else ""
 
     # ================================================================ home
+    @guarded("loading the overview")
     def home(cid):
         """Returns: title, kpis, next html, next button, next target, activity, welcome col, dash col."""
         if not cid:
@@ -135,21 +144,7 @@ def build_app(services: Services) -> gr.Blocks:
             ui.kpi("Last activity", ui.fmt_ts(last[0])[:10] if last else "—",
                    f"{ui.fmt_ts(last[0])[11:]} · {ui.actor_label(last[1])}" if last else "nothing yet"),
         ]
-        if d.docs_total == 0:
-            nxt = ("Upload this client's documents", "Bank statements, invoices and exports make search, drafting "
-                   "and reconciliation possible.", "Upload documents", "docs")
-        elif d.pending:
-            nxt = (f"{d.pending} proposal{'s' if d.pending != 1 else ''} waiting for your review",
-                   "Nothing reaches the ledger until a named reviewer approves it.", "Open Review Queue", "review")
-        elif d.docs_waiting:
-            nxt = ("Some documents are not searchable yet", "Start Ollama, then retry indexing on the Documents tab.",
-                   "Open Documents", "docs")
-        elif d.posted_entries == 0:
-            nxt = ("Record the first journal entry", "Use the voucher form, the AI drafter, or a bulk upload.",
-                   "Open Journal Entries", "journal")
-        else:
-            nxt = ("Reconcile the bank account", "Match a statement against posted cash entries.",
-                   "Open Bank Reconciliation", "recon")
+        nxt = q.next_step(d)
         next_html = ui.banner("warning" if d.pending else "info", nxt[0], nxt[1])
         if not d.audit_ok:
             next_html = ui.banner("danger", "The audit trail failed verification",
@@ -169,6 +164,7 @@ def build_app(services: Services) -> gr.Blocks:
                 ui.section("Recent activity") + ui.activity_list(d.recent), gr.Column(visible=False),
                 gr.Column(visible=True))
 
+    @guarded("creating the client")
     def create_client(name):
         try:
             ws = services.workspaces.create(name, services.actor)
@@ -179,6 +175,7 @@ def build_app(services: Services) -> gr.Blocks:
                 ui.banner("success", f"Created {ws.name}", "This client now has its own private database, "
                           "documents folder and search index."), gr.Row(visible=False))
 
+    @guarded("creating the practice client")
     def practice_client(progress=gr.Progress()):
         progress(0.3, desc="Creating the practice client and loading sample data…")
         try:
@@ -198,6 +195,7 @@ def build_app(services: Services) -> gr.Blocks:
         return [gr.HTML(visible=not has) for _ in range(7)] + [gr.Column(visible=has) for _ in range(7)]
 
     # ================================================================ documents
+    @guarded("listing the documents")
     def docs_view(cid):
         if not cid:
             return gr.Dataframe(value=[], visible=False), "", ui.section("Documents", 0)
@@ -207,6 +205,7 @@ def build_app(services: Services) -> gr.Blocks:
             "Supported: " + ", ".join(sorted(SUPPORTED)))
         return gr.Dataframe(value=rows, visible=bool(rows)), empty, ui.section("Documents", len(rows))
 
+    @guarded("uploading and indexing the documents")
     def upload(cid, files, progress=gr.Progress()):
         if not cid:
             return ui.banner("warning", "Select a client first"), gr.skip(), gr.skip(), gr.skip(), gr.skip()
@@ -216,9 +215,17 @@ def build_app(services: Services) -> gr.Blocks:
         paths = [Path(f if isinstance(f, str) else f.name) for f in files]
         done, problems = [], []
         try:
+            if len(paths) > MAX_FILES_PER_UPLOAD:
+                return (ui.banner("warning", f"{len(paths)} files chosen; upload at most {MAX_FILES_PER_UPLOAD} at a time",
+                                  "Nothing was uploaded. Choose fewer files and try again (large batches are indexed "
+                                  "one by one and can take a long time)."), gr.skip(), gr.skip(), gr.skip(), None)
             for i, p in enumerate(paths):
                 progress((i, len(paths)), desc=f"Reading and indexing {p.name} ({i + 1} of {len(paths)})…")
-                (res,) = services.ingest(cid, [(p, p.name)])
+                try:
+                    (res,) = services.ingest(cid, [(p, p.name)])
+                except Exception as exc:  # one bad file never stops the others
+                    problems.append(f"{p.name}: could not be processed. {errors_explain(exc)}")
+                    continue
                 line = f"{res.name}: {res.message}"
                 (done if res.status in ("indexed", "duplicate") else problems).append(line)
         finally:
@@ -236,6 +243,7 @@ def build_app(services: Services) -> gr.Blocks:
         table, empty, title = docs_view(cid)
         return msg, table, empty, title, None
 
+    @guarded("indexing the documents")
     def retry_index(cid, progress=gr.Progress()):
         progress(0.2, desc="Indexing documents that were waiting for the local AI…")
         results = services.index_pending(cid)
@@ -248,6 +256,7 @@ def build_app(services: Services) -> gr.Blocks:
                             items=[f"{r.name}: {r.message}" for r in results])
         return (msg, *docs_view(cid))
 
+    @guarded("rebuilding the search index")
     def rebuild(cid, progress=gr.Progress()):
         progress(0.2, desc="Rebuilding the search index from the stored text…")
         results = services.rebuild_index(cid)
@@ -265,6 +274,7 @@ def build_app(services: Services) -> gr.Blocks:
                              "Upload documents on the Documents tab first; answers only come from this client's files.")
         return ""
 
+    @guarded("answering the question")
     def ask(cid, question, history):
         """Streams (chat, question box, message, sources)."""
         question = (question or "").strip()
@@ -377,6 +387,7 @@ def build_app(services: Services) -> gr.Blocks:
         rows = [gr.Row(visible=i < 2) for i in range(MAX_FORM_LINES)]
         return [None, "", 2, *rows, *([None, "", "", ""] * MAX_FORM_LINES)]
 
+    @guarded("adding the entry to the review queue")
     def submit_form(cid, entry_date, memo, who, count, *vals):
         keep = [gr.skip()] * (3 + MAX_FORM_LINES + 4 * MAX_FORM_LINES)
         if not cid:
@@ -401,6 +412,7 @@ def build_app(services: Services) -> gr.Blocks:
     def clear_form():
         return [*_blank_form(), "", ""]
 
+    @guarded("adding the JSON proposal")
     def propose_json(cid, raw, proposed_by):
         if not cid:
             return ui.banner("warning", "Select a client first"), gr.skip()
@@ -423,6 +435,7 @@ def build_app(services: Services) -> gr.Blocks:
                          "JSON proposals are queued even when invalid; the reviewer sees the problems."), new_id
 
     # ================================================================ journal entries: AI and bulk
+    @guarded("drafting with the AI")
     def draft_with_agent(cid, instruction, doc, line, progress=gr.Progress()):
         if not cid:
             return ui.banner("warning", "Select a client first"), gr.skip(), gr.Button(visible=False)
@@ -440,7 +453,7 @@ def build_app(services: Services) -> gr.Blocks:
                 if d["status"] == "indexed"] if cid else []
         return gr.Dropdown(choices=[("Search all of this client's documents", "")] + docs)
 
-    def pick_document(evt: gr.SelectData):
+    def pick_document(cid, evt: gr.SelectData):
         row = evt.row_value or []
         try:
             doc_id, name, status = int(row[0]), row[1], row[5]
@@ -449,7 +462,7 @@ def build_app(services: Services) -> gr.Blocks:
         if status != "Ready":
             return None, gr.Row(visible=True), ui.banner("info", f"{name} is not searchable yet",
                                                          "Index it first (Maintenance below).")
-        return (doc_id, name), gr.Row(visible=True), f'<div class="pla-help">Selected: <b>{ui.esc(name)}</b></div>'
+        return tag(cid, (doc_id, name)), gr.Row(visible=True), f'<div class="pla-help">Selected: <b>{ui.esc(name)}</b></div>'
 
     def summary_card(cid, doc_id):
         from private_ledger.agents.document_summarizer import TYPE_LABELS, latest_summaries
@@ -461,7 +474,9 @@ def build_app(services: Services) -> gr.Blocks:
                          f"{sm.get('type_check', '')}", f"{sm.get('summary', '')} (summarized {ui.fmt_ts(sm['ts'])}; "
                          "every fact below was found in the document text)", items=facts or None)
 
+    @guarded("summarizing the document")
     def summarize_doc(cid, pick, progress=gr.Progress()):
+        pick = mine(cid, pick)
         if not cid or not pick:
             return ui.banner("warning", "Click a document in the list first"), gr.skip()
         progress(0.2, desc="Reading the document with the local model…")
@@ -472,6 +487,7 @@ def build_app(services: Services) -> gr.Blocks:
         kind = "danger" if r.status == "error" else "info"
         return ui.banner(kind, "No summary saved", r.message + " Nothing was stored.") , gr.skip()
 
+    @guarded("building the month-end checklist")
     def build_month_end(cid, month, progress=gr.Progress()):
         if not cid:
             return "", gr.Dataframe(visible=False), None, "", gr.DownloadButton(visible=False)
@@ -487,9 +503,11 @@ def build_app(services: Services) -> gr.Blocks:
         kind = "warning" if n_att else "info" if n_open else "success"
         head = ui.banner(kind, f"{cl.month}: {len(cl.by_status('done'))} done · {n_open} open · {n_att} need attention",
                          "Built from the books as they are now (read-only)." + audit_note(cid, "agent.run"))
-        return head, gr.Dataframe(value=rows, visible=True), cl, "", gr.DownloadButton(visible=False)
+        return head, gr.Dataframe(value=rows, visible=True), tag(cid, cl), "", gr.DownloadButton(visible=False)
 
+    @guarded("exporting the checklist")
     def export_month_end(cid, cl):
+        cl = mine(cid, cl)
         if not cid or cl is None:
             return ui.banner("warning", "Build the checklist first"), gr.DownloadButton(visible=False)
         from private_ledger.reports import month_end as month_end_report
@@ -499,7 +517,9 @@ def build_app(services: Services) -> gr.Blocks:
                           f"recorded in audit event #{out.audit_seq}."), gr.DownloadButton(value=str(out.download),
                                                                                          visible=True))
 
+    @guarded("raising review notes")
     def month_end_notes(cid, cl):
+        cl = mine(cid, cl)
         if not cid or cl is None:
             return ui.banner("warning", "Build the checklist first")
         if not cl.by_status("attention"):
@@ -511,6 +531,7 @@ def build_app(services: Services) -> gr.Blocks:
                          "Acknowledge or dismiss each one there. Nothing in the books changed."
                          + audit_note(cid, "agent.run"))
 
+    @guarded("reviewing the books")
     def review_books(cid, date_from, date_to, progress=gr.Progress()):
         if not cid:
             return ui.banner("warning", "Select a client first"), gr.Dataframe(visible=False)
@@ -540,6 +561,7 @@ def build_app(services: Services) -> gr.Blocks:
                                 "supports."), gr.Button(visible=False))
 
     def doc_to_drafter(cid, pick):
+        pick = mine(cid, pick)
         if not cid or not pick:
             return gr.skip(), gr.skip(), gr.skip(), gr.skip(), gr.skip(), gr.skip(), gr.skip()
         doc_id, name = pick
@@ -550,6 +572,7 @@ def build_app(services: Services) -> gr.Blocks:
                           "AI on one transaction, or leave it empty to draft every entry the document supports."),
                 gr.Button(visible=False))
 
+    @guarded("checking the bulk upload")
     def upload_bulk(cid, file, progress=gr.Progress()):
         if not cid:
             return ui.banner("warning", "Select a client first"), gr.Dataframe(visible=False), None, gr.Button(visible=False)
@@ -586,6 +609,7 @@ def build_app(services: Services) -> gr.Blocks:
         return msg, gr.Dataframe(value=rejected, visible=bool(rejected)), None, gr.Button(visible=bool(nq))
 
     # ================================================================ review queue
+    @guarded("loading the review queue")
     def queue_view(cid, status_label, kind_label):
         """Returns: workload html, table, empty html, tab label, bulk-selection choices, bulk panel."""
         if not cid:
@@ -597,9 +621,10 @@ def build_app(services: Services) -> gr.Blocks:
         if rows:
             empty = ""
         elif status_label == "Pending":
+            step = q.next_step(q.dashboard(ws))
             empty = ui.empty_state("Nothing is waiting for review",
                                    "Proposals from the journal entry form, bulk uploads and the AI agents appear here.",
-                                   "Create one on Journal Entries, or run Bank Reconciliation.")
+                                   f"Next: {step[0]} ({step[2].removeprefix('Open ')}).")
         else:
             empty = ui.empty_state("No proposals match this filter", "Try another status or type.")
         label = f"Review Queue ({c['pending']})" if c["pending"] else "Review Queue"
@@ -617,6 +642,7 @@ def build_app(services: Services) -> gr.Blocks:
         except (IndexError, TypeError, ValueError):
             return gr.skip()
 
+    @guarded("opening the proposal")
     def load_proposal(cid, pid):
         """Returns: summary, json, decision panel visibility."""
         if not cid or not pid:
@@ -639,6 +665,7 @@ def build_app(services: Services) -> gr.Blocks:
         return (proposal_summary_md(row, entries_common.read_chart(ws), None, live, context), detail,
                 gr.Column(visible=row["status"] == "pending"))
 
+    @guarded("recording the decision")
     def decide(cid, pid, reviewer, note, approve: bool):
         if not cid or not pid:
             return ui.banner("warning", "Open a proposal first", "Click a row in the list above.")
@@ -684,6 +711,7 @@ def build_app(services: Services) -> gr.Blocks:
         later = [i for i in ids if i > int(current or 0)]
         return (later or ids or [None])[0] if (later or ids) else gr.skip()
 
+    @guarded("approving the selected proposals")
     def approve_selected(cid, selected, reviewer, note):
         if not cid:
             return ui.banner("warning", "Select a client first")
@@ -708,6 +736,7 @@ def build_app(services: Services) -> gr.Blocks:
                          + audit_note(cid, "proposal.batch_completed"), items=lines)
 
     # ================================================================ posted journal (read-only)
+    @guarded("loading the posted journal")
     def journal_view(cid, search, date_from, date_to):
         """Returns: summary html, empty html, table."""
         if not cid:
@@ -715,9 +744,12 @@ def build_app(services: Services) -> gr.Blocks:
         everything = q.posted_journal(ws_of(cid))
         shown = q.filter_journal(everything, search, date_from, date_to)
         if not everything:
+            d = q.dashboard(ws_of(cid))
+            nxt = (f"Approve the {d.pending_journal} waiting in the Review Queue." if d.pending_journal else
+                   "Enter your first entry on the Enter an entry tab (or Draft with AI, or Bulk upload).")
             return ("", ui.empty_state("No posted entries yet",
                                        "Entries appear here only after a reviewer approves them in the Review Queue.",
-                                       "Create one on Enter an entry, Draft with AI or Bulk upload."),
+                                       f"Next: {nxt}"),
                     gr.Dataframe(value=[], visible=False))
         dr, cr = sum(e["debit_cents"] for e in shown), sum(e["credit_cents"] for e in shown)
         filtered = len(shown) != len(everything)
@@ -745,7 +777,7 @@ def build_app(services: Services) -> gr.Blocks:
             f"Proposed by {ui.actor_label(entry['proposed_by'])} on {ui.fmt_ts(entry['proposed_at'])} as proposal "
             f"#{entry['proposal_id']}. Approved and posted by {entry['approved_by']} on {ui.fmt_ts(entry['approved_at'])}."
             + (f" Rationale: {entry['rationale']}" if entry["rationale"] else ""))
-        return entry_id, head, q.journal_line_rows(entry), gr.Column(visible=True)
+        return tag(cid, entry_id), head, q.journal_line_rows(entry), gr.Column(visible=True)
 
     def revise_visible(cid, pid):
         if not cid or not pid:
@@ -759,6 +791,7 @@ def build_app(services: Services) -> gr.Blocks:
             conn.close()
         return gr.Row(visible=row["kind"] == "journal_entry" and row["status"] != "approved")
 
+    @guarded("preparing the revision")
     def revise_proposal(cid, pid):
         """Prefill the voucher from a journal-entry proposal so a corrected version can be proposed.
         The original proposal is immutable and stays as recorded."""
@@ -783,7 +816,9 @@ def build_app(services: Services) -> gr.Blocks:
         return [gr.Tabs(selected="journal"), gr.Tabs(selected="je_form"), msg, date,
                 str(payload.get("memo") or "")[:200], max(2, len(lines)), *rows, *_form_values(lines, _labels(cid))]
 
+    @guarded("proposing the reversal")
     def propose_reversal(cid, entry_id, rev_date, who, reason):
+        entry_id = mine(cid, entry_id)
         if not cid or not entry_id:
             return ui.banner("warning", "Open a posted entry first"), gr.skip()
         conn = ws_of(cid).connect()
@@ -800,6 +835,7 @@ def build_app(services: Services) -> gr.Blocks:
     def tb_dates(date_from, date_to):
         return (str(date_from)[:10] if date_from else None), (str(date_to)[:10] if date_to else None)
 
+    @guarded("building the trial balance")
     def tb_view(cid, date_from, date_to):
         if not cid:
             return "", [], gr.DownloadButton(visible=False), ""
@@ -825,6 +861,7 @@ def build_app(services: Services) -> gr.Blocks:
         f, t = q.period_range(preset, ui.today_iso())
         return f, t
 
+    @guarded("exporting the trial balance")
     def export_tb(cid, date_from, date_to, progress=gr.Progress()):
         if not cid:
             return ui.banner("warning", "Choose a client first"), gr.DownloadButton(visible=False)
@@ -841,13 +878,14 @@ def build_app(services: Services) -> gr.Blocks:
                           f"recorded in audit event #{out.audit_seq}."),
                 gr.DownloadButton(value=str(out.download), visible=True))
 
+    @guarded("listing the recorded matches")
     def matches_view(cid):
         rows = q.match_rows(ws_of(cid)) if cid else []
         none = "" if rows else ui.empty_state("No matches recorded yet",
                                               "Approved bank matches appear here, with who approved them and when.")
         return gr.Dataframe(value=rows, visible=bool(rows)), none, gr.Column(visible=False), None, ""
 
-    def pick_match(evt: gr.SelectData):
+    def pick_match(cid, evt: gr.SelectData):
         row = evt.row_value or []
         if not row or not str(row[0])[:1] in ("M", "S"):
             return gr.skip(), gr.skip(), gr.skip()
@@ -858,9 +896,11 @@ def build_app(services: Services) -> gr.Blocks:
         card = ui.banner("info", f"Undo match {ref}?",
                          f"{row[3]} · {row[4]} · journal entries {row[5]} · recorded by {row[6]} on {row[7]}. "
                          "The request goes to the Review Queue; the match stays in the history either way.")
-        return ("single" if ref[0] == "M" else "group", int(ref[1:])), gr.Column(visible=True), card
+        return tag(cid, ("single" if ref[0] == "M" else "group", int(ref[1:]))), gr.Column(visible=True), card
 
+    @guarded("requesting the undo")
     def request_unmatch(cid, pick, reason, who):
+        pick = mine(cid, pick)
         if not cid or not pick:
             return ui.banner("warning", "Click a recorded match first"), gr.skip()
         conn = ws_of(cid).connect()
@@ -877,6 +917,7 @@ def build_app(services: Services) -> gr.Blocks:
     def reverse_entry(cid, entry_id):
         """Prefill the voucher with the entry's lines, sides swapped. Nothing is posted until approved."""
         n = 6 + MAX_FORM_LINES + 4 * MAX_FORM_LINES
+        entry_id = mine(cid, entry_id)
         if not cid or not entry_id:
             return [gr.skip()] * n
         entry = next((e for e in q.posted_journal(ws_of(cid)) if e["entry_id"] == int(entry_id)), None)
@@ -895,6 +936,7 @@ def build_app(services: Services) -> gr.Blocks:
                 f"Reversal of journal entry #{entry['entry_id']}: {entry['memo']}"[:200], max(2, len(lines)), *rows,
                 *_form_values(lines, labels)]
 
+    @guarded("exporting the posted journal")
     def export_journal(cid, progress=gr.Progress()):
         if not cid:
             return ui.banner("warning", "Select a client first"), gr.DownloadButton(visible=False)
@@ -917,14 +959,22 @@ def build_app(services: Services) -> gr.Blocks:
             return gr.Dropdown(choices=[], value=None), gr.Dropdown(choices=[], value=None), ""
         docs = [(f"{d['original_name']}", d["id"]) for d in q.list_documents(ws_of(cid)) if d["status"] == "indexed"]
         accts = services.cash_accounts(cid)
-        hint = "" if docs else ui.empty_state("No statements to reconcile yet",
-                                              "Upload a bank statement (PDF or CSV) on the Documents tab first.")
+        if not docs:
+            hint = ui.empty_state("No statements to reconcile yet", "Only searchable documents can be reconciled.",
+                                  "Next: upload a bank statement (CSV export or PDF) on the Documents tab.")
+        elif not accts:
+            hint = ui.empty_state("No cash account to reconcile", "Reconciliation needs an active asset account.",
+                                  "Next: add one in Audit & Controls → Chart of accounts (type asset).")
+        else:
+            hint = ""
         return (gr.Dropdown(choices=docs, value=docs[0][1] if docs else None),
                 gr.Dropdown(choices=accts, value=accts[0][1] if accts else None), hint)
 
+    @guarded("processing the statement")
     def process_recon(cid, document_id, account, progress=gr.Progress()):
         return run_recon(cid, document_id, account, progress, end_to_end=True)
 
+    @guarded("reconciling the statement")
     def run_recon(cid, document_id, account, progress=gr.Progress(), end_to_end: bool = False):
         hide = gr.Dataframe(value=[], visible=False)
         blank = ("", hide, "", hide, "", hide, "", hide, gr.DownloadButton(visible=False), [], "", gr.Column(visible=False),
@@ -1045,6 +1095,7 @@ def build_app(services: Services) -> gr.Blocks:
                          f"{EXC_CATEGORY.get(e.get('category'), 'Exception')}: {e['date']} · {e['description']} · "
                          f"{e['amount']}", f"{e.get('explanation') or e['reason']} {advice}")
 
+    @guarded("drafting entries for the exceptions")
     def suggest_all(cid, exceptions, account, progress=gr.Progress()):
         if not cid or not exceptions:
             return ui.banner("info", "No exceptions to work on", "Run matching first.")
@@ -1106,6 +1157,7 @@ def build_app(services: Services) -> gr.Blocks:
         return (gr.Tabs(selected="journal"), gr.Tabs(selected="je_ai"), "", line, ctx, gr.Button(visible=True), "")
 
     # ================================================================ audit & controls
+    @guarded("verifying the audit trail")
     def verify(cid):
         if not cid:
             return ui.banner("warning", "Select a client first")
@@ -1132,6 +1184,7 @@ def build_app(services: Services) -> gr.Blocks:
                          "No event has been edited, removed or reordered since it was written." + anchored +
                          f" Checked {ui.fmt_ts(audit.utc_now(), seconds=True)}.")
 
+    @guarded("recording a checkpoint")
     def record_checkpoint(cid):
         if not cid:
             return ui.banner("warning", "Select a client first")
@@ -1152,6 +1205,7 @@ def build_app(services: Services) -> gr.Blocks:
         finally:
             conn.close()
 
+    @guarded("importing the chart of accounts")
     def import_coa(cid, file, who, progress=gr.Progress()):
         hidden = gr.Dataframe(value=[], visible=False)
         if not cid:
@@ -1192,6 +1246,7 @@ def build_app(services: Services) -> gr.Blocks:
                              "No journal entry dated on or before this date can be queued, approved or posted.")
         return ui.banner("info", "No period lock is set", "Every date is open for new entries.")
 
+    @guarded("changing the period lock")
     def change_lock(cid, new_date, who, reason, clear: bool):
         if not cid:
             return ui.banner("warning", "Select a client first"), gr.skip(), gr.skip(), gr.skip()
@@ -1220,6 +1275,7 @@ def build_app(services: Services) -> gr.Blocks:
                          "Newest first. Only the copies you keep elsewhere protect against losing this computer.",
                          items=rows)
 
+    @guarded("exporting the backup")
     def export_backup(cid, progress=gr.Progress()):
         if not cid:
             return ui.banner("warning", "Choose a client first"), gr.DownloadButton(visible=False), ""
@@ -1240,6 +1296,7 @@ def build_app(services: Services) -> gr.Blocks:
                           f"audit event #{r.audit_seq} with a checkpoint. Saved in {r.path.parent}. Now copy it off "
                           "this computer."), gr.DownloadButton(value=str(copy), visible=True), backup_listing(cid))
 
+    @guarded("checking the installation")
     def install_check(progress=gr.Progress()):
         from private_ledger import doctor
         progress(0.3, desc="Checking the installation (read-only)…")
@@ -1571,7 +1628,10 @@ def build_app(services: Services) -> gr.Blocks:
                         recon_btn = gr.Button("Run matching", variant="primary", scale=1)
                         recon_all_btn = gr.Button("Process end to end", variant="secondary", scale=1)
                     recon_msg = H(ui.empty_state("No reconciliation run yet",
-                                                       "Choose a statement and a cash account, then click Run matching."))
+                                                 "Run matching proposes matches; Process end to end also explains "
+                                                 "exceptions and drafts entries for lines missing from the books.",
+                                                 "Next: choose a statement and a cash account, then click Run "
+                                                 "matching or Process end to end."))
                     with gr.Row():
                         recon_dl = gr.DownloadButton("Download report", visible=False, scale=0, min_width=300)
                         recon_pdf = gr.DownloadButton("Download workpaper (PDF)", visible=False, scale=0,
@@ -1913,7 +1973,7 @@ def build_app(services: Services) -> gr.Blocks:
         rm_outputs = [rm_table, rm_none, rm_panel, rm_pick, rm_msg]
         recon_tab.select(matches_view, [client], rm_outputs)
         client.change(matches_view, [client], rm_outputs)
-        rm_table.select(pick_match, None, [rm_pick, rm_panel, rm_card])
+        rm_table.select(pick_match, [client], [rm_pick, rm_panel, rm_card])
         rm_btn.click(request_unmatch, [client, rm_pick, rm_reason, rm_by], [rm_msg, rm_reason]).then(
             lambda c: q.match_rows(ws_of(c)) if c else [], [client], [rm_table]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)
@@ -1932,8 +1992,8 @@ def build_app(services: Services) -> gr.Blocks:
                          [tabs, je_tabs, agent_task, agent_line, agent_ctx, agent_clear_ctx, agent_doc])
         agent_clear_ctx.click(lambda: (None, "", gr.Button(visible=False)), None, [agent_line, agent_ctx, agent_clear_ctx])
         agent_doc.change(doc_context, [client, agent_doc], [agent_line, agent_ctx, agent_clear_ctx])
-        docs_table.select(pick_document, None, [doc_pick, doc_actions, doc_pick_msg]).then(
-            lambda c, pk: summary_card(c, pk[0] if pk else None), [client, doc_pick], [doc_card])
+        docs_table.select(pick_document, [client], [doc_pick, doc_actions, doc_pick_msg]).then(
+            lambda c, pk: summary_card(c, (mine(c, pk) or (None,))[0]), [client, doc_pick], [doc_card])
         doc_sum_btn.click(summarize_doc, [client, doc_pick], [doc_card, docs_table])
         me_btn.click(build_month_end, [client, me_month], [me_summary, me_table, me_state, me_msg, me_dl])
         me_export.click(export_month_end, [client, me_state], [me_msg, me_dl])

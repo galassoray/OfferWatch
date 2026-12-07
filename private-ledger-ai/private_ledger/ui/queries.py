@@ -95,6 +95,27 @@ def dashboard(ws: Workspace) -> Dashboard:
     return d
 
 
+def next_step(d: Dashboard) -> tuple[str, str, str, str]:
+    """The single most useful next action for a client: (title, why, button label, tab id)."""
+    if not d.audit_ok:
+        return ("Investigate the audit trail first", "Its verification failed; restore from a backup if needed.",
+                "Open Audit & Controls", "audit")
+    if d.docs_total == 0:
+        return ("Upload this client's documents", "Bank statements, invoices and exports make search, drafting "
+                "and reconciliation possible.", "Upload documents", "docs")
+    if d.pending:
+        return (f"{d.pending} proposal{'s' if d.pending != 1 else ''} waiting for your review",
+                "Nothing reaches the ledger until a named reviewer approves it.", "Open Review Queue", "review")
+    if d.docs_waiting:
+        return ("Some documents are not searchable yet", "Start Ollama, then retry indexing on the Documents tab.",
+                "Open Documents", "docs")
+    if d.posted_entries == 0:
+        return ("Record the first journal entry", "Use the voucher form, the AI drafter, or a bulk upload.",
+                "Open Journal Entries", "journal")
+    return ("Reconcile the bank account", "Match a statement against posted cash entries, or process it end to end.",
+            "Open Bank Reconciliation", "recon")
+
+
 def queue_counts(ws: Workspace) -> dict:
     db = dashboard(ws)
     return {"pending": db.pending, "journal": db.pending_journal, "matches": db.pending_matches,

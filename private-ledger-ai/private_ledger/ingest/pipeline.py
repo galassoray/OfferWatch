@@ -28,6 +28,8 @@ from private_ledger.rag.vectorstore import ClientVectorStore
 from private_ledger.workspaces import Workspace
 
 
+MAX_SECTIONS = 3000          # searchable sections per document (about 3 MB of text)
+
 @dataclass
 class IngestResult:
     name: str
@@ -102,6 +104,9 @@ def ingest_file(
             chunks = chunk_segments(loaded.segments, settings.chunk_size, settings.chunk_overlap)
             if not chunks:
                 raise LoadError("no text could be extracted" + (f" ({'; '.join(loaded.warnings)})" if loaded.warnings else ""))
+            if len(chunks) > MAX_SECTIONS:
+                raise LoadError(f"the document is too long ({len(chunks)} sections; the limit is {MAX_SECTIONS}). "
+                                "Split it into smaller files (for example one statement per month) and upload those")
         except LoadError as exc:
             with transaction(conn):
                 conn.execute("UPDATE documents SET status = 'failed', error = ? WHERE id = ?", (str(exc), doc_id))

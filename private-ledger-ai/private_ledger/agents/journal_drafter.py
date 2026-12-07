@@ -296,7 +296,7 @@ def run_journal_drafter(
     if len(instruction) < 5:
         return _finish(ws, actor, instruction, AgentResult(
             "declined", "Describe what to record, e.g. 'Record the March bank service fee'.", mode=mode),
-            [], chat_model, document_id, statement_line, record=False)
+            [], chat_model, document_id, statement_line)
 
     sources: list[Source] = []
     note = ""

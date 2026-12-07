@@ -110,23 +110,26 @@ def find_anomalies(conn, date_from: str | None = None, date_to: str | None = Non
 
     # duplicate_entries
     seen = set()
-    for i, a in enumerate(entries):
-        for b in entries[i + 1:]:
-            if a["total_cents"] != b["total_cents"] or frozenset({a["id"], b["id"]}) in reversed_pairs:
-                continue
-            gap = abs((date.fromisoformat(a["date"]) - date.fromisoformat(b["date"])).days)
-            key = lambda e: sorted((ln["account"], ln["debit_cents"], ln["credit_cents"]) for ln in e["lines"])  # noqa
-            if gap > 3 or key(a) != key(b) or (a["id"], b["id"]) in seen:
-                continue
-            seen.add((a["id"], b["id"]))
-            exact = gap == 0
-            out.append(Finding(
-                "duplicate_entries", "high", f"Possible duplicate: journal entries #{a['id']} and #{b['id']}",
-                f"Entries #{a['id']} ({a['date']}, '{a['memo']}') and #{b['id']} ({b['date']}, '{b['memo']}') have "
-                f"the same lines, {_money(a['total_cents'])}" + (" on the same date." if exact else f", {gap} day(s) apart."),
-                [a["id"], b["id"]], suggested_action=(f"If #{b['id']} is a copy, approve the proposed reversal of #{b['id']}."
-                                                      if exact else "Check both against the source documents; reverse "
-                                                      "the copy if it is one."), exact=exact))
+    by_total: dict[int, list[dict]] = {}
+    for e in entries:          # compare only entries with the same total: fast on large books
+        by_total.setdefault(e["total_cents"], []).append(e)
+    pairs = [(a, b) for group in by_total.values() for i, a in enumerate(group) for b in group[i + 1:]]
+    for a, b in pairs:
+        if frozenset({a["id"], b["id"]}) in reversed_pairs:
+            continue
+        gap = abs((date.fromisoformat(a["date"]) - date.fromisoformat(b["date"])).days)
+        key = lambda e: sorted((ln["account"], ln["debit_cents"], ln["credit_cents"]) for ln in e["lines"])  # noqa
+        if gap > 3 or key(a) != key(b) or (a["id"], b["id"]) in seen:
+            continue
+        seen.add((a["id"], b["id"]))
+        exact = gap == 0
+        out.append(Finding(
+            "duplicate_entries", "high", f"Possible duplicate: journal entries #{a['id']} and #{b['id']}",
+            f"Entries #{a['id']} ({a['date']}, '{a['memo']}') and #{b['id']} ({b['date']}, '{b['memo']}') have "
+            f"the same lines, {_money(a['total_cents'])}" + (" on the same date." if exact else f", {gap} day(s) apart."),
+            [a["id"], b["id"]], suggested_action=(f"If #{b['id']} is a copy, approve the proposed reversal of #{b['id']}."
+                                                  if exact else "Check both against the source documents; reverse "
+                                                  "the copy if it is one."), exact=exact))
 
     # reopened_period
     locks = history.lock_history(conn)

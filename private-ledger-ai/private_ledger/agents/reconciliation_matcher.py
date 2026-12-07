@@ -54,6 +54,7 @@ from private_ledger.workspaces import Workspace
 AGENT_NAME = "reconciliation-matcher"
 EXTRACT_BATCH = 4          # chunks per model call when reading PDF/text statements
 EXCERPT_CHARS = 240
+MAX_STATEMENT_SECTIONS = 60  # sections of a PDF/text statement read by the model in one run
 MAX_SPLIT = 3              # a split match joins at most this many lines to one
 SPLIT_POOL = 40            # candidates considered per line (keeps the search small and predictable)
 
@@ -472,8 +473,12 @@ def _run(ws: Workspace, document_id: int, account: str, complete: CompleteFn) ->
                              f" WARNING: opening balance + transactions differs from the closing balance by "
                              f"{_money(diff)}; check the statement.")
     else:
-        lines, problems, completeness, balances = llm_statement_lines(sources, complete)
-    complete_verified = not problems and (
+        truncated = len(sources) > MAX_STATEMENT_SECTIONS
+        lines, problems, completeness, balances = llm_statement_lines(sources[:MAX_STATEMENT_SECTIONS], complete)
+        if truncated:
+            completeness = (f"WARNING: only the first {MAX_STATEMENT_SECTIONS} of {len(sources)} sections were read "
+                            "(long statement); split it by month for a complete reconciliation. " + completeness)
+    complete_verified = not problems and "WARNING" not in completeness and (
         ("every row was read deterministically" in completeness and "WARNING" not in completeness)
         or "Extraction looks complete" in completeness)
     if not lines and not problems:

@@ -24,6 +24,16 @@ def fmt_ts(iso: str | None, seconds: bool = False) -> str:
     return text[: 19 if seconds else 16] + " UTC"
 
 
+def tag_for(cid, value):
+    """A screen selection remembered together with the client it was made in."""
+    return None if value is None else {"client": cid, "value": value}
+
+
+def owned_by(cid, state):
+    """The selection's value if it was made in client ``cid``; otherwise None (never act across clients)."""
+    return state["value"] if isinstance(state, dict) and cid and state.get("client") == cid else None
+
+
 def last_month(today: str | None = None) -> str:
     """'YYYY-MM' of the month before today (the month usually being closed)."""
     from datetime import date, timedelta

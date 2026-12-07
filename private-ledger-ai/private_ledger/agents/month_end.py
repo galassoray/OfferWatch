@@ -179,7 +179,11 @@ def build_checklist(ws: Workspace, month: str, now: str | None = None) -> Checkl
 
 
 def run_month_end(ws: Workspace, month: str, *, actor: str, now: str | None = None) -> Checklist:
-    cl = build_checklist(ws, month, now)
+    try:
+        cl = build_checklist(ws, month, now)
+    except Exception as exc:          # a failed run is recorded too, then reported on screen
+        _record(ws, actor, Checklist(month, ""), "error", [], f"The checklist could not be built: {exc}")
+        raise
     _record(ws, actor, cl, "completed", [])
     return cl
 
@@ -204,7 +208,7 @@ def queue_notes_for_open_items(ws: Workspace, cl: Checklist, *, actor: str) -> l
     return ids
 
 
-def _record(ws, actor, cl: Checklist, outcome: str, ids: list[int]) -> None:
+def _record(ws, actor, cl: Checklist, outcome: str, ids: list[int], error: str = "") -> None:
     conn = ws.connect()
     try:
         with transaction(conn):
@@ -212,7 +216,7 @@ def _record(ws, actor, cl: Checklist, outcome: str, ids: list[int]) -> None:
                 "instruction": f"Month-end checklist for {cl.month}", "outcome": outcome, "proposal_ids": ids,
                 "sources": ["books: review queue, reconciliations, balances, documents, audit trail, period lock"],
                 "exceptions": [], "items": [{"key": i.key, "status": i.status, "count": i.count} for i in cl.items],
-                "message": f"{len(cl.by_status(DONE))} done, {len(cl.by_status(OPEN))} open, "
-                           f"{len(cl.by_status(ATTENTION))} need attention"})
+                "message": error or f"{len(cl.by_status(DONE))} done, {len(cl.by_status(OPEN))} open, "
+                                    f"{len(cl.by_status(ATTENTION))} need attention"})
     finally:
         conn.close()
