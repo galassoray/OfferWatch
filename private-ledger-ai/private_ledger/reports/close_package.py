@@ -74,7 +74,7 @@ class OpenItems:
 class Readiness:
     """One scannable status for the close (computed in code, read-only)."""
     level: str          # needs_documents | blocked | review | ready
-    label: str          # "Needs documents" | "Blocked by 3 high-priority items" | "Ready for review (12 items)" | ...
+    label: str          # "Needs documents" | "Blocked by 3 items" | "Ready for review (12 items)" | "Ready to close"
     summary: str        # the reasons, in one or two sentences
     blocking: int = 0   # items that block the close outright
     to_review: int = 0  # items that only need a decision
@@ -366,7 +366,7 @@ def readiness(pkg: ClosePackage) -> Readiness:
                          "them.", len(missing), decisions)
     if hard or hard_other:
         n = len(hard) + len(hard_other)
-        return Readiness("blocked", f"Blocked by {n} high-priority item{'s' if n != 1 else ''}",
+        return Readiness("blocked", f"Blocked by {n} item{'s' if n != 1 else ''}",
                          f"{len(hard)} proposal(s) would fail their checks, need your judgment or are high severity"
                          + (f"; {len(hard_other)} reconciliation issue(s) (stale or unexplained figures, statement "
                             "lines with no entry)" if hard_other else "")

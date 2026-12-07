@@ -913,6 +913,12 @@ def build_app(services: Services) -> gr.Blocks:
             return ui.banner("warning", "Select a client first")
         if not selected:
             return ui.banner("warning", "Nothing selected", "Tick the proposals to approve, or use Select all shown.")
+        alts = q.alternatives_among(ws_of(cid), selected)
+        selected = [i for i in selected if int(i) not in alts]
+        if not selected:
+            return ui.banner("warning", "Alternatives are approved one at a time",
+                             "The ticked proposals are alternative entries drafted beside a review note. Open each one "
+                             "and approve at most one of them; approving two would record the same item twice.")
         conn = ws_of(cid).connect()
         try:
             result = review_queue.approve_batch(conn, selected, reviewer, note or "")
@@ -929,6 +935,8 @@ def build_app(services: Services) -> gr.Blocks:
         return ui.banner(kind, f"Batch approval by {result.reviewer}: {len(ok)} approved · {len(blocked)} blocked · "
                          f"{len(skipped)} skipped",
                          "Each proposal was re-validated on its own; blocked ones stay pending."
+                         + (f" {len(alts)} alternative entr{'y was' if len(alts) == 1 else 'ies were'} left out: open "
+                            "each and approve at most one." if alts else "")
                          + audit_note(cid, "proposal.batch_completed"), items=lines)
 
     # ================================================================ posted journal (read-only)
@@ -1891,7 +1899,9 @@ def build_app(services: Services) -> gr.Blocks:
                                                label="Click a row to open it. Validation is re-checked now.")
                     with gr.Accordion("Approve several proposals at once", open=False, visible=False) as batch_acc:
                         H('<div class="pla-help">Each ticked proposal is still re-validated on its own before it is '
-                          "approved under your name; any that fail stay pending and are listed with the reason.</div>"
+                          "approved under your name; any that fail stay pending and are listed with the reason. "
+                          "<b>Alternative entries</b> (drafted beside a review note) are never included: open each "
+                          "and approve at most one.</div>"
                           + ui.tip("When to use it, and what it will not do",
                                    "Use it for proposals you have already read, such as a reviewed bulk upload or matches "
                                    "you checked on the reconciliation screen. It never skips a check, never approves "
@@ -2423,8 +2433,14 @@ def build_app(services: Services) -> gr.Blocks:
                 refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(
                 lambda: "", None, [note]).then(
                 next_pending, [client, pid, decision_msg, auto_next, status_filter], [pid])
-        batch_all_btn.click(lambda c, k: [r[0] for r in q.queue_rows(ws_of(c), "Pending", k)] if c else [],
-                            [client, kind_filter], [batch_select])
+        def select_all_shown(c, k):
+            if not c:
+                return []
+            ids = [r[0] for r in q.queue_rows(ws_of(c), "Pending", k)]
+            alts = q.alternatives_among(ws_of(c), ids)
+            return [i for i in ids if i not in alts]
+
+        batch_all_btn.click(select_all_shown, [client, kind_filter], [batch_select])
         batch_none_btn.click(lambda: [], None, [batch_select])
         batch_approve_btn.click(approve_selected, [client, batch_select, reviewer, batch_note], [batch_msg]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(

@@ -1,8 +1,9 @@
 """Alternative entry sketches: when automation cannot propose an entry with confidence, draft up to two
 concrete alternatives from the client's own history, beside the "needs your judgment" note.
 
-No model is used. A sketch copies the account structure of a similar POSTED two-line entry (same
-counterparty words in the memo, or the same bank-statement direction), with the amount and the date
+No model is used. A sketch copies the account structure of a similar POSTED two-line entry (a distinctive word
+in common with its memo, such as the party or vendor name; generic words like "invoice" or a
+month do not count; for a statement line also the same direction on the cash account), with the amount and the date
 taken from the cited source. Each sketch must pass, in code, exactly what any agent draft passes
 before it is queued:
 
@@ -34,6 +35,13 @@ from private_ledger.workspaces import Workspace
 
 AGENT_NAME = "alternative-sketcher"
 MAX_SKETCHES = 2
+# Words too generic to tie a document to a past entry (a shared "invoice" or "march" proves nothing).
+GENERIC = {"invoice", "invoices", "receipt", "receipts", "total", "check", "cheque", "card", "cash", "sale", "sales",
+           "amount", "bill", "bills", "billed", "thank", "thanks", "visit", "date", "dated", "account", "purchase",
+           "order", "service", "services", "charge", "charges", "deposit", "transfer", "monthly", "client", "customer",
+           "vendor", "company", "office", "january", "february", "march", "april", "june", "july", "august",
+           "september", "october", "november", "december", "week", "year", "balance", "debit", "credit", "online",
+           "mobile", "number", "copy", "page", "subtotal", "items", "item", "your", "please"}
 _MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov",
                                        "dec"], 1)}
 
@@ -86,7 +94,7 @@ def _structures(conn, words: set[str], cash_account: str | None, inflow: bool | 
                 continue
             if inflow is False and cr != cash_account:
                 continue
-        overlap = len(words & history.words(e.memo))
+        overlap = len(words & (history.words(e.memo) - GENERIC))
         if not overlap:
             continue
         key = (dr, cr)
@@ -104,7 +112,7 @@ def sketch_entries(ws: Workspace, *, source_text: str, citation: dict, amount_ce
         _record(ws, actor, label, [], "nothing to sketch: no amount or no date in the source")
         return []
     chart = read_chart(ws)
-    words = history.words(words_text)
+    words = history.words(words_text) - GENERIC
     conn = ws.connect()
     try:
         lock = get_period_lock(conn)

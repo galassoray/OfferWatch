@@ -95,3 +95,32 @@ def test_first_date_reads_common_forms():
     assert alternatives.first_date("date 4/9/2026") == "2026-04-09"
     assert alternatives.first_date("2026-04-09 card") == "2026-04-09"
     assert alternatives.first_date("no date here") is None
+
+
+def test_generic_words_do_not_tie_a_document_to_history(settings, tmp_path):
+    svc = Services(settings, embedder=FakeEmbedder(), chat_fn=FakeChat(), complete_fn=lambda m, s: NO_ENTRY)
+    ws = svc.workspaces.create("Generic Co")
+    conn = ws.connect()
+    post(conn, "2026-02-03", "Invoice 102 paid by check", "1000", "4000", "500.00")
+    post(conn, "2026-02-05", "March rent - Landlord LLC", "6300", "1000", "500.00")
+    (tmp_path / "inv.txt").write_text("INVOICE 3001\nAcme bills Jones Co\nMarch 5, 2026\nTotal due 500.00\n",
+                                      encoding="utf-8")
+    doc = svc.ingest(ws.id, [(tmp_path / "inv.txt", "inv.txt")])[0].document_id
+    assert alternatives.sketch_for_document(ws, doc, "RG") == []
+    post(conn, "2026-02-07", "Jones Co consulting", "1100", "4000", "250.00")
+    (sk,) = alternatives.sketch_for_document(ws, doc, "RG")
+    assert "following journal entry" in sk.description and "Jones Co consulting" in sk.description
+
+
+def test_bulk_approval_never_includes_alternatives(settings, tmp_path):
+    from private_ledger.ui import queries as q
+    svc = Services(settings, embedder=FakeEmbedder(), chat_fn=FakeChat(), complete_fn=lambda m, s: NO_ENTRY)
+    ws = svc.workspaces.create("Bulk Co")
+    conn = ws.connect()
+    post(conn, "2026-02-10", "Corner Cafe client lunch", "6000", "1000", "40.00")
+    (tmp_path / "cafe.txt").write_text("RECEIPT Corner Cafe\nMarch 2, 2026\nLunch total 12.50\n", encoding="utf-8")
+    svc.ingest(ws.id, [(tmp_path / "cafe.txt", "cafe.txt")])
+    r = svc.process_documents(ws.id)
+    alts = set(r.outcomes[0].alternative_ids)
+    assert alts and q.alternatives_among(ws, r.proposal_ids) == alts
+    assert not alts & {i for _, _, ids in q.pending_runs(ws) for i in ids}

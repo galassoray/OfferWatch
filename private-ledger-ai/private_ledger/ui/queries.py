@@ -273,12 +273,32 @@ def doc_rows(ws: Workspace) -> list[list]:
              d["error"] or d["warnings"] or "", kind(d["id"])] for d in list_documents(ws)]
 
 
+ONE_AT_A_TIME = "agent:alternative-sketcher"
+
+
+def alternatives_among(ws: Workspace, ids) -> set[int]:
+    """Alternative entries (drafted beside a judgment note) among ``ids``: they are decided one at a
+    time, never by bulk approval, because approving two alternatives would record one item twice."""
+    ids = [int(i) for i in ids or []]
+    if not ids:
+        return set()
+    conn = ws.connect()
+    try:
+        marks = ",".join("?" * len(ids))
+        return {r["id"] for r in conn.execute(f"SELECT id FROM proposals WHERE source = ? AND id IN ({marks})",
+                                              [ONE_AT_A_TIME, *ids])}
+    finally:
+        conn.close()
+
+
 def pending_runs(ws: Workspace) -> list[tuple[str, str, list[int]]]:
-    """(label, batch id, pending proposal ids) for every automated run with proposals still waiting."""
+    """(label, batch id, pending proposal ids) for every automated run with proposals still waiting
+    (alternatives excluded: they are decided one at a time)."""
     from private_ledger.controls.priority import proposal_origins
     conn = ws.connect()
     try:
-        pending = [r["id"] for r in conn.execute("SELECT id FROM proposals WHERE status = 'pending' ORDER BY id")]
+        pending = [r["id"] for r in conn.execute("SELECT id FROM proposals WHERE status = 'pending' AND source != ? "
+                                                 "ORDER BY id", (ONE_AT_A_TIME,))]
         origins = proposal_origins(conn)
     finally:
         conn.close()
