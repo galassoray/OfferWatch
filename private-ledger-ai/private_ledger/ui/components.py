@@ -24,6 +24,17 @@ def fmt_ts(iso: str | None, seconds: bool = False) -> str:
     return text[: 19 if seconds else 16] + " UTC"
 
 
+def what_it_does() -> str:
+    """The one-page summary (WHAT_IT_DOES.md next to setup.bat)."""
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[2] / "WHAT_IT_DOES.md"
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return ("It prepares entries, matches, reconciliations and workpapers on this computer; nothing reaches "
+                "the books until a named reviewer approves it. See WHAT_IT_DOES.md in the program folder.")
+
+
 def tag_for(cid, value):
     """A screen selection remembered together with the client it was made in."""
     return None if value is None else {"client": cid, "value": value}

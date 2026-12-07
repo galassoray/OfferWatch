@@ -1355,6 +1355,9 @@ def build_app(services: Services) -> gr.Blocks:
             with gr.Tab("Home", id="home") as home_tab:
                 home_title = H()
                 with gr.Column(visible=True) as welcome_col:
+                    H('<div class="pla-help">New here? <b>System → What this tool will and will not do</b> is a '
+                      "one-page summary. In short: it prepares work on this computer, and nothing reaches the books "
+                      "until a named reviewer approves it.</div>")
                     H(ui.banner("info", "Create your first client workspace",
                                       "Each client gets an isolated database, documents folder and search index on "
                                       "this computer. Nothing is sent anywhere."))
@@ -1583,10 +1586,14 @@ def build_app(services: Services) -> gr.Blocks:
                                                column_widths=q.QUEUE_WIDTHS, visible=False,
                                                label="Click a row to open it. Validation is re-checked now.")
                     with gr.Accordion("Approve several proposals at once", open=False, visible=False) as batch_acc:
-                        H('<div class="pla-help">Tick the proposals to approve. Each one is re-validated on its own '
-                          "(chart of accounts, balance, period lock) and approved under your name; any that fail stay "
-                          "pending and are listed with the reason. Open a proposal first if you have not read it."
-                          "</div>")
+                        H('<div class="pla-help"><b>When to use it:</b> for proposals you have already read, such '
+                          "as a reviewed bulk upload or matches you checked on the reconciliation screen. "
+                          "<b>What it does:</b> approves each ticked proposal under your name, one by one, re-running "
+                          "every check (chart of accounts, balance, period lock, match rules) for each. "
+                          "<b>What it will not do:</b> skip a check, approve anything that fails (those stay pending "
+                          "and are listed with the reason), or reject anything (rejections are one at a time, with a "
+                          "reason). Bulk approval is a convenience, not a lighter review: open a proposal first if "
+                          "you have not read it. The whole batch is recorded in the audit trail.</div>")
                         batch_select = gr.CheckboxGroup(choices=[], value=[], label="Pending proposals")
                         with gr.Row():
                             batch_all_btn = gr.Button("Select all shown", size="sm", scale=0, min_width=160)
@@ -1622,6 +1629,14 @@ def build_app(services: Services) -> gr.Blocks:
                         f"{reconciliation.MATCH_WINDOW_DAYS} days). Matches become proposals in the Review Queue; "
                         "approving one links the two and never changes the ledger."))
                     rc_hint = H()
+                    H('<div class="pla-help"><b>Run matching</b> reads the statement and proposes matches with posted '
+                      "cash entries, including split matches when exactly one combination adds up. <b>Process end to "
+                      "end</b> does that too, then explains every unmatched line from the books and, only if the whole "
+                      "statement was read and proven complete, drafts one entry for each line that is missing from "
+                      "the books. <b>Neither one</b> approves, posts or records anything: everything goes to the Review "
+                      "Queue. Lines that point at an existing entry (wrong side, wrong date, other account, possible "
+                      "duplicate) are never drafted, so nothing is counted twice. After approving drafted entries, run "
+                      "it again to match them.</div>")
                     with gr.Row(elem_classes="pla-actionrow"):
                         recon_doc = gr.Dropdown(label="Bank statement", choices=[], scale=3)
                         recon_acct = gr.Dropdown(label="Cash account", choices=[], scale=2)
@@ -1773,11 +1788,16 @@ def build_app(services: Services) -> gr.Blocks:
                                 lock_clear_btn = gr.Button("Clear lock", variant="stop", scale=1)
                             lock_msg = H()
                         with gr.Tab("Chart of accounts"):
-                            H('<div class="pla-help">Add accounts or update them from a CSV or Excel file (columns '
-                              "<code>code, name, type</code>, optional <code>active</code>). <b>Rule:</b> once an "
-                              "account has journal lines, its name and type are fixed (it can still be deactivated); "
-                              "codes are never renamed and accounts are never deleted. Rows that break a rule are "
-                              "listed and not applied.</div>")
+                            H('<div class="pla-help">Add accounts or update them from a CSV or Excel file with the '
+                              "columns <code>code, name, type</code> and optionally <code>active</code> (start from the "
+                              "CSV or Excel template). Example rows: <code>6150, Software subscriptions, expense</code> "
+                              "adds a new account; <code>6200, Rent and occupancy, expense</code> renames 6200 if "
+                              "nothing has been posted to it yet; <code>6900, Uncategorized expense, expense, no</code> "
+                              "deactivates 6900. Types: asset, liability, equity, revenue, expense. <b>Rules:</b> once an "
+                              "account has journal lines its name and type are fixed (it can still be deactivated); codes "
+                              "are never renamed and accounts are never deleted. Valid rows are applied together; rows "
+                              "that break a rule are listed with the reason and not applied. The import never creates "
+                              "journal entries and is recorded in the audit trail.</div>")
                             coa_table = gr.Dataframe(headers=["Code", "Name", "Type", "Active", "Has postings"],
                                                      value=[], interactive=False, show_label=False, max_height=360)
                             coa_file = gr.File(label="Drop a chart of accounts (CSV or Excel), or click to choose",
@@ -1825,6 +1845,8 @@ def build_app(services: Services) -> gr.Blocks:
                   "<code>verify.bat</code>. It never changes your data.</div>")
                 verify_install_btn = gr.Button("Run the installation check", scale=0, min_width=280)
                 verify_install_box = H()
+                with gr.Accordion("What this tool will and will not do", open=False):
+                    gr.Markdown(ui.what_it_does())
 
         # ================================================================ events
         theme_btn.click(None, js=TOGGLE_JS)

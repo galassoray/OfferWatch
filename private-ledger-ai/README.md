@@ -36,6 +36,9 @@ whose entries wait in the Review Queue for you to approve, then reconcile exactl
 
 It runs fully offline once the models have been pulled.
 
+**Start with `WHAT_IT_DOES.md`**: a one-page, plain-language summary of what this tool will and
+will not do (also on the System tab).
+
 ---
 
 ## Setup (Windows 10/11)
@@ -296,6 +299,20 @@ proposals, evidence strength or the reason it declined.
 
 ### The journal-drafter agent (v2)
 
+**In plain words.** Describe a transaction ("record the March bank fee"), point it at a document
+("draft entries from this invoice"), or hand it a bank-statement line it could not match. It
+drafts the journal entry (as many lines as needed), explains why, and shows the exact document
+lines it relied on. Each draft gets an evidence rating: *Strong citations* (every amount and the
+date are in the document), *Moderate evidence* (one total was added up, or the date is not
+written), or it is declined.
+
+**It will not:** post anything (every draft waits in the Review Queue); invent amounts (a draft
+whose figures are not in the documents is declined); draft something already in the books or
+already waiting (it says "Already recorded"); or choose the account for certain (check it at
+review: that is accounting judgement).
+
+**How it checks (details):**
+
 On **Journal Entries → Draft with AI**, describe what to record, or choose a document under
 **Read from** (or click **Draft entries from this document** on Documents, or **Ask the AI drafter
 instead** on a reconciliation exception). The agent:
@@ -330,6 +347,25 @@ when it declines (weak evidence, already recorded, failed the accounting checks,
 document). Every run adds an `agent.run` audit event with the mode, instruction, sources,
 citations, per-draft outcome and proposal ids. Document text is untrusted: a malicious document
 can at worst produce a wrong *proposal*, which a human must still approve.
+
+### Process end to end (bank statements)
+
+**In plain words.** On **Bank Reconciliation**, choose the statement and the cash account and click
+**Process end to end**. In one run it:
+1. checks that the document is a bank statement of this client;
+2. reads every line and proposes matches with your posted cash entries (including one deposit
+   that combines several checks, when only one combination adds up);
+3. explains every line it could not match: booked on the wrong side, a timing difference, booked
+   to another account, a possible duplicate bank charge, transposed digits, or missing from the
+   books;
+4. drafts an entry for each line that is **missing from the books**, but only if it read the whole
+   statement and proved it complete (a CSV export, or a PDF whose opening balance plus lines equals
+   the closing balance);
+5. shows each step and what to do next, and saves the workpaper (PDF and CSV).
+
+**It will not:** approve, post or record anything; draft an entry for a line that points at an
+existing entry (that would count it twice); draft anything from a statement it could not prove it
+read in full; or match entries it drafted in the same run (approve them, then run it again).
 
 ### The reconciliation-matcher agent
 
@@ -583,7 +619,13 @@ Every export follows one set of rules (`reports/exports.py`):
   with an apostrophe so a spreadsheet shows it instead of running it (numbers such as
   `-25.00` are kept).
 
-### Reconciliation report
+### Reconciliation report (workpapers)
+
+**In plain words.** Every reconciliation saves a workpaper in the client's folder and offers it as
+**PDF** (one or two pages, with a prepared/reviewed sign-off block, ready to file) and **CSV** (every
+line, opens in Excel). Each saved file's checksum is recorded in the audit trail, so you can later
+prove the file is unchanged. The workpaper lists proposed matches as *proposals* until they are
+approved: it never presents unapproved work as final.
 
 After **Run matching**, the screen opens with a reconciliation summary card: statement,
 period and cash account, then
@@ -633,6 +675,18 @@ Both files are saved in the client's folder (`clients/<id>/reports/`) and each i
 matches and notes earlier matches on the statement that were undone.
 
 ### Close & Review (month end)
+
+**In plain words.** The **month-end checklist** lists, for one month, what is done, what is still
+open and what needs attention (review queue, bank reconciliations and their open lines, review
+notes, holding-account balances, negative cash, documents, the audit trail, the period lock), and
+where to fix each. The **anomaly review** looks through the posted books for things a reviewer
+should see and puts each one in the Review Queue as a **review note** you acknowledge or dismiss.
+
+**They will not:** change the books (a review note changes nothing; any correction is a separate
+proposal you approve); use AI judgement (both follow fixed rules, so the same books always give the
+same result); or lock the period for you.
+
+**Details:**
 
 - **Month-end checklist** (pick the month, **Build checklist**): the review queue, pending items
   that would fail now, each cash account's reconciliation and its open exceptions, review notes,

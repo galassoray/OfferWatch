@@ -163,3 +163,11 @@ def test_declined_and_failed_agent_runs_are_always_recorded(settings, tmp_path, 
         svc.month_end_checklist(ws.id, "2026-03")
     assert "bad month" in last_run(ws, "month-end-checklist")["message"]
     assert audit.verify_chain(ws.connect()).ok
+
+
+def test_the_will_and_will_not_summary_is_shown_in_the_app():
+    text = ui.what_it_does()
+    assert text.startswith("# What Private Ledger AI will and will not do")
+    for point in ("Post, approve, match or change anything on its own", "Keep everything on this computer",
+                  "Back up automatically", "verify.bat"):
+        assert point in text
