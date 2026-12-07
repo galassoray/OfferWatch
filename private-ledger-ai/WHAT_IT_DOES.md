@@ -19,6 +19,9 @@ nothing in the books until a named person approves it.
 - **Point out things to look at.** For example possible duplicate entries, postings into a
   closed month, negative cash, round manual amounts, or documents nothing uses. A month-end
   checklist shows what is still open.
+- **Prepare a whole batch at once.** Drop a folder's worth of documents and a bank statement and
+  it drafts the entries, matches the statement, raises notes for anything unusual, and lists
+  everything waiting for you in a suggested order. It still only prepares: you approve each item.
 - **Produce workpapers.** Reconciliation workpaper (PDF and CSV), trial balance, posted journal,
   and month-end checklist exports. Each export is saved with a checksum and recorded.
 - **Keep a tamper-evident record** of everything that happens. You can verify it at any time, and

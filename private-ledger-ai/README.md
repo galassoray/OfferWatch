@@ -26,6 +26,9 @@ This first vertical slice lets you:
 9. run the **month-end checklist**, an **anomaly review** of the books and a **document
    summarizer/classifier**; process a bank statement **end to end** in one run. Every agent only
    proposes; see *Agents at a glance*;
+   - run **automated preparation**: process a batch of documents, build a **month-end pack**, or
+     **Prepare everything** (drop documents and a bank statement, get every proposal queued in a
+     suggested review order). Automated runs only queue proposals; see *Automated runs*;
 10. **reverse** any posted entry in one action, **import a chart of accounts** from CSV or
     Excel, and view a **trial balance** as of any date or for any period (CSV export);
 11. view a **hash-chained audit trail** and verify it, including against **independent
@@ -372,9 +375,54 @@ are replaced with functions that fail the test if called).
 | Anomaly reviewer | Close & Review → Anomaly review | posted entries, lock history, documents | review notes; reversal of an exact duplicate | no |
 | Document summarizer | Documents → Summarize and classify | one document | nothing (verified audit note) | yes |
 | Month-end checklist | Close & Review → Month-end checklist | queue, reconciliations, balances, documents, lock | optional review notes | no |
+| Document batch (run) | Documents → Process documents automatically | up to 25 documents | summaries; journal entries via the drafter | via the above |
+| Month-end pack (run) | Close & Review → Prepare month-end pack | the month's books, queue, reconciliations | review notes via the above; a CSV pack | no |
+| Hands-off preparation (run) | Home → Prepare everything | new documents and statements | everything the runs above propose | via the above |
 
 **Audit & Controls → Agent activity** lists every run: who asked, what, what it read, outcome,
 proposals, evidence strength or the reason it declined.
+
+### Automated runs
+
+**In plain words.** An automated run chains the agents above so that a whole batch of work is
+prepared in one click. It only ever **adds proposals to the Review Queue** (and saves audited
+report files); every item still waits for a named reviewer, and approval re-checks it.
+
+- **Documents → Process documents automatically**: for each selected (or each *new*) document, a
+  cited summary and its type, then the journal entries it clearly supports, each passing the
+  accounting rules, the evidence check and the duplicate check. A per-document status says what
+  happened: entries proposed, summarized only (nothing to record), declined with the reason, a
+  bank statement (left to reconciliation), or failed. Up to 25 documents per run.
+- **Bank Reconciliation → Process end to end** also raises a **review note** for each line it
+  could not match cleanly (possible duplicate charge, booked backwards, transposed digits, booked
+  to another account, ambiguous, unreadable) and shows *Step N of 5* while it works.
+- **Close & Review → Prepare month-end pack**: anomaly review for the month, the checklist with a
+  review note for each item needing attention, the statement lines still unmatched, a
+  **suggested review order** for the whole queue, and one audited CSV pack.
+- **Home → Prepare everything (hands-off)**: upload the files you drop (optional), process every
+  new document first, then every new bank statement end to end, then an anomaly review; finally
+  the suggested review order and one audited CSV review package. Documents go first so that the
+  statement run sees their drafts and does not draft the same transaction again. Up to 25
+  documents and 5 statements per run.
+
+**Suggested review order** (read-only, it never approves): 1 items that would fail their checks
+now, 2 high-severity findings, 3 corrections, 4 entries needing care (moderate evidence or a
+possible duplicate), 5 entries ready for a quick approval, 6 bank matches, 7 other findings.
+
+**Seeing and controlling runs.** Each run has an id. The Review Queue shows, on every proposal,
+*Prepared by automated run …*; **Approve several proposals at once → Select everything from one
+automated run** ticks just that run's pending proposals (each is still re-checked when you
+approve). **Agent activity** shows the run itself as `▶ name (run id)` and each agent run inside it
+as `↳ name (part of run id)`. **Stop** asks the run to end after the current document or step;
+what was already queued stays queued and the summary says it stopped early. A run works on one
+item at a time; start the next run when the first has finished.
+
+**Automated runs will not:** approve, reject, post, record or undo a match, acknowledge a note,
+lock a period or change any posted record or proposal; guess the cash account when a client has
+several (choose it on Home); draft from a statement that was not read completely; draft an entry
+the books or the queue already hold; or match the entries they drafted in the same run (approve
+them, then run it again). Tests prove each run's books, matches, chart, period lock and existing
+proposals are unchanged, and that only the allowed audit events are written (`AUTOMATION_REPORT.md`).
 
 ### The journal-drafter agent (v2)
 
@@ -945,6 +993,11 @@ summary arithmetic, and that the real web server starts with telemetry off. Over
   but not a wrong account choice, which is why every draft goes through review. Agents do not
   learn from past approvals (they see related past entries as context only). The anomaly rules
   and the month-end checklist are fixed rules, not judgement. See `AGENT_LIMITS_REPORT.md`.
+- **Automated runs**: one run at a time per client; **Stop** is cooperative (it ends after the
+  current document or step, which can take as long as the local model needs for that item). A run
+  cannot be resumed; start it again and it picks up only what is still new. A document is "new"
+  until a proposal uses it or a run processed it, so a declined document is not retried by
+  *Process all new documents* (tick it to retry).
 - **Reconciliation**:
   - split matching joins at most 3 lines to one and never many to many; larger batches
     (e.g. a deposit of ten checks) become exceptions;

@@ -153,12 +153,14 @@ class AgentResult:
     sources: list[dict] = field(default_factory=list)      # what the agent read: document + locator
     mode: str = "search"                                   # search | document | statement_line
     evidence: str = ""                                     # weakest strength among queued drafts
+    rejected_drafts: int = 0                               # declined: drafts refused by the checks
 
 
 class _Decline(Exception):
-    def __init__(self, reason: str, errors: list[dict] | None = None):
+    def __init__(self, reason: str, errors: list[dict] | None = None, rejected: int = 0):
         super().__init__(reason)
         self.errors = errors or []
+        self.rejected = rejected          # drafts the checks refused (0: the model itself declined)
 
 
 # ------------------------------------------------------------------ helpers
@@ -313,7 +315,7 @@ def run_journal_drafter(
         if note and result.status == "proposed":
             result.message += f" {note}"
     except _Decline as exc:
-        result = AgentResult("declined", f"No proposal made: {exc}", errors=exc.errors)
+        result = AgentResult("declined", f"No proposal made: {exc}", errors=exc.errors, rejected_drafts=exc.rejected)
     except Exception as exc:  # Ollama down, index mismatch, ... -> report, never half-submit
         result = AgentResult("error", f"Agent failed: {exc}")
     result.mode = mode
@@ -485,7 +487,8 @@ def _draft_and_submit(ws: Workspace, instruction: str, sources: list[Source], ch
                  "sources do not support them."}]
 
     if not accepted:
-        raise _Decline(last_reason or "the draft did not pass the checks", [e for d in rejected for e in d.errors])
+        raise _Decline(last_reason or "the draft did not pass the checks", [e for d in rejected for e in d.errors],
+                       rejected=len(rejected))
 
     drafts: list[Draft] = []
     for d, entry in accepted:

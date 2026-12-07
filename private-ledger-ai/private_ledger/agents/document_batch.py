@@ -156,7 +156,10 @@ def process_documents(ws: Workspace, document_ids: list[int], *, summarize: Call
                     out.status, out.proposal_ids, out.evidence = "entries_proposed", list(d.proposal_ids), d.evidence
                     out.message = d.message
                 elif d.status == "declined":
-                    out.status = "summarized" if s.status == "summarized" else "declined"
+                    # "Summarized" only when the model found nothing to record; drafts refused by the
+                    # evidence, duplicate or accounting checks are reported as declined, with the reason.
+                    refused = getattr(d, "rejected_drafts", 0) > 0
+                    out.status = "summarized" if s.status == "summarized" and not refused else "declined"
                     out.message = d.message
                 else:
                     out.status, out.message = "error", d.message

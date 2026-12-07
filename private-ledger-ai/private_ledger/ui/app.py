@@ -624,9 +624,11 @@ def build_app(services: Services) -> gr.Blocks:
             rows.append(["Books (anomaly review)", "notes raised", ", ".join(f"#{i}" for i in r.anomaly_ids), ""])
         order = [[p.rank, p.proposal_id, p.group_name, p.kind.replace("_", " "), p.what, p.reason, p.origin]
                  for p in r.priority]
-        if not rows and not order:
-            msg = ui.banner("info", "Nothing new to prepare", "No new documents or statements, and nothing is waiting "
-                            "for review. Drop files above to start." + audit_note(cid, "agent.run"))
+        if not rows:
+            msg = ui.banner("info", "Nothing new to prepare", "No new documents or statements were found and the books "
+                            "show no new findings, so nothing was added to the Review Queue. Drop files above to start."
+                            + (f" {ui.plural(len(order), 'item')} already waiting are listed below in the suggested "
+                               "review order." if order else "") + audit_note(cid, "agent.run"))
         else:
             kind = "warning" if r.stopped or any(s.status == "skipped" for s in r.statements) else "success"
             msg = ui.banner(kind, f"Run {r.batch_id}: {len(r.proposal_ids)} proposal(s) prepared for review",

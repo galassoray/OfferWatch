@@ -32,6 +32,10 @@ def entry_for(text: str) -> dict | None:
                 "lines": [{"account": "6000", "debit": "120.00"}, {"account": "6100", "debit": "30.00"},
                           {"account": "1000", "credit": "150.00"}],
                 "rationale": "Receipt: paper 120.00 and card fee 30.00, paid by debit card.", "citations": ["S1"]}
+    if "INVOICE 3001" in text:              # the model invents an amount the document does not show
+        return {"date": "2026-04-05", "memo": "Invoice 3001 to Jones Co",
+                "lines": [{"account": "1100", "debit": "999.00"}, {"account": "4000", "credit": "999.00"}],
+                "rationale": "Invoice 3001.", "citations": ["S1"]}
     m = re.search(r"date (\d{4}-\d{2}-\d{2}), description '([^']*)', amount (-?[\d,]+\.\d\d)", text)
     if m:
         day, desc, amt = m.groups()
@@ -339,3 +343,89 @@ def test_runs_are_selectable_traceable_and_distinct_in_the_activity_log(books, d
     assert mine[0] == f"▶ Hands-off preparation (run {r.batch_id})"      # newest first: the run's own summary
     assert len(mine) > 1 and all(n.startswith("↳") and f"(part of run {r.batch_id})" in n for n in mine[1:])
     assert "↳ Document batch (part of run " + r.batch_id + ")" in mine
+
+
+# ------------------------------------------------------------------- 6. every automated path, one proof
+# Audit actions an automated run may write: its own run record, queued proposals, document intake and
+# audited report files. Anything else (posting, approving, rejecting, matching, unmatching, locking,
+# acknowledging, chart changes, restores) would mean automation changed the books or decided something.
+ALLOWED_ACTIONS = {"agent.run", "proposal.queued", "document.uploaded", "document.parsed", "document.indexed",
+                   "document.index_deferred", "document.failed", "document.summarized",
+                   "month_end.pack_exported", "preparation.exported"}
+UNCHANGED = ("journal_entries", "journal_lines", "bank_matches", "bank_match_groups", "bank_match_voids",
+             "accounts", "period_lock")
+
+
+def snapshot(conn):
+    tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    snap = {t: [tuple(r) for r in conn.execute(f"SELECT * FROM {t} ORDER BY rowid")] for t in UNCHANGED if t in tables}
+    snap["proposals"] = {r["id"]: tuple(r) for r in conn.execute("SELECT * FROM proposals")}
+    snap["seq"] = conn.execute("SELECT COALESCE(MAX(seq), 0) FROM audit_log").fetchone()[0]
+    return snap
+
+
+AUTOMATED_PATHS = {
+    "document batch": lambda svc, ws, files: svc.process_documents(ws.id),
+    "end-to-end statement": lambda svc, ws, files: svc.process_statement(
+        ws.id, ws.connect().execute("SELECT id FROM documents WHERE original_name LIKE '%statement%'").fetchone()[0],
+        "1000"),
+    "month-end pack": lambda svc, ws, files: svc.prepare_month_end_pack(ws.id, "2026-03"),
+    "hands-off preparation": lambda svc, ws, files: svc.prepare_everything(ws.id, files),
+}
+
+
+@pytest.mark.parametrize("path", AUTOMATED_PATHS)
+def test_every_automated_path_only_enqueues(path, books, dropped, monkeypatch):
+    svc, ws, conn = books
+    if path == "document batch":                         # give the batch new documents to work on
+        svc.ingest(ws.id, dropped)
+    forbid_writers(monkeypatch)
+    before = snapshot(conn)
+    result = AUTOMATED_PATHS[path](svc, ws, dropped)
+    after = snapshot(conn)
+    for table in UNCHANGED:                              # posted data, matches, chart and lock untouched
+        assert after.get(table) == before.get(table), f"{path} changed {table}"
+    for pid, row in before["proposals"].items():         # no existing proposal decided or altered
+        assert after["proposals"][pid] == row, f"{path} changed proposal #{pid}"
+    new = set(after["proposals"]) - set(before["proposals"])
+    assert new, f"{path} prepared nothing (the test data should give it work)"
+    assert all(review_queue.get_proposal(conn, p)["status"] == "pending" for p in new)
+    assert new == set(result.proposal_ids), f"{path} queued proposals its summary does not report"
+    actions = {r["action"] for r in conn.execute("SELECT action FROM audit_log WHERE seq > ?", (before["seq"],))}
+    assert actions <= ALLOWED_ACTIONS, f"{path} wrote {actions - ALLOWED_ACTIONS}"
+    assert audit.verify_chain(conn).ok
+    # Every proposal it queued is traceable to one automated run.
+    from private_ledger.controls.priority import proposal_origins
+    origins = proposal_origins(conn)
+    assert {origins[p]["batch_id"] for p in new} == {result.batch_id}
+
+
+def test_automation_modules_name_no_writer_and_write_no_sql():
+    """Static: the automation layer (runs, ordering, packs) cannot reach a writer or change a table."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1] / "private_ledger"
+    files = [root / "agents" / f for f in ("runctx.py", "document_batch.py", "close_pack.py", "hands_off.py",
+                                            "statement_processor.py")]
+    files += [root / "controls" / "priority.py", root / "reports" / "preparation.py"]
+    writer = r"(approve|approve_batch|reject|_post_approved_entry|_record_approved_\w+|set_period_lock|acknowledge)"
+    banned = re.compile(rf"(\.{writer}\b|\b{writer}\s*\(|import[^\n]*\b{writer}\b)|\b(INSERT|UPDATE|DELETE|DROP|REPLACE)\b")
+    for f in files:
+        code = "\n".join(line for line in f.read_text(encoding="utf-8").splitlines()
+                         if not line.lstrip().startswith(("#", "*", "-")))
+        code = re.sub(r'"""[\s\S]*?"""', "", code)
+        assert not banned.search(code), f"{f.name}: {banned.search(code).group(0)}"
+
+
+def test_batch_reports_drafts_refused_by_the_checks_as_declined(client, tmp_path):
+    svc, ws, conn, llm = client
+    ids = []
+    for name, text in (("inv3001.txt", "INVOICE 3001\nAcme bills Jones Co\nApril 5, 2026\nTotal due 500.00\n"),
+                       ("memo.txt", "MEMO to file\nClient called about the April schedule.\n")):
+        path = tmp_path / name
+        path.write_text(text, encoding="utf-8")
+        ids.append(svc.ingest(ws.id, [(path, name)])[0].document_id)
+    r = svc.process_documents(ws.id, ids)
+    by_name = {o.name: o for o in r.outcomes}
+    assert by_name["inv3001.txt"].status == "declined" and "weak evidence" in by_name["inv3001.txt"].message
+    assert by_name["memo.txt"].status == "summarized" and by_name["memo.txt"].proposal_ids == []
+    assert r.proposal_ids == [] and "1 declined or failed" in r.message
