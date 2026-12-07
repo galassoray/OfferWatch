@@ -29,7 +29,8 @@ AGENT_HEADERS = ["When", "Agent", "Requested by", "What it was asked", "Outcome"
 AGENT_NAMES = {"journal-drafter": "Journal drafter", "reconciliation-matcher": "Reconciliation matcher",
                "exception-drafter": "Exception drafter", "anomaly-reviewer": "Anomaly reviewer",
                "document-summarizer": "Document summarizer", "month-end-checklist": "Month-end checklist",
-               "statement-processor": "Statement processor"}
+               "statement-processor": "Statement processor", "document-batch": "Document batch",
+               "close-pack": "Month-end pack", "hands-off": "Hands-off preparation"}
 OUTCOME_WORDS = {"proposed": "Proposed for review", "completed": "Completed", "declined": "Declined",
                  "error": "Failed", "summarized": "Summarized"}
 AUDIT_HEADERS = ["#", "Time", "Who", "What happened", "Event", "Details"]
@@ -255,6 +256,34 @@ def doc_rows(ws: Workspace) -> list[list]:
              d["error"] or d["warnings"] or "", kind(d["id"])] for d in list_documents(ws)]
 
 
+def pending_runs(ws: Workspace) -> list[tuple[str, str, list[int]]]:
+    """(label, batch id, pending proposal ids) for every automated run with proposals still waiting."""
+    from private_ledger.controls.priority import proposal_origins
+    conn = ws.connect()
+    try:
+        pending = [r["id"] for r in conn.execute("SELECT id FROM proposals WHERE status = 'pending' ORDER BY id")]
+        origins = proposal_origins(conn)
+    finally:
+        conn.close()
+    runs: dict[str, tuple[str, list[int]]] = {}
+    for pid in pending:
+        o = origins.get(pid)
+        if o and o.get("batch_id"):
+            runs.setdefault(o["batch_id"], (o["label"], []))[1].append(pid)
+    return [(label, key, ids) for key, (label, ids) in runs.items()]
+
+
+def proposal_origin(ws: Workspace, proposal_id: int) -> dict | None:
+    """The automated run that queued a proposal (None for proposals entered by a person)."""
+    from private_ledger.controls.priority import proposal_origins
+    conn = ws.connect()
+    try:
+        o = proposal_origins(conn).get(proposal_id)
+    finally:
+        conn.close()
+    return o if o and o.get("batch_id") else None
+
+
 def agent_activity_rows(ws: Workspace, limit: int = 200) -> list[list]:
     """Every agent run, newest first, in plain words (read-only, from the audit trail)."""
     conn = ws.connect()
@@ -276,7 +305,12 @@ def agent_activity_rows(ws: Workspace, limit: int = 200) -> list[list]:
         detail = "; ".join(x for x in [evidence, ", ".join(sources[:3]) + (" …" if len(sources) > 3 else "")] if x)
         if d.get("outcome") in ("declined", "error"):
             detail = (d.get("message") or "")[:200]
-        out.append([fmt_ts(r["ts"]), AGENT_NAMES.get(agent, agent), actor_label(r["actor"]),
+        name = AGENT_NAMES.get(agent, agent)
+        if d.get("batch") and d.get("batch_kind", agent) == agent:     # the run itself (not a run inside it)
+            name = f"▶ {name} (run {d.get('batch_id', '')})"
+        elif d.get("batch_id"):
+            name = f"↳ {name} (part of run {d['batch_id']})"
+        out.append([fmt_ts(r["ts"]), name, actor_label(r["actor"]),
                     (d.get("instruction") or "")[:160], OUTCOME_WORDS.get(d.get("outcome"), d.get("outcome", "")),
                     ", ".join(f"#{i}" for i in ids[:12]) + (" …" if len(ids) > 12 else ""), detail])
     return out

@@ -239,3 +239,103 @@ def test_review_order_puts_decisions_first_and_quick_approvals_later(services):
     assert order == [locked, high, reversal, manual, low]
     groups = {p.proposal_id: p.group_name for p in review_priority(conn, read_chart(ws), "2026-03-31")}
     assert groups[locked] == "Fix or reject first" and groups[manual] == "Entry: quick approval"
+
+
+# ------------------------------------------------------------------- 5. hands-off preparation
+@pytest.fixture
+def dropped(tmp_path):
+    files = []
+    for name, text in (("hands_invoice.txt", INVOICE), ("hands_receipt.txt", RECEIPT)):
+        path = tmp_path / "drop" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        files.append((path, name))
+    return files
+
+
+@pytest.fixture
+def books(settings):
+    svc = Services(settings, embedder=FakeEmbedder(), chat_fn=FakeChat(), complete_fn=RouterLLM())
+    ws = svc.workspace(practice.create_practice_workspace(svc, "RG").client_id)
+    conn = ws.connect()
+    review_queue.approve_batch(conn, [p["id"] for p in review_queue.list_proposals(conn)], "RG")
+    return svc, ws, conn
+
+
+def test_hands_off_prepares_a_complete_package_and_only_enqueues(books, dropped, monkeypatch):
+    svc, ws, conn = books
+    forbid_writers(monkeypatch)
+    before = counts(conn)
+    r = svc.prepare_everything(ws.id, dropped)
+    assert counts(conn) == before
+    assert [u.status for u in r.uploads] == ["indexed", "indexed"]
+    assert {o.name: o.status for o in r.documents.outcomes} == {"hands_invoice.txt": "entries_proposed",
+                                                               "hands_receipt.txt": "entries_proposed"}
+    (stmt,) = r.statements
+    assert stmt.name == "practice_bank_statement.csv" and stmt.status == "processed" and len(stmt.proposal_ids) == 6
+    pending = {p["id"] for p in review_queue.list_proposals(conn)}
+    assert set(r.proposal_ids) <= pending and {p.proposal_id for p in r.priority} == pending
+    assert all(review_queue.get_proposal(conn, p)["status"] == "pending" for p in r.proposal_ids)
+    # Every proposal of the run is traceable to it, and the package was exported and audited.
+    from private_ledger.controls.priority import proposal_origins
+    origins = proposal_origins(conn)
+    assert all(origins[p]["batch_id"] == r.batch_id for p in r.proposal_ids)
+    assert all(p.origin == f"Hands-off preparation {r.batch_id}" for p in r.priority)
+    text = r.export.saved.read_text(encoding="utf-8-sig")
+    assert "1. Documents" in text and "2. Bank statements" in text and "3. Suggested review order" in text
+    assert [t for t, d in runs(conn) if d.get("batch")][-1] == "agent:hands-off"
+    # Nothing is new any more: a second run uploads nothing and finds nothing to do.
+    again = svc.prepare_everything(ws.id)
+    assert again.documents is None and again.statements == [] and again.anomaly_ids == []
+
+
+def test_hands_off_will_not_guess_the_cash_account(books, dropped):
+    from private_ledger.controls import chart
+    svc, ws, conn = books
+    chart.import_chart(conn, [chart.ChartRow("row 2", "1010", "Savings bank account", "asset", "")], "RG", "f", "s")
+    r = svc.prepare_everything(ws.id, dropped)
+    (stmt,) = r.statements
+    assert stmt.status == "skipped" and "Choose the cash account" in stmt.message and stmt.proposal_ids == []
+    r2 = svc.prepare_everything(ws.id, account="1000")
+    assert r2.statements[0].status == "processed"
+
+
+def test_hands_off_stops_between_documents_and_statements(books, dropped):
+    from private_ledger.agents import hands_off
+    svc, ws, conn = books
+    calls = {"docs": 0}
+
+    def docs(ids):
+        calls["docs"] += 1
+        return svc.process_documents(ws.id, ids)
+
+    r = hands_off.prepare_everything(
+        ws, files=dropped, account="1000", ingest=lambda fs: svc.ingest(ws.id, fs), process_documents=docs,
+        process_statement=lambda d, a: pytest.fail("statement must not run after a stop"),
+        review_anomalies=lambda: pytest.fail("anomaly review must not run after a stop"), export=None, actor="RG",
+        should_stop=lambda: calls["docs"] >= 1)
+    assert r.stopped and [s.status for s in r.statements] == ["stopped"] and "Stopped early" in r.message
+
+
+# ------------------------------------------------------------------- 4. transparency
+def test_runs_are_selectable_traceable_and_distinct_in_the_activity_log(books, dropped):
+    from private_ledger.ui import queries as q
+    svc, ws, conn = books
+    r = svc.prepare_everything(ws.id, dropped)
+    runs_waiting = q.pending_runs(ws)
+    assert [(label, key) for label, key, _ in runs_waiting] == [(f"Hands-off preparation {r.batch_id}", r.batch_id)]
+    assert set(runs_waiting[0][2]) == set(r.proposal_ids)
+    origin = q.proposal_origin(ws, r.proposal_ids[0])
+    assert origin["batch_id"] == r.batch_id and origin["label"].startswith("Hands-off preparation")
+    # A proposal typed by a person has no automated origin.
+    from private_ledger.controls import review_queue as rq
+    manual = rq.enqueue(conn, source="user:RG", kind="journal_entry", payload={
+        "date": "2026-03-31", "memo": "manual", "lines": [{"account": "1000", "debit": "1.00"},
+                                                          {"account": "4000", "credit": "1.00"}]})
+    assert q.proposal_origin(ws, manual) is None
+    rows = q.agent_activity_rows(ws)
+    names = [row[1] for row in rows]
+    mine = [n for n in names if r.batch_id in n]
+    assert mine[0] == f"▶ Hands-off preparation (run {r.batch_id})"      # newest first: the run's own summary
+    assert len(mine) > 1 and all(n.startswith("↳") and f"(part of run {r.batch_id})" in n for n in mine[1:])
+    assert "↳ Document batch (part of run " + r.batch_id + ")" in mine

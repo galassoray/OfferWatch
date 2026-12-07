@@ -9,7 +9,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from private_ledger.agents import (anomaly_reviewer, close_pack, document_batch, document_summarizer, exception_drafter,
+from private_ledger.agents import (anomaly_reviewer, close_pack, document_batch, document_summarizer, exception_drafter, hands_off,
                                    journal_drafter, month_end, reconciliation_matcher, runctx, statement_processor)
 from private_ledger.agents import proposals as agent_proposals
 from private_ledger.config import Settings
@@ -133,13 +133,31 @@ class Services:
     def process_documents(self, client_id: str, document_ids: list[int] | None = None, progress=None):
         """Summarize each document and draft the entries it supports (None = every new document)."""
         ws = self.workspace(client_id)
-        runctx.clear_stop(client_id)
+        if not runctx.tag():          # a new top-level run clears an old stop; a nested one keeps it
+            runctx.clear_stop(client_id)
         ids = document_batch.new_document_ids(ws) if document_ids is None else list(document_ids)
         return document_batch.process_documents(
             ws, ids, summarize=lambda d: self.summarize_document(client_id, d),
             draft=lambda d: self.draft_entry(client_id, "", document_id=d), actor=self.actor,
             chat_model=self.settings.chat_model, should_stop=lambda: runctx.stop_requested(client_id),
             progress=progress)
+
+    def prepare_everything(self, client_id: str, files: list | None = None, account: str | None = None,
+                           progress=None):
+        """Hands-off preparation: upload, documents, statements, anomaly review, review package.
+        Everything it produces is a proposal for human review (or an audited report)."""
+        from private_ledger.reports import preparation
+
+        ws = self.workspace(client_id)
+        runctx.clear_stop(client_id)
+        dl = self.settings.upload_tmp_dir / "reports"
+        return hands_off.prepare_everything(
+            ws, files=files, account=account, ingest=lambda fs: self.ingest(client_id, fs),
+            process_documents=lambda ids: self.process_documents(client_id, ids, progress=progress),
+            process_statement=lambda d, a: self.process_statement(client_id, d, a, progress=progress),
+            review_anomalies=lambda: self.review_anomalies(client_id),
+            export=lambda res: preparation.export_csv(ws, res, self.actor, dl, audit.utc_now()),
+            actor=self.actor, should_stop=lambda: runctx.stop_requested(client_id), progress=progress)
 
     def prepare_month_end_pack(self, client_id: str, month: str, raise_checklist_notes: bool = True, progress=None):
         """Anomaly notes, checklist (and notes for items needing attention), unmatched lines, review
