@@ -295,6 +295,8 @@ def test_hands_off_prepares_a_complete_package_and_only_enqueues(books, dropped,
     assert all(p.origin == f"Hands-off preparation {r.batch_id}" for p in r.priority)
     text = r.export.saved.read_text(encoding="utf-8-sig")
     assert "1. Documents" in text and "2. Bank statements" in text and "3. Suggested review order" in text
+    assert "4. Open items" in text and "5. Cash position (2026-03-01 to 2026-03-31" in text
+    assert r.package.cash[0].unexplained_cents == 0 and r.export_pdf.saved.read_bytes().startswith(b"%PDF")
     assert [t for t, d in runs(conn) if d.get("batch")][-1] == "agent:hands-off"
     # Nothing is new any more: a second run uploads nothing and finds nothing to do.
     again = svc.prepare_everything(ws.id)

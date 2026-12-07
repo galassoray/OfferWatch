@@ -168,6 +168,7 @@ class Services:
             process_statement=lambda d, a: self.process_statement(client_id, d, a, progress=progress),
             review_anomalies=lambda: self.review_anomalies(client_id),
             export=lambda res: preparation.export_csv(ws, res, self.actor, dl, audit.utc_now()),
+            export_pdf=lambda res: preparation.export_pdf(ws, res, self.actor, dl, audit.utc_now()),
             actor=self.actor, should_stop=lambda: runctx.stop_requested(client_id), progress=progress,
             assemble=(lambda ids: self.assemble_entry(client_id, ids, raise_note=False)) if assemble else None)
 
@@ -182,6 +183,7 @@ class Services:
             ws, month, review_anomalies=lambda f, t: self.review_anomalies(client_id, f, t),
             checklist_notes=(lambda cl: self.month_end_notes(client_id, cl)) if raise_checklist_notes else None,
             export=lambda pack: month_end_report.export_pack(ws, pack, self.actor, dl, audit.utc_now()),
+            export_pdf=lambda pack: month_end_report.export_pack_pdf(ws, pack, self.actor, dl, audit.utc_now()),
             actor=self.actor, progress=progress)
 
     def process_statement(self, client_id: str, document_id: int, account: str, progress=None):

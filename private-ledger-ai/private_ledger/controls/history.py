@@ -208,3 +208,26 @@ def reversal_pairs(conn: sqlite3.Connection) -> set[frozenset]:
             if isinstance(c, dict) and c.get("type") == "reversal_of" and by_proposal.get(r["id"]):
                 pairs.add(frozenset({c.get("journal_entry_id"), by_proposal[r["id"]]}))
     return pairs
+
+
+def account_activity(conn: sqlite3.Connection, account: str, start: str, end: str) -> dict:
+    """Posted activity of one account (read-only): balance before ``start`` (debit positive), and
+    the debits and credits dated ``start``..``end``."""
+    row = conn.execute(
+        "SELECT COALESCE(SUM(CASE WHEN e.entry_date < ? THEN l.debit_cents - l.credit_cents END), 0) AS opening, "
+        "COALESCE(SUM(CASE WHEN e.entry_date BETWEEN ? AND ? THEN l.debit_cents END), 0) AS debits, "
+        "COALESCE(SUM(CASE WHEN e.entry_date BETWEEN ? AND ? THEN l.credit_cents END), 0) AS credits, "
+        "COALESCE(SUM(CASE WHEN e.entry_date BETWEEN ? AND ? THEN 1 END), 0) AS lines "
+        "FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id "
+        "WHERE e.status = 'posted' AND l.account_code = ?", (start, start, end, start, end, start, end, account)).fetchone()
+    return {"opening": row["opening"], "debits": row["debits"], "credits": row["credits"], "lines": row["lines"]}
+
+
+def latest_posted_date(conn: sqlite3.Connection) -> str | None:
+    return conn.execute("SELECT MAX(entry_date) FROM journal_entries WHERE status = 'posted'").fetchone()[0]
+
+
+def last_posted_at(conn: sqlite3.Connection, account: str) -> str | None:
+    """When the latest entry touching ``account`` was posted (read-only)."""
+    return conn.execute("SELECT MAX(e.posted_at) FROM journal_entries e JOIN journal_lines l ON l.entry_id = e.id "
+                        "WHERE e.status = 'posted' AND l.account_code = ?", (account,)).fetchone()[0]

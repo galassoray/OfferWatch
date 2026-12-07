@@ -66,9 +66,9 @@ def _money(c: int) -> str:
 def latest_reconciliations(conn, start: str, end: str) -> dict[str, dict]:
     """account -> details of its latest completed reconciliation run covering any part of start..end."""
     runs = {}
-    for r in conn.execute("SELECT seq, details FROM audit_log WHERE action = 'agent.run' AND "
+    for r in conn.execute("SELECT seq, ts, details FROM audit_log WHERE action = 'agent.run' AND "
                           "target = 'agent:reconciliation-matcher' ORDER BY seq"):
-        d = json.loads(r["details"])
+        d = {**json.loads(r["details"]), "_ts": r["ts"]}
         if d.get("outcome") == "completed" and (d.get("period_end") or "") >= start and \
                 (d.get("period_start") or "9999") <= end:
             runs[d.get("account")] = d

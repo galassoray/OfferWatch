@@ -516,11 +516,11 @@ def build_app(services: Services) -> gr.Blocks:
     @guarded("preparing the month-end pack")
     def prepare_pack(cid, month, progress=gr.Progress()):
         hide = gr.Dataframe(value=[], visible=False)
+        no = gr.DownloadButton(visible=False)
         if not cid:
-            return ui.banner("warning", "Select a client first"), hide, hide, gr.DownloadButton(visible=False)
+            return ui.banner("warning", "Select a client first"), hide, hide, no, no, ""
         if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", (month or "").strip()):
-            return (ui.banner("warning", "Enter the month as YYYY-MM, e.g. 2026-03"), hide, hide,
-                    gr.DownloadButton(visible=False))
+            return ui.banner("warning", "Enter the month as YYYY-MM, e.g. 2026-03"), hide, hide, no, no, ""
         pack = services.prepare_month_end_pack(cid, month.strip(), progress=lambda f, d: progress(max(f, 0.05), desc=d))
         order = [[p.rank, p.proposal_id, p.group_name, p.kind.replace("_", " "), p.what, p.reason, p.origin]
                  for p in pack.priority]
@@ -530,8 +530,9 @@ def build_app(services: Services) -> gr.Blocks:
                         " Work through the Review Queue in the order below; each item is still checked again when you "
                         "approve it." + audit_note(cid, "agent.run"))
         return (msg, gr.Dataframe(value=order, visible=bool(order)), gr.Dataframe(value=unmatched, visible=bool(unmatched)),
-                gr.DownloadButton(value=str(pack.export.download), visible=True) if pack.export else
-                gr.DownloadButton(visible=False))
+                gr.DownloadButton(value=str(pack.export.download), visible=True) if pack.export else no,
+                gr.DownloadButton(value=str(pack.export_pdf.download), visible=True) if pack.export_pdf else no,
+                ui.close_package_html(pack.package) if pack.package else "")
 
     def export_month_end(cid, cl):
         cl = mine(cid, cl)
@@ -597,12 +598,13 @@ def build_app(services: Services) -> gr.Blocks:
     def run_hands_off(cid, files, account, assemble=True, progress=gr.Progress()):
         hide = gr.Dataframe(value=[], visible=False)
         if not cid:
-            return ui.banner("warning", "Select a client first"), hide, hide, gr.DownloadButton(visible=False), gr.skip()
+            return (ui.banner("warning", "Select a client first"), hide, hide, gr.DownloadButton(visible=False), gr.skip(),
+                    gr.DownloadButton(visible=False), "")
         paths = [Path(f if isinstance(f, str) else f.name) for f in (files or [])]
         if len(paths) > MAX_FILES_PER_UPLOAD:
             return (ui.banner("warning", f"{len(paths)} files chosen; upload at most {MAX_FILES_PER_UPLOAD} at a time",
                               "Nothing was done. Choose fewer files and try again."), hide, hide,
-                    gr.DownloadButton(visible=False), gr.skip())
+                    gr.DownloadButton(visible=False), gr.skip(), gr.DownloadButton(visible=False), "")
         progress(0.01, desc="Starting: documents first, then statements, one at a time…")
         try:
             r = services.prepare_everything(cid, [(p, p.name) for p in paths] or None,
@@ -641,7 +643,9 @@ def build_app(services: Services) -> gr.Blocks:
                             "checked again when you approve it." + audit_note(cid, "agent.run"))
         return (msg, gr.Dataframe(value=rows, visible=bool(rows)), gr.Dataframe(value=order, visible=bool(order)),
                 gr.DownloadButton(value=str(r.export.download), visible=True) if r.export else
-                gr.DownloadButton(visible=False), None)
+                gr.DownloadButton(visible=False), None,
+                gr.DownloadButton(value=str(r.export_pdf.download), visible=True) if r.export_pdf else
+                gr.DownloadButton(visible=False), ui.close_package_html(r.package) if r.package else "")
 
     def batch_doc_choices(cid):
         if not cid:
@@ -1568,7 +1572,9 @@ def build_app(services: Services) -> gr.Blocks:
                             hands_stop = gr.Button("Stop after the current step", variant="stop", scale=0,
                                                    min_width=240)
                             hands_dl = gr.DownloadButton("Download review package (CSV)", visible=False, scale=0)
+                            hands_pdf = gr.DownloadButton("Download close package (PDF)", visible=False, scale=0)
                         hands_msg = H()
+                        hands_card = H()
                         hands_table = gr.Dataframe(headers=["Item", "Result", "Proposals", "Notes"], value=[],
                                                    interactive=False, wrap=True, visible=False, show_label=False,
                                                    column_widths=["24%", "16%", "14%", "46%"])
@@ -1973,15 +1979,19 @@ def build_app(services: Services) -> gr.Blocks:
                             H(ui.section("Prepare the whole month-end pack") +
                               '<div class="pla-help">One run for the month above: the anomaly review (findings '
                               "become review notes), the checklist, a review note for each item that needs attention, "
-                              "the statement lines still unmatched, and a <b>suggested order</b> for everything waiting "
-                              "in the Review Queue, all in one audited CSV. It only prepares: nothing is approved, "
-                              "posted or locked.</div>")
+                              "the statement lines still unmatched, a <b>suggested order</b> for everything waiting "
+                              "in the Review Queue, the <b>cash position</b> from posted entries and the <b>next "
+                              "actions</b>, as one audited CSV and a PDF close package. It only prepares: nothing is "
+                              "approved, posted or locked.</div>")
                             with gr.Row(elem_classes="pla-actionrow"):
                                 pack_btn = gr.Button("Prepare month-end pack", variant="primary", scale=0,
                                                      min_width=260)
                                 pack_dl = gr.DownloadButton("Download month-end pack (CSV)", visible=False, scale=0,
                                                             min_width=300)
+                                pack_pdf = gr.DownloadButton("Download close package (PDF)", visible=False, scale=0,
+                                                             min_width=300)
                             pack_msg = H()
+                            pack_card = H()
                             pack_order = gr.Dataframe(headers=["Order", "Proposal #", "Group", "Type", "What",
                                                                "Why here", "From run"], value=[], interactive=False,
                                                       wrap=True, visible=False, label="Suggested review order",
@@ -2229,15 +2239,17 @@ def build_app(services: Services) -> gr.Blocks:
                             [client], [batch_doc_msg, batch_doc_table, batch_doc_select]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)
         hands_btn.click(run_hands_off, [client, hands_files, hands_acct, hands_assemble],
-                        [hands_msg, hands_table, hands_order, hands_dl, hands_files]).then(
+                        [hands_msg, hands_table, hands_order, hands_dl, hands_files, hands_pdf, hands_card]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)
         hands_stop.click(lambda c: (services.stop_automation(c), ui.banner(
             "info", "Stopping after the current step", "Proposals already queued stay in the Review Queue."))[1]
                          if c else "", [client], [hands_msg], queue=False)
         home_tab.select(hands_accounts, [client], [hands_acct])
         switch.then(lambda c: (hands_accounts(c), "", gr.Dataframe(value=[], visible=False),
-                               gr.Dataframe(value=[], visible=False), gr.DownloadButton(visible=False), None),
-                    [client], [hands_acct, hands_msg, hands_table, hands_order, hands_dl, hands_files])
+                               gr.Dataframe(value=[], visible=False), gr.DownloadButton(visible=False), None,
+                               gr.DownloadButton(visible=False), ""),
+                    [client], [hands_acct, hands_msg, hands_table, hands_order, hands_dl, hands_files, hands_pdf,
+                               hands_card])
         docs_tab.select(asm_choices, [client], [asm_select])
         switch.then(lambda c: (asm_choices(c), "", ""), [client], [asm_select, asm_msg, asm_instr])
         asm_btn.click(run_assembly, [client, asm_select, asm_instr], [asm_msg, asm_select]).then(
@@ -2352,10 +2364,12 @@ def build_app(services: Services) -> gr.Blocks:
             lambda c, pk: summary_card(c, (mine(c, pk) or (None,))[0]), [client, doc_pick], [doc_card])
         doc_sum_btn.click(summarize_doc, [client, doc_pick], [doc_card, docs_table])
         me_btn.click(build_month_end, [client, me_month], [me_summary, me_table, me_state, me_msg, me_dl])
-        pack_btn.click(prepare_pack, [client, me_month], [pack_msg, pack_order, pack_unmatched, pack_dl]).then(
+        pack_btn.click(prepare_pack, [client, me_month],
+                       [pack_msg, pack_order, pack_unmatched, pack_dl, pack_pdf, pack_card]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)
         switch.then(lambda: ("", gr.Dataframe(value=[], visible=False), gr.Dataframe(value=[], visible=False),
-                             gr.DownloadButton(visible=False)), None, [pack_msg, pack_order, pack_unmatched, pack_dl])
+                             gr.DownloadButton(visible=False), gr.DownloadButton(visible=False), ""), None,
+                    [pack_msg, pack_order, pack_unmatched, pack_dl, pack_pdf, pack_card])
         me_export.click(export_month_end, [client, me_state], [me_msg, me_dl])
         me_notes_btn.click(month_end_notes, [client, me_state], [me_msg]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)

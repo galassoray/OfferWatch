@@ -210,13 +210,14 @@ def _table(pdf: FPDF, title: str, headers: list[str], widths: list[float], rows:
     width = pdf.w - pdf.l_margin - pdf.r_margin
     cols = [width * w for w in widths]
     chars = [max(8, int(c / 1.55)) for c in cols]
-    amount_col = headers.index("Amount")
+    numeric = {i for i, h in enumerate(headers) if h in ("Amount", "Opening", "In", "Out", "Closing", "Statement",
+                                                          "Difference")}
 
     def line(cells, bold=False, fill=False):
         pdf.set_font("Helvetica", "B" if bold else "", 8)
         for i, (text, w) in enumerate(zip(cells, cols)):
             pdf.cell(w, 5, _short(text, chars[i]), border="B", fill=fill,
-                     align="R" if i == amount_col else "L")
+                     align="R" if i in numeric else "L")
         pdf.ln(5)
 
     pdf.set_draw_color(*RULE)

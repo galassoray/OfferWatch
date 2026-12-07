@@ -320,3 +320,34 @@ def recon_summary_html(title: str, counts: str, rows: list[tuple[str, str, bool]
             f'<div class="c">{esc(counts)}</div></div><table>{body}</table>'
             f'<div class="pla-banner {status_kind if status_kind in KINDS else "info"}" style="margin:10px 0 0">'
             f'<span class="t">{esc(status_text)}</span></div></div>')
+
+
+def close_package_html(pkg) -> str:
+    """On-screen close package: headline, open-item cards, suggested next actions, cash position.
+    Every value is escaped; ``pkg`` is a reports.close_package.ClosePackage."""
+    o = pkg.open_items
+    waiting = sum(o.waiting.values())
+    drafted = sum(1 for u in o.unmatched if u.get("drafted"))
+    cards = [kpi("Waiting for review", str(waiting), f"{len(o.blocked)} to fix or reject first",
+                 "attn" if o.blocked else ""),
+             kpi("High-priority findings", str(len(o.high_notes)), "decide on these first", "attn" if o.high_notes else ""),
+             kpi("Statement lines not in the books", str(len(o.unmatched)),
+                 f"{drafted} with a drafted entry waiting" if drafted else "after matching"),
+             kpi("Reversals waiting", str(len(o.pending_reversals)), "corrections to approve or reject")]
+    acts = "".join(f"<li>{esc(a)}</li>" for a in pkg.next_actions)
+    rows = "".join(
+        f"<tr><td>{esc(c.account)} {esc(c.name)}</td><td class='n'>{money(c.opening_cents)}</td>"
+        f"<td class='n'>{money(c.in_cents)}</td><td class='n'>{money(c.out_cents)}</td>"
+        f"<td class='n'><b>{money(c.closing_cents)}</b></td><td class='n'>{money(c.statement_closing_cents)}</td>"
+        f"<td class='n'>{'re-run' if c.stale else '—' if c.unexplained_cents is None else money(c.unexplained_cents)}</td>"
+        f"<td class='n'>{c.pending_count or ''}</td></tr>" for c in pkg.cash)
+    table = ("<table class='pla-cash'><thead><tr><th>Cash account</th><th>Opening</th><th>Money in</th><th>Money out"
+             "</th><th>Closing (books)</th><th>Statement</th><th>Unexplained</th><th>Waiting</th></tr></thead>"
+             f"<tbody>{rows}</tbody></table>") if pkg.cash else "<div class='pla-help'>No cash account.</div>"
+    return (f'<div class="pla-closepack"><div class="pla-section">Close package · {esc(pkg.start)} to {esc(pkg.end)}'
+            f"</div>{kpi_grid(cards)}<div class='pla-section'>Suggested next actions</div><ol>{acts}</ol>"
+            "<div class='pla-section'>Cash position (posted entries only)</div>" + table +
+            "<div class='pla-help'>Balances come from posted entries only. <b>Unexplained</b> is what remains after "
+            "outstanding items and statement lines not yet in the books (0.00 = reconciled; <b>re-run</b> = entries were "
+            "posted after the statement was processed). <b>Waiting</b> counts "
+            "proposals for the account that are not in any balance until approved.</div></div>")

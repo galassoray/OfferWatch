@@ -48,6 +48,9 @@ def render_pack_csv(pack, client_name: str, prepared_by: str, generated_at: str,
               safe_cell(p.origin)] for p in pack.priority] or [["(nothing waiting)"]]
     rows += [[], ["4. Findings raised by this run (review notes)"], ["Severity", "Finding", "Review note #"]]
     rows += [[f.severity, safe_cell(f.title), f.proposal_id or "already raised"] for f in pack.findings] or [["(none)"]]
+    if getattr(pack, "package", None) is not None:
+        from private_ledger.reports.close_package import csv_sections
+        rows += csv_sections(pack.package, first=5)
     return csv_text(rows)
 
 
@@ -56,4 +59,15 @@ def export_pack(ws: Workspace, pack, actor: str, download_dir: Path, generated_a
                         render_pack_csv(pack, ws.name, actor, generated_at, current_checkpoint(ws)), actor=actor,
                         action="month_end.pack_exported", download_dir=download_dir,
                         details={"month": pack.month, "batch_id": pack.batch_id, "unmatched": len(pack.unmatched),
+                                 "review_order": len(pack.priority), "notes": len(pack.proposal_ids)})
+
+
+def export_pack_pdf(ws: Workspace, pack, actor: str, download_dir: Path, generated_at: str) -> SavedExport:
+    from private_ledger.reports.close_package import render_pdf
+    data = render_pdf(pack.package, title=f"Month-end close package {pack.month}", client_name=ws.name,
+                      prepared_by=actor, generated_at=generated_at, checkpoint=current_checkpoint(ws),
+                      run=pack.batch_id)
+    return save_audited(ws, f"month_end_pack_{pack.month}_{stamp(generated_at)}.pdf", data, actor=actor,
+                        action="month_end.pack_exported", download_dir=download_dir,
+                        details={"month": pack.month, "batch_id": pack.batch_id, "format": "pdf",
                                  "review_order": len(pack.priority), "notes": len(pack.proposal_ids)})

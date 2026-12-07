@@ -16,7 +16,8 @@ One user-triggered run, composed only of existing propose-only agents:
    diagnosis, review notes, entries for missing lines only when the statement was read completely).
 6. **Anomaly review** of the books -> review notes.
 7. **Review package**: everything waiting in the Review Queue in a suggested order, with where each
-   item came from, as a table and one audited CSV.
+   item came from; the close package (open items, cash position from posted entries, next
+   actions) for the period; as tables, one audited CSV and one audited PDF.
 
 What it refuses to do:
 * approve, reject, post, record or undo a match, lock a period, or change any posted record (it
@@ -74,6 +75,8 @@ class HandsOffResult:
     anomaly_ids: list[int] = field(default_factory=list)
     priority: list = field(default_factory=list)
     export: object = None
+    export_pdf: object = None
+    package: object = None                                # reports.close_package.ClosePackage
     stopped: bool = False
     message: str = ""
 
@@ -99,7 +102,8 @@ def prepare_everything(ws: Workspace, *, files: list | None, account: str | None
                        process_documents: Callable, process_statement: Callable, review_anomalies: Callable,
                        export: Callable | None, actor: str, should_stop: Callable[[], bool] | None = None,
                        progress: Callable[[float, str], None] | None = None,
-                       assemble: Callable | None = None) -> HandsOffResult:
+                       assemble: Callable | None = None, export_pdf: Callable | None = None,
+                       period: tuple[str, str] | None = None) -> HandsOffResult:
     """``ingest(files) -> [IngestResult]``; ``process_documents(ids) -> BatchResult``;
     ``process_statement(doc_id, account) -> ProcessResult``; ``review_anomalies() -> AnomalyResult``;
     ``export(result) -> SavedExport``; ``assemble(ids) -> AssemblyResult`` (optional)."""
@@ -167,6 +171,9 @@ def prepare_everything(ws: Workspace, *, files: list | None, account: str | None
             res.anomaly_ids = list(review_anomalies().proposal_ids)
         progress(0.95, "Ordering everything waiting for review")
         res.priority = close_pack.review_order(ws)
+        from private_ledger.reports import close_package
+        start, end = period or close_package.default_period(ws)
+        res.package = close_package.build_package(ws, start, end, res.priority)
         docs = res.documents
         assembled = [a for a in res.assemblies if a.status == "proposed"]
         res.message = (f"Hands-off preparation {res.batch_id}: {len(res.uploads)} file(s) uploaded"
@@ -182,6 +189,8 @@ def prepare_everything(ws: Workspace, *, files: list | None, account: str | None
                        + ". Nothing was approved, posted or matched.")
         if export is not None:
             res.export = export(res)
+        if export_pdf is not None:
+            res.export_pdf = export_pdf(res)
         progress(1.0, "Done")
         _record(ws, actor, res)
     return res
@@ -210,6 +219,8 @@ def _record(ws: Workspace, actor: str, res: HandsOffResult) -> None:
                                for a in res.assemblies],
                 "statements": [{"document_id": s.document_id, "name": s.name, "status": s.status,
                                 "proposal_ids": s.proposal_ids} for s in res.statements],
-                "export": getattr(res.export, "saved", None) and res.export.saved.name, "exceptions": []})
+                "export": getattr(res.export, "saved", None) and res.export.saved.name,
+                "export_pdf": getattr(res.export_pdf, "saved", None) and res.export_pdf.saved.name,
+                "period": [res.package.start, res.package.end] if res.package else None, "exceptions": []})
     finally:
         conn.close()

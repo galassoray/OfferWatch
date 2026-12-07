@@ -27,6 +27,9 @@ def render_csv(res, client_name: str, prepared_by: str, generated_at: str, check
              ["Rank", "Proposal #", "Group", "Type", "What", "Why here", "From run"]]
     rows += [[p.rank, p.proposal_id, p.group_name, p.kind.replace("_", " "), safe_cell(p.what), safe_cell(p.reason),
               safe_cell(p.origin)] for p in res.priority] or [["(nothing waiting)"]]
+    if getattr(res, "package", None) is not None:
+        from private_ledger.reports.close_package import csv_sections
+        rows += csv_sections(res.package, first=4)
     return csv_text(rows)
 
 
@@ -35,4 +38,14 @@ def export_csv(ws: Workspace, res, actor: str, download_dir: Path, generated_at:
                         render_csv(res, ws.name, actor, generated_at, current_checkpoint(ws)), actor=actor,
                         action="preparation.exported", download_dir=download_dir,
                         details={"batch_id": res.batch_id, "proposals": len(res.proposal_ids),
+                                 "review_order": len(res.priority)})
+
+
+def export_pdf(ws: Workspace, res, actor: str, download_dir: Path, generated_at: str) -> SavedExport:
+    from private_ledger.reports.close_package import render_pdf
+    data = render_pdf(res.package, title="Prepared work package", client_name=ws.name, prepared_by=actor,
+                      generated_at=generated_at, checkpoint=current_checkpoint(ws), run=res.batch_id)
+    return save_audited(ws, f"preparation_{res.batch_id}_{stamp(generated_at)}.pdf", data, actor=actor,
+                        action="preparation.exported", download_dir=download_dir,
+                        details={"batch_id": res.batch_id, "format": "pdf", "proposals": len(res.proposal_ids),
                                  "review_order": len(res.priority)})

@@ -191,6 +191,10 @@ footer { display: none !important; }
 /* ---------- dashboard ---------- */
 .pla-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin: 6px 0 4px; }
 @media (max-width: 1000px) { .pla-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.pla-closepack ol { margin: 6px 0 10px 20px; } .pla-closepack li { margin: 3px 0; }
+.pla-cash { width: 100%; border-collapse: collapse; font-size: 14px; margin: 4px 0 6px; }
+.pla-cash th, .pla-cash td { border-bottom: 1px solid var(--pla-border); padding: 5px 8px; text-align: left; }
+.pla-cash td.n, .pla-cash th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
 .pla-kpi { border: 1px solid var(--pla-border); border-radius: 10px; background: var(--pla-surface); padding: 12px 14px; }
 .pla-kpi .k { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--pla-text-3); }
 .pla-kpi .v { font-size: 24px; font-weight: 650; color: var(--pla-text); margin-top: 2px; line-height: 1.2; }
