@@ -24,6 +24,12 @@ def fmt_ts(iso: str | None, seconds: bool = False) -> str:
     return text[: 19 if seconds else 16] + " UTC"
 
 
+def tip(title: str, body_html: str) -> str:
+    """Secondary help: a one-line, collapsed "How this works" disclosure (click to open).
+    ``body_html`` is trusted, static copy written in this codebase."""
+    return f'<details class="pla-tip"><summary>{esc(title)}</summary><div>{body_html}</div></details>'
+
+
 def what_it_does() -> str:
     """The one-page summary (WHAT_IT_DOES.md next to setup.bat)."""
     from pathlib import Path
@@ -125,6 +131,7 @@ class HeaderState:
     ai_state: str = "unknown"          # ok | models_missing | down | unknown
     guard_on: bool = True
     blocked: int = 0
+    sample: bool = False               # practice client (sample data only)
 
 
 def header_html(h: HeaderState) -> str:
@@ -133,6 +140,8 @@ def header_html(h: HeaderState) -> str:
     else:
         client = '<div class="lbl">Client</div><div class="name none">No client selected</div>'
     pills = []
+    if h.client_name and h.sample:
+        pills.append(("sample", "Sample data"))
     if h.client_name:
         if h.lock_date:
             pills.append(("lock", f"Books locked through {h.lock_date}"))

@@ -116,6 +116,49 @@ def next_step(d: Dashboard) -> tuple[str, str, str, str]:
             "Open Bank Reconciliation", "recon")
 
 
+def is_practice(ws: Workspace) -> bool:
+    """A practice (sample-data) client: created by 'Open a practice client'. Read-only."""
+    conn = ws.connect()
+    try:
+        return conn.execute("SELECT 1 FROM audit_log WHERE action = 'practice.loaded' LIMIT 1").fetchone() is not None
+    finally:
+        conn.close()
+
+
+def practice_step(ws: Workspace) -> tuple[int, str, str]:
+    """Where a practice client is on the guided path (read-only): (step 1-5, title, the exact next click).
+
+    1 approve the sample entries -> 2 process the statement -> 3 approve the proposals it made ->
+    4 run it again and download the PDF workpaper -> 5 done.
+    """
+    conn = ws.connect()
+    try:
+        pending = conn.execute("SELECT COUNT(*) FROM proposals WHERE status = 'pending'").fetchone()[0]
+        sample_pending = conn.execute("SELECT COUNT(*) FROM proposals WHERE status = 'pending' "
+                                      "AND source = 'user:bulk-upload'").fetchone()[0]
+        last_run = conn.execute("SELECT MAX(seq) FROM audit_log WHERE action = 'agent.run' AND "
+                                "target IN ('agent:reconciliation-matcher', 'agent:statement-processor')").fetchone()[0]
+        last_approval = conn.execute("SELECT MAX(seq) FROM audit_log WHERE action = 'proposal.approved'").fetchone()[0]
+        last_pdf = conn.execute("SELECT MAX(seq) FROM audit_log WHERE action = 'reconciliation.report_saved' "
+                                "AND details LIKE '%\"format\":\"pdf\"%'").fetchone()[0]
+    finally:
+        conn.close()
+    recon = ("Open Bank Reconciliation, choose practice_bank_statement.csv and 1000 - Operating cash, and click "
+             "Process end to end.")
+    approve = ("Open Review Queue, type your initials in Reviewer, open Approve several proposals at once, click "
+               "Select all shown, then Approve selected.")
+    if sample_pending:
+        return 1, f"Approve the {sample_pending} sample journal entries", approve
+    if not last_run:
+        return 2, "Reconcile the sample bank statement", recon
+    if pending:
+        return 3, f"Approve the {pending} proposal{'s' if pending != 1 else ''} the reconciliation made", approve
+    if not last_pdf or (last_approval and last_pdf < last_approval):
+        return 4, "Reconcile again and download the workpaper", recon + " Then click Download workpaper (PDF)."
+    return 5, "Practice path complete", ("Try Audit & Controls → Trial balance, then Backup → Export client backup. "
+                                         "When ready, click + New client to create your real client.")
+
+
 def queue_counts(ws: Workspace) -> dict:
     db = dashboard(ws)
     return {"pending": db.pending, "journal": db.pending_journal, "matches": db.pending_matches,

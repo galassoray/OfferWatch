@@ -93,7 +93,8 @@ def build_app(services: Services) -> gr.Blocks:
     def header(cid):
         guard_on, blocked = services.guard_status()
         name = ws_of(cid).name if cid else None
-        return ui.header_html(ui.HeaderState(name, lock_of(cid), ai_state(), guard_on, len(blocked)))
+        sample = bool(cid) and q.is_practice(ws_of(cid))
+        return ui.header_html(ui.HeaderState(name, lock_of(cid), ai_state(), guard_on, len(blocked), sample))
 
     def lock_banner(cid, where: str):
         lock = lock_of(cid)
@@ -150,15 +151,19 @@ def build_app(services: Services) -> gr.Blocks:
             next_html = ui.banner("danger", "The audit trail failed verification",
                                   f"{d.audit_problem}. Stop and investigate before approving anything.")
         if d.practice:
-            next_html = ui.banner("info", "Practice client: sample data, separate from real clients", items=[
-                "1. Review Queue: open the 7 sample journal entries and approve them (try approving several at "
-                "once). Nothing is posted until you do.",
-                "2. Bank Reconciliation: choose practice_bank_statement.csv and account 1000, then Run matching. "
-                "You will see one-to-one matches, two split matches, an outstanding check and an interest exception.",
-                "3. Approve the matches, then try the trial balance, the PDF workpaper, reversing an entry and "
-                "undoing a match. Everything you do is recorded in the audit trail.",
-                "If the statement is not searchable yet, start the local AI, then Documents > Maintenance > "
-                "Retry indexing."]) + next_html
+            step, what, click = q.practice_step(ws_of(cid))
+            path = ui.tip("The whole practice path (5 steps)",
+                          "1. Approve the 7 sample journal entries in the Review Queue (nothing is posted until you "
+                          "do). 2. On Bank Reconciliation, process practice_bank_statement.csv against 1000 - "
+                          "Operating cash: you will see one-to-one matches, two split matches, an outstanding check "
+                          "and the interest line (if the local AI is running it also drafts an entry for it). "
+                          "3. Approve those proposals. 4. Process the statement again: it now reconciles; download "
+                          "the PDF workpaper. 5. Look at the trial balance and export a backup. Everything you do is "
+                          "recorded in the audit trail. This client holds sample data only and is separate from your "
+                          "real clients.")
+            next_html = (ui.banner("success" if step == 5 else "info",
+                                   f"Try this first (step {step} of 5): {what}", f"Next click: {click}") + path
+                         + next_html)
         title = ui.page_title(d.client_name, "Overview of this client workspace")
         return (title, ui.kpi_grid(cards), next_html, gr.Button(value=nxt[2], visible=True), nxt[3],
                 ui.section("Recent activity") + ui.activity_list(d.recent), gr.Column(visible=False),
@@ -1527,7 +1532,15 @@ def build_app(services: Services) -> gr.Blocks:
                             H('<div class="pla-help">Every journal entry posted after approval, oldest first. '
                               "<b>Read-only</b>: posted entries cannot be edited or deleted. To correct one, open it "
                               "and prepare a reversing entry; it goes through the Review Queue like any other "
-                              "proposal.</div>")
+                              "proposal.</div>"
+                              + ui.tip("How to reverse an entry",
+                                       "Click the entry in the list, then under <b>Reverse this entry</b> pick the "
+                                       "reversal date (after any period lock), enter your name and the reason, and click "
+                                       "<b>Propose reversal</b>. The reversal is a new entry with every debit and credit "
+                                       "swapped, linked to the original; it posts only when a reviewer approves it. It "
+                                       "never edits or deletes the original, and an entry can be reversed only once. For "
+                                       "a partial correction, use <b>Copy into the voucher instead</b> and edit the "
+                                       "amounts before submitting."))
                             with gr.Row(elem_classes="pla-actionrow"):
                                 pj_search = gr.Textbox(label="Search memo, account or entry #", scale=3)
                                 pj_from = gr.DateTime(label="From", include_time=False, type="string", scale=1)
@@ -1586,14 +1599,14 @@ def build_app(services: Services) -> gr.Blocks:
                                                column_widths=q.QUEUE_WIDTHS, visible=False,
                                                label="Click a row to open it. Validation is re-checked now.")
                     with gr.Accordion("Approve several proposals at once", open=False, visible=False) as batch_acc:
-                        H('<div class="pla-help"><b>When to use it:</b> for proposals you have already read, such '
-                          "as a reviewed bulk upload or matches you checked on the reconciliation screen. "
-                          "<b>What it does:</b> approves each ticked proposal under your name, one by one, re-running "
-                          "every check (chart of accounts, balance, period lock, match rules) for each. "
-                          "<b>What it will not do:</b> skip a check, approve anything that fails (those stay pending "
-                          "and are listed with the reason), or reject anything (rejections are one at a time, with a "
-                          "reason). Bulk approval is a convenience, not a lighter review: open a proposal first if "
-                          "you have not read it. The whole batch is recorded in the audit trail.</div>")
+                        H('<div class="pla-help">Each ticked proposal is still re-validated on its own before it is '
+                          "approved under your name; any that fail stay pending and are listed with the reason.</div>"
+                          + ui.tip("When to use it, and what it will not do",
+                                   "Use it for proposals you have already read, such as a reviewed bulk upload or matches "
+                                   "you checked on the reconciliation screen. It never skips a check, never approves "
+                                   "anything that fails, and never rejects (rejections are one at a time, with a reason). "
+                                   "It is a convenience, not a lighter review: open a proposal first if you have not read "
+                                   "it. The whole batch is recorded in the audit trail."))
                         batch_select = gr.CheckboxGroup(choices=[], value=[], label="Pending proposals")
                         with gr.Row():
                             batch_all_btn = gr.Button("Select all shown", size="sm", scale=0, min_width=160)
@@ -1757,18 +1770,29 @@ def build_app(services: Services) -> gr.Blocks:
                         with gr.Tab("Agent activity"):
                             H('<div class="pla-help">Every AI agent run in this workspace, newest first: what it was '
                               "asked, what it read, what it proposed, or why it declined. Agents can only propose; "
-                              "the Review Queue shows what was decided.</div>")
+                              "the Review Queue shows what was decided.</div>"
+                              + ui.tip("How to read a run record",
+                                       "Each row is one run: when, which agent, who started it, what it was asked, the "
+                                       "outcome, the proposals it placed in the Review Queue (each still needs your "
+                                       "approval), and what it read. <b>Declined</b> means a check failed, for example "
+                                       "<i>Weak evidence - declined</i> or <i>Already recorded</i>: nothing was queued, "
+                                       "which is the safe outcome; the last column says why. <b>Failed</b> means the run "
+                                       "could not finish, usually because the local AI was not running."))
                             agent_table = gr.Dataframe(headers=q.AGENT_HEADERS, value=[], interactive=False, wrap=True,
                                                        show_label=False,
                                                        column_widths=["11%", "12%", "9%", "24%", "10%", "10%", "24%"])
                         with gr.Tab("Backup"):
-                            H('<div class="pla-help"><b>Export client backup</b> saves this client in one ZIP file: '
-                              "a consistent copy of its database (every approved entry, proposal, match and the full "
-                              "audit trail), its original documents, its search index and its saved reports, with a "
-                              "checksum for every file. It is saved in the data folder under <code>backups</code>, "
-                              "outside the client's own folder. <b>Copy it off this computer</b> (USB drive or the "
-                              "firm's file server) and keep several. To restore, close the app and drag the ZIP onto "
-                              "<code>restore.bat</code>; see <i>Backup and recovery</i> in the README.</div>")
+                            H('<div class="pla-help"><b>Export client backup</b> saves this client in one ZIP file. '
+                              "<b>Then copy that file off this computer</b> (USB drive or the firm's file server): a "
+                              "backup on the same disk does not survive a lost or broken computer.</div>"
+                              + ui.tip("Where it is saved and what it contains",
+                                       "Saved in the data folder under <code>backups\\&lt;client id&gt;</code> (the exact "
+                                       "path is shown after each export), outside the client's own folder. It contains a "
+                                       "consistent copy of the client's database (every approved entry, proposal, match "
+                                       "and the full audit trail), the original documents, the search index and the saved "
+                                       "reports, with a checksum for every file. To restore: close the app and drag the "
+                                       "ZIP onto <code>restore.bat</code> (see <i>Backup and recovery</i> in the "
+                                       "README)."))
                             with gr.Row():
                                 backup_btn = gr.Button("Export client backup", variant="primary", scale=0,
                                                        min_width=260)
@@ -1816,7 +1840,14 @@ def build_app(services: Services) -> gr.Blocks:
                         with gr.Tab("Trial balance"):
                             H('<div class="pla-help">Read-only, from posted entries. Leave <b>From</b> empty for '
                               "balances <b>as of</b> the end date (the usual trial balance); give both dates for the "
-                              "<b>activity</b> of that period. Accounts with no balance are hidden.</div>")
+                              "<b>activity</b> of that period. Accounts with no balance are hidden.</div>"
+                              + ui.tip("As of vs activity, and what the lock status means",
+                                       "<b>As of</b> a date: each account's cumulative balance from every posted entry up "
+                                       "to that date. <b>Activity</b> for a period: only the movements posted between the "
+                                       "two dates, for example one month's revenue and expenses; balance-sheet accounts "
+                                       "then show their net change, not their balance. <b>Final</b> in the status line "
+                                       "means every date shown is inside the locked period, so no entry can change these "
+                                       "figures; otherwise entries still posted to open dates can change them."))
                             with gr.Row(equal_height=True):
                                 tb_period = gr.Dropdown(q.TB_PERIODS, value="As of today", label="Period", scale=2)
                                 tb_from = gr.DateTime(label="From (optional)", include_time=False, type="string",

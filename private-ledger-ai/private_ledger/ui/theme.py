@@ -104,6 +104,17 @@ CSS = (
 body, .gradio-container { font-size: 15px; }
 footer { display: none !important; }
 
+.pla-pill.sample { background: #f59e0b !important; color: #1f2937 !important; border-color: #f59e0b !important;
+  font-weight: 700; }
+.pla-pill.sample * { color: #1f2937 !important; }
+.pla-pill.sample .dot { background: #1f2937 !important; }
+
+/* ---------- collapsed help ("How this works") ---------- */
+.pla-tip { margin: 4px 0 10px; font-size: 13.5px; color: var(--pla-text-2, inherit); }
+.pla-tip summary { cursor: pointer; font-weight: 600; width: fit-content; }
+.pla-tip summary::marker { color: var(--pla-accent, currentColor); }
+.pla-tip > div { margin: 6px 0 0 18px; line-height: 1.5; max-width: 980px; }
+
 /* ---------- agent results ---------- */
 .pla-draft { border: 1px solid var(--pla-border); border-radius: 10px; padding: 10px 14px; margin: 8px 0;
   background: var(--pla-surface, transparent); }
