@@ -352,13 +352,14 @@ def test_runs_are_selectable_traceable_and_distinct_in_the_activity_log(books, d
 ALLOWED_ACTIONS = {"agent.run", "proposal.queued", "document.uploaded", "document.parsed", "document.indexed",
                    "document.index_deferred", "document.failed", "document.summarized",
                    "month_end.pack_exported", "preparation.exported"}
-UNCHANGED = ("journal_entries", "journal_lines", "bank_matches", "bank_match_groups", "bank_match_voids",
-             "accounts", "period_lock")
+UNCHANGED = ("journal_entries", "journal_lines", "bank_matches", "bank_match_groups", "bank_match_group_items",
+             "bank_match_voids", "accounts", "meta")         # meta holds the period lock and schema version
 
 
 def snapshot(conn):
     tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-    snap = {t: [tuple(r) for r in conn.execute(f"SELECT * FROM {t} ORDER BY rowid")] for t in UNCHANGED if t in tables}
+    assert set(UNCHANGED) <= tables
+    snap = {t: [tuple(r) for r in conn.execute(f"SELECT * FROM {t} ORDER BY rowid")] for t in UNCHANGED}
     snap["proposals"] = {r["id"]: tuple(r) for r in conn.execute("SELECT * FROM proposals")}
     snap["seq"] = conn.execute("SELECT COALESCE(MAX(seq), 0) FROM audit_log").fetchone()[0]
     return snap
