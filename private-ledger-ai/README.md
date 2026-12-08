@@ -423,6 +423,37 @@ as `↳ name (part of run id)`. **Stop** asks the run to end after the current d
 what was already queued stays queued and the summary says it stopped early. A run works on one
 item at a time; start the next run when the first has finished.
 
+### Moving around: links and one-click actions
+
+**Links.** Every reference is a link (underlined, with ↗): proposals, journal entries, accounts,
+documents, bank statements, automated runs. One click opens exactly what it names, in the current
+client: a proposal opens in the Review Queue; a journal entry opens in the Posted journal with its
+lines; an **account** opens the Posted journal filtered to it with the account in bold (from the
+Chart of accounts, the trial balance, a proposal, the close package or a finding); a document opens
+on Documents with its summary, actions and the proposals citing it; a statement opens Bank
+Reconciliation with its latest reconciliation shown (open lines and outstanding items); a run opens
+Agent activity filtered to it. Month-end checklist items link to the exact screen and filter that
+resolves them; "What needs attention" lines, the close package, review orders, judgment notes,
+reconciliation tables, the audit trail and messages ("Proposal #12 added…") link the same way. A
+link left on screen from another client opens nothing and says so.
+
+**One-click actions** (small buttons with +) appear only where the app has already found a specific,
+safe next step. Each one only adds proposals to the Review Queue, through the same checks as any
+draft, says which proposal it added, and is checked again when clicked:
+
+| Where | Action | What it queues |
+|---|---|---|
+| Bank Reconciliation (click an exception), close package, judgment notes | **Draft entry for this line** | one entry recording a statement line missing from the books |
+| Same places | **Draft alternative from history** | up to two alternatives from similar posted entries |
+| Month-end checklist (reconciliation item) | **Draft entries for N missing line(s)** | one entry per missing line of that statement |
+| Month-end checklist (anomaly item) | **Run the anomaly review now** | review notes for the month |
+| Close package (stale reconciliation) | **Process the statement again** | the matches for entries approved since |
+| Review notes about a document | **Draft entries from this document** / **Draft alternative from history** | entries / alternatives for that document |
+| Review notes about duplicate or future-dated entries | **Prepare reversal of journal entry #N** | the reversal (dated after any lock) |
+
+They are hidden when not safe: a line already matched, already drafted or pointing at an existing
+entry; an entry already reversed or with a reversal waiting; a document not yet searchable.
+
 ### Preparing the close
 
 **Home → Prepare the period (one click).** Choose From / To (last month by default), drop the

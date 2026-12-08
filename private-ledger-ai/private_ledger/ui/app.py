@@ -10,6 +10,7 @@ review queue, the period-lock control or the agents' submit functions.
 from __future__ import annotations
 
 import json
+import time
 import os
 import re
 from pathlib import Path
@@ -1323,7 +1324,7 @@ def build_app(services: Services) -> gr.Blocks:
     def navigate(cid, raw, reviewer):
         """Open what a "#nav:" link points at, in THIS client (navigation.resolve), or run a one-click
         action (actions.perform: enqueue only). Returns updates for nav_outputs + recon_clear."""
-        skip = [gr.skip()] * (N_NAV + 15)
+        skip = [gr.skip()] * (N_NAV + 15) + [time.time()]
         if not raw:
             return skip
         if not cid:
@@ -1371,7 +1372,7 @@ def build_app(services: Services) -> gr.Blocks:
             docs = [(x["original_name"], x["id"]) for x in q.list_documents(ws_of(cid)) if x["status"] == "indexed"]
             out[17] = gr.Dropdown(choices=docs, value=d.recon_document)
             out[18] = gr.Dropdown(choices=services.cash_accounts(cid), value=d.recon_account)
-            out[N_NAV:] = list(recon_last(cid, d.recon_document, d.recon_account))
+            out[N_NAV:N_NAV + 15] = list(recon_last(cid, d.recon_document, d.recon_account))
         if d.activity_filter is not None:
             out[19] = d.activity_filter
         out[20] = ui.banner("info", d.message)
@@ -1748,7 +1749,15 @@ def build_app(services: Services) -> gr.Blocks:
         # opens it (navigation.resolve) or runs a one-click action that only queues proposals (actions).
         nav_bus = gr.Textbox(visible="hidden", elem_id="pla-nav-bus", show_label=False, container=False)
         nav_sink = gr.State(None)
+        nav_ts = gr.State(0.0)              # when the last navigation message was written
         nav_msg = H()
+        H(ui.tip("Links and one-click actions",
+                 "Anything underlined with ↗ is a link: a proposal, journal entry, account, document, statement or "
+                 "automated run. One click opens it exactly (the right screen, filter and item). A small button with "
+                 "<b>+</b> is a <b>one-click action</b>: it only adds a proposal to the Review Queue (for example "
+                 "<i>Draft entry for this line</i>), checked like any other, and says which proposal it added; "
+                 "nothing is approved, posted or matched. Actions appear only where the app has already found a "
+                 "safe, specific next step, and are checked again when clicked."))
 
         with gr.Tabs(selected="home") as tabs:
             # ---------------------------------------------------------------- Home
@@ -2027,7 +2036,8 @@ def build_app(services: Services) -> gr.Blocks:
                             H('<div class="pla-help">Every journal entry posted after approval, oldest first. '
                               "<b>Read-only</b>: posted entries cannot be edited or deleted. To correct one, open it "
                               "and prepare a reversing entry; it goes through the Review Queue like any other "
-                              "proposal.</div>"
+                              "proposal. Choose an <b>Account</b> to see only its postings (the account is shown in "
+                              "bold); clicking an account anywhere in the app opens this view for it.</div>"
                               + ui.tip("How to reverse an entry",
                                        "Click the entry in the list, then under <b>Reverse this entry</b> pick the "
                                        "reversal date (after any period lock), enter your name and the reason, and click "
@@ -2782,10 +2792,16 @@ def build_app(services: Services) -> gr.Blocks:
         nav_outputs = [tabs, je_tabs, au_tabs, cl_tabs, status_filter, kind_filter, pid, pj_search, pj_account,
                        pj_entry, pj_head, pj_lines, pj_detail, doc_pick, doc_actions, doc_pick_msg, doc_card,
                        recon_doc, recon_acct, agent_filter, nav_msg, *recon_clear]
-        assert len(nav_outputs) == N_NAV + 15
+        nav_outputs.append(nav_ts)
+        assert len(nav_outputs) == N_NAV + 16
         nav_bus.change(navigate, [client, nav_bus, reviewer], nav_outputs).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs)
         switch.then(lambda: ("", "", None), None, [nav_msg, agent_filter, nav_sink])
+        # A navigation message belongs to the screen it opened: a tab chosen by hand clears it.
+        # Gradio also fires .select when a link switches the tab, so only a message older than a few seconds
+        # (the person has moved on by hand) is cleared.
+        for t in (home_tab, docs_tab, ask_tab, journal_tab, review_tab, recon_tab, close_tab, audit_tab, system_tab):
+            t.select(lambda ts: "" if time.time() - (ts or 0) > 4 else gr.skip(), [nav_ts], [nav_msg], queue=False)
 
         demo.load(lambda: (system_html(), gr.Dropdown(choices=client_choices(), value=None), *home(None)), None,
                   [sys_box, client, *home_outputs])
