@@ -51,7 +51,7 @@ def test_month_end_pack_carries_the_close_package_and_changes_nothing(processed,
     assert any("1 already have a drafted entry waiting" in a for a in pkg.next_actions)
     assert not any("unexplained difference" in a for a in pkg.next_actions)
     assert pkg.next_actions[0].startswith("Step 1. Review Queue: approve or reject the 1 entry with strong "
-                                          f"citations (#{first.entry_proposal_ids[0]})")
+                                          f"citations (proposal #{first.entry_proposal_ids[0]})")
     assert pkg.next_actions[-1].startswith(f"Step {len(pkg.next_actions)}. Then download this package again")
     text = pack.export.saved.read_text(encoding="utf-8-sig")
     for section in ("5. Open items", "6. Cash position (2026-03-01 to 2026-03-31, posted entries only)",

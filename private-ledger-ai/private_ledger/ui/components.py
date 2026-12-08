@@ -106,13 +106,14 @@ def banner(kind: str, title: str, body: str = "", items: list[str] | None = None
 
     ``title``/``body``/``items`` are escaped; pass ``raw_body=True`` only for HTML built here.
     """
+    from private_ledger.navigation import linkify   # references in messages ("proposal #12") become links
     kind = kind if kind in KINDS else "info"
     parts = [f'<div class="pla-banner {kind}" role="{"alert" if kind == "danger" else "status"}">',
              f'<span class="t">{esc(title)}</span>']
     if body:
-        parts.append(f'<div class="body">{body if raw_body else esc(body)}</div>')
+        parts.append(f'<div class="body">{body if raw_body else linkify(body)}</div>')
     if items:
-        parts.append("<ul>" + "".join(f"<li>{esc(i)}</li>" for i in items) + "</ul>")
+        parts.append("<ul>" + "".join(f"<li>{linkify(i)}</li>" for i in items) + "</ul>")
     parts.append("</div>")
     return "".join(parts)
 
@@ -189,8 +190,9 @@ def activity_list(events: list[tuple[str, str, str]]) -> str:
     """events: (iso time, actor, plain-language description)."""
     if not events:
         return empty_state("No activity yet", "Actions in this workspace will appear here.")
+    from private_ledger.navigation import linkify
     rows = "".join(f'<li><span class="when">{esc(fmt_ts(t))}</span><span class="who">{esc(actor_label(a))}</span>'
-                   f"<span>{esc(d)}</span></li>" for t, a, d in events)
+                   f"<span>{linkify(d)}</span></li>" for t, a, d in events)
     return f'<ul class="pla-activity">{rows}</ul>'
 
 
@@ -328,9 +330,13 @@ def recon_summary_html(title: str, counts: str, rows: list[tuple[str, str, bool]
             f'<span class="t">{esc(status_text)}</span></div></div>')
 
 
-def close_package_html(pkg) -> str:
+def close_package_html(pkg, accounts=frozenset(), documents: dict | None = None) -> str:
     """On-screen close package: headline, open-item cards, suggested next actions, cash position.
-    Every value is escaped; ``pkg`` is a reports.close_package.ClosePackage."""
+    Every value is escaped; every reference is a link; where a blocker has a safe one-click fix (draft
+    the missing line, process a stale statement again) it is offered. ``pkg`` is a
+    reports.close_package.ClosePackage."""
+    from private_ledger import navigation as nav
+    lk = lambda t: nav.linkify(t, accounts=accounts, documents=documents or {})  # noqa: E731
     o = pkg.open_items
     waiting = sum(o.waiting.values())
     drafted = sum(1 for u in o.unmatched if u.get("drafted"))
@@ -340,35 +346,57 @@ def close_package_html(pkg) -> str:
              kpi("Statement lines not in the books", str(len(o.unmatched)),
                  f"{drafted} with a drafted entry waiting" if drafted else "after matching"),
              kpi("Reversals waiting", str(len(o.pending_reversals)), "corrections to approve or reject")]
-    acts = "".join(f"<li>{esc(a.split('. ', 1)[1] if a.startswith('Step ') else a)}</li>" for a in pkg.next_actions)
+    acts = "".join(f"<li>{lk(a.split('. ', 1)[1] if a.startswith('Step ') else a)}</li>" for a in pkg.next_actions)
     blockers = getattr(pkg, "blockers", [])
     others = getattr(pkg, "other_blockers", [])
-    blist = "".join(f"<li><b>#{b['proposal_id']}</b> {esc(b['what'])}" + (f" ({esc(b['amount'])})" if b["amount"] else "")
+    blist = "".join(f"<li><b>{nav.a(nav.proposal(b['proposal_id']), '#' + str(b['proposal_id']))}</b> "
+                    f"{lk(b['what'])}" + (f" ({esc(b['amount'])})" if b["amount"] else "")
                     + f" · <i>{esc(b['why'])}</i><br><span class='pla-impact'>If approved: {esc(b['impact'])}</span></li>"
-                    for b in blockers[:25]) + "".join(f"<li><b>Not a proposal:</b> {esc(x)}</li>" for x in others)
+                    for b in blockers[:25]) + "".join(f"<li><b>Not a proposal:</b> {lk(x)}</li>" for x in others)
+    fixes = []
+    for u in o.unmatched:
+        if u.get("drafted") or u.get("category") != "not_in_books" or not u.get("has_source") or not u.get("document_id"):
+            continue
+        fixes.append(f"<li>Statement line {esc(u['date'])} {esc(u['description'])} {esc(u['amount'])} "
+                     f"({nav.a(nav.recon(u['document_id'], u['account']), 'account ' + u['account'])}) is not in the "
+                     f"books: {nav.act(f'act:draft_line:{u["document_id"]}:{u["account"]}:{u["line_ref"]}', 'Draft entry for this line')}</li>")
+    for c in pkg.cash:
+        if c.stale and c.document_id:
+            fixes.append(f"<li>Account {nav.a(nav.recon(c.document_id, c.account), c.account)}: entries were posted "
+                         f"after its statement was processed: "
+                         f"{nav.act(f'act:process:{c.document_id}:{c.account}', 'Process the statement again')}</li>")
     nice = getattr(pkg, "nice", [])
     aging_rows = "".join(
         f"<tr><td>{esc(a['category'].split(' (')[0])}</td>" + "".join(
             f"<td class='n'>{a[b]}</td>" for b in ('0-7 days', '8-30 days', '31-60 days', '61+ days'))
         + f"<td class='n'>{money(a['amount_cents'])}</td></tr>" for a in getattr(pkg, "aging", []))
     extra = ""
+    if fixes:
+        extra += ("<div class='pla-section'>Fix in one click (each queues proposals for review; nothing is posted)"
+                  f"</div><ul>{''.join(fixes)}</ul>")
     if blockers or others:
         extra += (f"<details class='pla-tip' open><summary>Blockers: decide these before the period closes "
                   f"({len(blockers) + len(others)})</summary><ol>{blist}</ol></details>")
     if nice:
         extra += (f"<details class='pla-tip'><summary>Nice to have ({len(nice)}): the period can close without them"
-                  "</summary><ol>" + "".join(f"<li><b>#{n['proposal_id']}</b> {esc(n['what'])} · <i>{esc(n['why'])}</i>"
-                                              "</li>" for n in nice[:25]) + "</ol></details>")
+                  "</summary><ol>" + "".join(f"<li><b>{nav.a(nav.proposal(n['proposal_id']), '#' + str(n['proposal_id']))}"
+                                              f"</b> {lk(n['what'])} · <i>{esc(n['why'])}</i></li>"
+                                              for n in nice[:25]) + "</ol></details>")
     if aging_rows:
         extra += ("<div class='pla-section'>Aging of open items (days outstanding)</div><table class='pla-cash'>"
                   "<thead><tr><th>Open item</th><th>0-7</th><th>8-30</th><th>31-60</th><th>61+</th><th>Amount</th>"
                   f"</tr></thead><tbody>{aging_rows}</tbody></table>")
-    rows = "".join(
-        f"<tr><td>{esc(c.account)} {esc(c.name)}</td><td class='n'>{money(c.opening_cents)}</td>"
-        f"<td class='n'>{money(c.in_cents)}</td><td class='n'>{money(c.out_cents)}</td>"
-        f"<td class='n'><b>{money(c.closing_cents)}</b></td><td class='n'>{money(c.statement_closing_cents)}</td>"
-        f"<td class='n'>{'re-run' if c.stale else '—' if c.unexplained_cents is None else money(c.unexplained_cents)}</td>"
-        f"<td class='n'>{c.pending_count or ''}</td></tr>" for c in pkg.cash)
+    def cash_row(c) -> str:
+        statement = (nav.a(nav.recon(c.document_id, c.account), money(c.statement_closing_cents))
+                     if c.document_id and c.statement_closing_cents is not None else money(c.statement_closing_cents))
+        unexplained = "re-run" if c.stale else "—" if c.unexplained_cents is None else money(c.unexplained_cents)
+        return (f"<tr><td>{nav.a(nav.account(c.account), c.account + ' ' + c.name)}</td>"
+                f"<td class='n'>{money(c.opening_cents)}</td><td class='n'>{money(c.in_cents)}</td>"
+                f"<td class='n'>{money(c.out_cents)}</td><td class='n'><b>{money(c.closing_cents)}</b></td>"
+                f"<td class='n'>{statement}</td><td class='n'>{unexplained}</td>"
+                f"<td class='n'>{c.pending_count or ''}</td></tr>")
+
+    rows = "".join(cash_row(c) for c in pkg.cash)
     table = ("<table class='pla-cash'><thead><tr><th>Cash account</th><th>Opening</th><th>Money in</th><th>Money out"
              "</th><th>Closing (books)</th><th>Statement</th><th>Unexplained</th><th>Waiting</th></tr></thead>"
              f"<tbody>{rows}</tbody></table>") if pkg.cash else "<div class='pla-help'>No cash account.</div>"
@@ -382,8 +410,11 @@ def close_package_html(pkg) -> str:
             "proposals for the account that are not in any balance until approved.</div></div>")
 
 
-def attention_card(high: int, lines: list[str], last_run: str = "", readiness=None, period=("", "")) -> str:
-    """Home: what needs attention now. ``lines`` and ``last_run`` are escaped."""
+def attention_card(high: int, lines: list[str], last_run: str = "", readiness=None, period=("", ""),
+                   links: list | None = None, run_id: str = "") -> str:
+    """Home: what needs attention now. Each line opens where it is resolved (``links``); the latest run
+    opens its activity. All text is escaped."""
+    from private_ledger import navigation as nav
     head = ""
     if readiness is not None and (lines or last_run):
         head = readiness_html(readiness).replace("Close readiness:", f"Close readiness ({period[0]} to {period[1]}):"
@@ -391,10 +422,13 @@ def attention_card(high: int, lines: list[str], last_run: str = "", readiness=No
     if not lines and not last_run:
         return ('<div class="pla-attn ok"><div class="t">What needs attention</div><div>Nothing urgent: no '
                 "high-priority items, statements reconciled or not yet processed.</div></div>")
-    body = "".join(f"<li>{esc(x)}</li>" for x in lines) or "<li>Nothing urgent.</li>"
-    run = (f'<div class="run">Latest automated run: {esc(last_run)}</div>' if last_run else "")
-    title = f"What needs attention · {plural(high, 'high-priority item')}" if high else "What needs attention"
-    return (f'<div class="pla-attn{" hot" if high else ""}"><div class="t">{esc(title)}</div>{head}<ul>{body}</ul>'
+    links = links or [None] * len(lines)
+    body = "".join(f"<li>{nav.a(t, x) if t else esc(x)}</li>" for x, t in zip(lines, links)) or "<li>Nothing urgent.</li>"
+    run = (f'<div class="run">Latest automated run '
+           + (nav.a(nav.run(run_id), run_id) if run_id else "") + f": {esc(last_run)}</div>" if last_run else "")
+    title = (nav.a(nav.queue("high"), f"What needs attention · {plural(high, 'high-priority item')}") if high
+             else esc("What needs attention"))
+    return (f'<div class="pla-attn{" hot" if high else ""}"><div class="t">{title}</div>{head}<ul>{body}</ul>'
             f'{run}</div>')
 
 

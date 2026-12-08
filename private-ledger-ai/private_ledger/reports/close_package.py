@@ -44,6 +44,7 @@ class CashPosition:
     outstanding_cents: int = 0                     # in the books, not yet on the statement (latest reconciliation)
     unrecorded_cents: int = 0                      # on the statement, not yet in the books (open lines)
     stale: bool = False                            # entries were posted to the account after the reconciliation
+    document_id: int | None = None                 # the statement of the latest reconciliation
 
     @property
     def difference_cents(self) -> int | None:
@@ -143,7 +144,8 @@ def cash_positions(conn, start: str, end: str) -> list[CashPosition]:
         stale = bool(run) and bool(posted) and posted > str(run.get("_ts") or "")
         out.append(CashPosition(code, name, act["opening"], act["debits"], act["credits"],
                                 act["opening"] + act["debits"] - act["credits"],
-                                run.get("statement_closing_cents"), count, net, outstanding, unrecorded, stale))
+                                run.get("statement_closing_cents"), count, net, outstanding, unrecorded, stale,
+                                run.get("document_id")))
     return out
 
 
@@ -164,12 +166,14 @@ def open_items(ws: Workspace, start: str, end: str, priority: list) -> OpenItems
             for o in run.get("outstanding") or []:
                 items.outstanding.append({"account": acct, "date": o.get("date", ""), "amount": o.get("amount", ""),
                                           "description": o.get("description") or o.get("memo", ""),
-                                          "entry_id": o.get("entry_id")})
+                                          "entry_id": o.get("journal_entry_id") or o.get("entry_id")})
             for e in month_end.open_lines(conn, run):
                 items.unmatched.append({"account": acct, "document": e.get("document", ""), "date": e.get("date", ""),
                                         "description": e.get("description", ""), "amount": e.get("amount", ""),
                                         "category": e.get("category", ""),
-                                        "explanation": e.get("explanation") or e.get("reason", "")})
+                                        "explanation": e.get("explanation") or e.get("reason", ""),
+                                        "document_id": e.get("document_id") or run.get("document_id"),
+                                        "line_ref": e.get("line_ref", ""), "has_source": bool(e.get("chunk_id"))})
         pending = [(r["id"], json.loads(r["payload"])) for r in conn.execute(
             "SELECT id, payload FROM proposals WHERE kind = 'journal_entry' AND status = 'pending'")]
         for u in items.unmatched:
@@ -253,7 +257,8 @@ def tier(p, start: str, end: str) -> tuple[str, str]:
 
 def _ids(items, n: int = 6) -> str:
     ids = [f"#{p.proposal_id}" for p in items]
-    return ", ".join(ids[:n]) + (f" and {len(ids) - n} more" if len(ids) > n else "")
+    return (f"proposal{'s' if len(ids) > 1 else ''} " + ", ".join(ids[:n])
+            + (f" and {len(ids) - n} more" if len(ids) > n else ""))
 
 
 def next_actions(pkg: ClosePackage) -> list[str]:

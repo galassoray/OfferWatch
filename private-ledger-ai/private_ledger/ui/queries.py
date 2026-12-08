@@ -598,35 +598,44 @@ class Attention:
     first_high: int | None = None
     last_run: str = ""                                   # latest automated run: "when · what"
     readiness: object = None                             # reports.close_package.Readiness for `period`
+    links: list = field(default_factory=list)            # navigation target for each line (or None)
+    run_id: str = ""
     period: tuple[str, str] = ("", "")
 
 
 def attention(ws: Workspace) -> Attention:
     """"What needs attention" for the Home screen, recomputed from the books, the queue and the latest
-    automated run every time it is shown (read-only)."""
+    automated run every time it is shown (read-only). Each line has a navigation target
+    (``links``, parallel to ``lines``) that opens exactly where it is resolved."""
+    from private_ledger import navigation as nav
     from private_ledger.controls.priority import GROUPS
     from private_ledger.reports import close_package
     items = priority_items(ws)
     high = [p for p in items if p.high]
     a = Attention(high=len(high), first_high=high[0].proposal_id if high else None)
+
+    def add(text: str, target: str | None):
+        a.lines.append(text)
+        a.links.append(target)
+
     by_group: dict[int, int] = {}
     for p in high:
         by_group[p.group] = by_group.get(p.group, 0) + 1
     for g in sorted(by_group):
         if g <= 4:
-            a.lines.append(f"{by_group[g]} × {GROUPS[g].lower()}")
+            add(f"{by_group[g]} × {GROUPS[g].lower()}", nav.queue("high"))
     judged = sum(1 for p in items if any(s.startswith("needs your judgment") for s in p.signals))
     if judged:
-        a.lines.append(f"{judged} item(s) need your judgment: automation proposed no entry for them (review notes "
-                       "say what is missing and what to check)")
+        add(f"{judged} item(s) need your judgment: automation proposed no entry for them (review notes say what is "
+            "missing and what to check)", nav.queue("high"))
     blocks = sum(p.blocks_reconciliation for p in items)
     if blocks:
-        a.lines.append(f"{blocks} entr{'y' if blocks == 1 else 'ies'} holding up a bank reconciliation (approve, then "
-                       "process the statement again)")
+        add(f"{blocks} entr{'y' if blocks == 1 else 'ies'} holding up a bank reconciliation (approve, then process the "
+            "statement again)", nav.queue("high"))
     large = sum(1 for p in items if p.kind == "journal_entry" and p.signals and any(
         s.startswith("a large amount") for s in p.signals))
     if large:
-        a.lines.append(f"{large} large entr{'y' if large == 1 else 'ies'} (5,000.00 or more)")
+        add(f"{large} large entr{'y' if large == 1 else 'ies'} (5,000.00 or more)", nav.queue("entries"))
     conn = ws.connect()
     try:
         row = conn.execute("SELECT ts, target, details FROM audit_log WHERE action = 'agent.run' AND "
@@ -641,18 +650,22 @@ def attention(ws: Workspace) -> Attention:
     pkg = close_package.build_package(ws, start, end, items)
     a.readiness = pkg.readiness
     if pkg.open_items.unmatched:
-        a.lines.append(f"{len(pkg.open_items.unmatched)} statement line(s) not in the books "
-                       f"({start} to {end})")
+        u = pkg.open_items.unmatched[0]
+        add(f"{len(pkg.open_items.unmatched)} statement line(s) not in the books ({start} to {end})",
+            nav.recon(u["document_id"], u["account"]) if u.get("document_id") else nav.screen("recon"))
     for c in pkg.cash:
+        target = nav.recon(c.document_id, c.account) if c.document_id else nav.screen("recon")
         if c.stale:
-            a.lines.append(f"Account {c.account}: entries posted since its statement was processed; process it again")
+            add(f"Account {c.account}: entries posted since its statement was processed; process it again", target)
         elif c.unexplained_cents:
-            a.lines.append(f"Account {c.account}: unexplained difference of {money(c.unexplained_cents)}")
+            add(f"Account {c.account}: unexplained difference of {money(c.unexplained_cents)}", target)
     for code in pkg.open_items.unreconciled:
-        a.lines.append(f"Account {code}: postings in {start} to {end} but no statement reconciled")
-    a.lines += [g[0].upper() + g[1:] for g in pkg.coverage]
+        add(f"Account {code}: postings in {start} to {end} but no statement reconciled", nav.screen("recon"))
+    for g in pkg.coverage:
+        add(g[0].upper() + g[1:], nav.screen("recon"))
     if row:
         d = latest
         if d.get("batch_kind", row["target"].partition(":")[2]) == row["target"].partition(":")[2]:
             a.last_run = f"{fmt_ts(row['ts'])} · {(d.get('message') or '')[:300]}"
+            a.run_id = str(d.get("batch_id") or "")
     return a

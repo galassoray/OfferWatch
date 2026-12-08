@@ -109,6 +109,21 @@ footer { display: none !important; }
 .pla-pill.sample * { color: #1f2937 !important; }
 .pla-pill.sample .dot { background: #1f2937 !important; }
 
+/* ---------- navigation links and one-click actions (one look everywhere, light and dark) ---------- */
+a.pla-link, a[href^="#nav:"]:not(.pla-act):not([href^="#nav:act:"]) {
+  color: var(--pla-brand) !important; text-decoration: underline dotted; text-underline-offset: 3px;
+  cursor: pointer; font-weight: 500; }
+a.pla-link:hover, a[href^="#nav:"]:not(.pla-act):not([href^="#nav:act:"]):hover { text-decoration: underline solid; }
+a.pla-link::after, a[href^="#nav:"]:not(.pla-act):not([href^="#nav:act:"])::after {
+  content: "\2197"; font-size: 0.75em; margin-left: 2px; opacity: .65; }
+a.pla-act, a[href^="#nav:act:"] { display: inline-block; padding: 2px 10px; margin: 2px 4px 2px 0; border-radius: 6px;
+  border: 1px solid var(--pla-brand); color: var(--pla-brand) !important; background: var(--pla-brand-soft);
+  font-weight: 600; font-size: 13px; text-decoration: none !important; cursor: pointer; white-space: nowrap; }
+a.pla-act::before, a[href^="#nav:act:"]::before { content: "+ "; }
+a.pla-act:hover, a[href^="#nav:act:"]:hover { background: var(--pla-brand); color: var(--pla-brand-ink) !important; }
+a.pla-act-busy { opacity: .55; pointer-events: none; }
+#pla-nav-bus { display: none !important; }
+
 /* ---------- collapsed help ("How this works") ---------- */
 .pla-tip { margin: 4px 0 10px; font-size: 13.5px; color: var(--pla-text-2, inherit); }
 .pla-tip summary { cursor: pointer; font-weight: 600; width: fit-content; }
@@ -265,6 +280,25 @@ HEAD_JS = """
   const saved = localStorage.getItem('pla-theme');
   if (saved === 'dark') document.body.classList.add('dark');
   if (saved === 'light') document.body.classList.remove('dark');
+  // Navigation: every link whose href starts with "#nav:" (in HTML, tables and proposal details) is
+  // handed to the app through one hidden field; the app opens the target (private_ledger/navigation.py)
+  // or runs a one-click action that only queues proposals (private_ledger/actions.py).
+  if (window.__plaNav) return;
+  window.__plaNav = true;
+  document.addEventListener('click', (ev) => {
+    const a = ev.target.closest && ev.target.closest('a[href^="#nav:"]');
+    if (!a) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const box = document.querySelector('#pla-nav-bus textarea, #pla-nav-bus input');
+    if (!box) return;
+    const target = decodeURIComponent(a.getAttribute('href').slice(5));
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), 'value').set;
+    setter.call(box, target + '|' + Date.now());
+    box.dispatchEvent(new Event('input', {bubbles: true}));
+    if (target.startsWith('act:')) { a.classList.add('pla-act-busy'); setTimeout(() => a.classList.remove('pla-act-busy'), 4000); }
+    else window.scrollTo({top: 0, behavior: 'smooth'});
+  }, true);
 }
 """
 

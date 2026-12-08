@@ -157,7 +157,7 @@ def test_journal_entry_summary_is_plain_language(ws):
 
     md = proposal_summary_md(_row(conn, pid), CHART, None, live_validation(ws, _row(conn, pid)))
     for text in ("Journal entry · pending", "AI agent **journal-drafter**", "Passes every check as of now",
-                 "| 6100 | Bank and merchant fees | 25.00 |", "| **Total** | | **25.00** | **25.00** | balanced |",
+                 "| [6100](#nav:account:6100) | Bank and merchant fees | 25.00 |", "| **Total** | | **25.00** | **25.00** | balanced |",
                  "#### Why", "Statement shows a 25.00 fee.", "📄 march.pdf, p. 2: \"Service fee 25.00\""):
         assert text in md, text
     assert "{" not in md and "\"lines\"" not in md
@@ -194,8 +194,8 @@ def test_bank_match_summary_shows_both_sides(settings, tmp_path):
         "JOIN journal_entries e ON e.id = l.entry_id WHERE l.id = ?", (line_id,)).fetchone())
     md = proposal_summary_md(row, CHART, ledger_line)
     for text in ("Bank match · pending", "| Date | 2026-03-28 | 2026-03-28 |", "Monthly service fee",
-                 "March bank service fee (journal entry 3, line 2)", "-25.00 (money out) | Credit 25.00",
-                 "does not create or change any journal entry", "📒 Ledger: journal entry 3", "📄 bank.csv, row 5"):
+                 "March bank service fee ([journal entry 3](#nav:entry:3), line 2)", "-25.00 (money out) | Credit 25.00",
+                 "does not create or change any journal entry", "📒 Ledger: [journal entry \\#3](#nav:entry:3)", "📄 bank.csv, row 5"):
         assert text in md, text
     assert "{" not in md
 

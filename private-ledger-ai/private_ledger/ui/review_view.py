@@ -9,12 +9,24 @@ from __future__ import annotations
 import json
 from decimal import Decimal, InvalidOperation
 
+from private_ledger import navigation as nav
 from private_ledger.entries.common import describe_errors
 
 
 def _cell(value) -> str:
     text = "" if value is None else str(value)
     return text.replace("\\", "\\\\").replace("|", "\\|").replace("\n", " ").replace("<", "&lt;").strip()
+
+
+def _entry(n, label: str | None = None) -> str:
+    try:
+        return nav.md(nav.entry(int(n)), label or f"journal entry #{int(n)}")
+    except (TypeError, ValueError):
+        return _cell(n)
+
+
+def _account(code: str, label: str | None = None) -> str:
+    return nav.md(nav.account(code), label or code) if code else ""
 
 
 def _amount(text) -> Decimal | None:
@@ -58,7 +70,8 @@ def _journal_table(payload: dict, chart: dict) -> list[str]:
         dr, cr = _amount(ln.get("debit")) if ln.get("debit") else None, _amount(ln.get("credit")) if ln.get("credit") else None
         total_dr += dr or 0
         total_cr += cr or 0
-        out.append(f"| {_cell(code)} | {_cell(name)} | {_money(dr) if dr is not None else _cell(ln.get('debit'))} | "
+        out.append(f"| {_account(code) if acct else _cell(code)} | {_cell(name)} | "
+                   f"{_money(dr) if dr is not None else _cell(ln.get('debit'))} | "
                    f"{_money(cr) if cr is not None else _cell(ln.get('credit'))} | {_cell(ln.get('memo'))} |")
     balanced = "balanced" if total_dr == total_cr and total_dr > 0 else f"**not balanced** (difference {_money(abs(total_dr - total_cr))})"
     out.append(f"| **Total** | | **{_money(total_dr)}** | **{_money(total_cr)}** | {balanced} |")
@@ -74,7 +87,8 @@ def _match_table(payload: dict, ledger_line: dict | None, chart: dict) -> list[s
     if ledger_line:
         side = "Credit" if ledger_line["credit_cents"] else "Debit"
         cents = ledger_line["credit_cents"] or ledger_line["debit_cents"]
-        ledger = (ledger_line["entry_date"], f"{_cell(ledger_line['memo'])} (journal entry {ledger_line['entry_id']}, "
+        ledger = (ledger_line["entry_date"], f"{_cell(ledger_line['memo'])} ("
+                                              f"{_entry(ledger_line['entry_id'], 'journal entry ' + str(ledger_line['entry_id']))}, "
                                               f"line {ledger_line['line_no']})", f"{side} {_money(Decimal(cents) / 100)}")
     else:
         ledger = ("", "⚠️ ledger line not found", "")
@@ -82,7 +96,7 @@ def _match_table(payload: dict, ledger_line: dict | None, chart: dict) -> list[s
         "| | Bank statement | Ledger |", "|---|---|---|",
         f"| Date | {_cell(bank.get('date'))} | {_cell(ledger[0])} |",
         f"| Description | {_cell(bank.get('description'))} | {ledger[1]} |",
-        f"| Account | | {_cell(account)} {_cell(acct_name)} |",
+        f"| Account | | {_account(account) if acct_name else _cell(account)} {_cell(acct_name)} |",
         f"| Amount | {_money(amt) if amt is not None else _cell(bank.get('amount'))}{direction} | {ledger[2]} |",
         f"| Where | {_cell(bank.get('line_ref'))} | |",
         "",
@@ -95,7 +109,7 @@ def _group_table(payload: dict, lines: list[dict], chart: dict) -> list[str]:
     banks = [b for b in payload.get("bank_lines") or [] if isinstance(b, dict)]
     account = str(payload.get("account", ""))
     acct_name = chart[account].name if account in chart else ""
-    out = [f"Cash account **{_cell(account)} {_cell(acct_name)}**", "",
+    out = [f"Cash account **{_account(account) if acct_name else _cell(account)} {_cell(acct_name)}**", "",
            "| Side | Date | Description | Amount |", "|---|---|---|--:|"]
     bank_total = Decimal(0)
     for b in banks:
@@ -107,7 +121,8 @@ def _group_table(payload: dict, lines: list[dict], chart: dict) -> list[str]:
     for ln in lines:
         signed = Decimal(ln["debit_cents"] - ln["credit_cents"]) / 100
         ledger_total += signed
-        out.append(f"| Ledger (entry {ln['entry_id']}, line {ln['line_no']}) | {_cell(ln['entry_date'])} | "
+        out.append(f"| Ledger ({_entry(ln['entry_id'], 'entry ' + str(ln['entry_id']))}, line {ln['line_no']}) | "
+                   f"{_cell(ln['entry_date'])} | "
                    f"{_cell(ln['memo'])} | {_money(signed)} |")
     if len(lines) < len(payload.get("journal_line_ids") or []):
         out.append("| Ledger | | ⚠️ a cited ledger line was not found | |")
@@ -129,7 +144,7 @@ def _unmatch_block(payload: dict, match: dict | None) -> list[str]:
     for x in match["statement"]:
         out.append(f"| {_cell(x['description']) or _cell(x['line_ref'])} | {_cell(x['date'])} | "
                    f"{_money(Decimal(x['amount_cents']) / 100)} |")
-    out += ["", "Journal entries in the match: " + ", ".join(f"#{e}" for e in match["entries"]),
+    out += ["", "Journal entries in the match: " + ", ".join(_entry(e, f"#{e}") for e in match["entries"]),
             "", f"**Reason given:** {_cell(payload.get('reason'))}", "",
             "Approving marks the match as undone: its lines become open for matching again. **The match itself "
             "is not deleted**; it stays in the history with this reason and your name. No journal entry changes."]
@@ -138,16 +153,21 @@ def _unmatch_block(payload: dict, match: dict | None) -> list[str]:
     return out
 
 
-def _citations(citations: list) -> list[str]:
+def _citations(citations: list, documents: dict | None = None, accounts=frozenset()) -> list[str]:
+    documents = documents or {}
+
+    def doc(name) -> str:
+        return nav.md(nav.document(documents[name]), name) if name in documents else _cell(name)
+
     out = []
     for c in citations or []:
         if not isinstance(c, dict):
             continue
         if c.get("type") == "reversal_of":
-            out.append(f"- ↩ Reverses journal entry #{_cell(c.get('journal_entry_id'))} ({_cell(c.get('entry_date'))}, "
+            out.append(f"- ↩ Reverses {_entry(c.get('journal_entry_id'))} ({_cell(c.get('entry_date'))}, "
                        f"\"{_cell(c.get('memo'))}\", {_cell(c.get('amount'))})")
         elif c.get("type") == "assembly":
-            docs = ", ".join(_cell(d) for d in c.get("documents") or [])
+            docs = ", ".join(doc(d) for d in c.get("documents") or [])
             out.append(f"- 🧩 Assembled from {len(c.get('documents') or [])} documents: {docs}")
             if c.get("grouped_because"):
                 out.append(f"  - **Why these documents were grouped** (checked in code): "
@@ -155,14 +175,16 @@ def _citations(citations: list) -> list[str]:
             elif c.get("shared_amounts"):
                 out.append(f"  - Amount in every document: {_cell((c.get('shared_amounts') or [''])[0])}")
             for ctx in (c.get("context") or [])[:3]:
-                out.append(f"  - Already in the books (read-only context): {_cell(ctx)}")
+                out.append("  - Already in the books (read-only context): "
+                           + nav.linkify(str(ctx).replace("pending proposal", "proposal"), markdown=True))
         elif c.get("type") in ("match", "evidence"):
             continue                      # shown in their own sections
         elif c.get("type") == "ledger":
-            out.append(f"- 📒 Ledger: journal entry {_cell(c.get('journal_entry_id'))}, {_cell(c.get('entry_date'))}, "
+            out.append(f"- 📒 Ledger: {_entry(c.get('journal_entry_id'))}, {_cell(c.get('entry_date'))}, "
                        f"\"{_cell(c.get('memo'))}\", {_cell(c.get('amount'))}")
         else:
-            where = ", ".join(x for x in (_cell(c.get("document")), _cell(c.get("locator"))) if x)
+            where = ", ".join(x for x in (doc(c.get("document")) if c.get("document") else "", _cell(c.get("locator")))
+                              if x)
             excerpt = _cell(c.get("excerpt"))[:240]
             out.append(f"- 📄 {where or 'document'}" + (f": \"{excerpt}\"" if excerpt else ""))
     return out
@@ -186,7 +208,7 @@ def proposal_summary_md(row: dict, chart: dict, ledger_line: dict | None = None,
     reversed_entry = next((c for c in json.loads(row.get("citations") or "[]")
                            if isinstance(c, dict) and c.get("type") == "reversal_of"), None)
     if reversed_entry:
-        parts += [f"> ↩ **Reversal of journal entry #{_cell(reversed_entry.get('journal_entry_id'))}** "
+        parts += [f"> ↩ **Reversal of {_entry(reversed_entry.get('journal_entry_id'))}** "
                   f"({_cell(reversed_entry.get('entry_date'))}, \"{_cell(reversed_entry.get('memo'))}\", "
                   f"{_cell(reversed_entry.get('amount'))}). Approving posts the opposite entry; the original entry "
                   "stays exactly as it is. An entry can be reversed only once.", ""]
@@ -196,14 +218,24 @@ def proposal_summary_md(row: dict, chart: dict, ledger_line: dict | None = None,
         parts += ["#### The split match", *_group_table(payload, context.get("ledger_lines") or [], chart)]
     elif row["kind"] == "review_note":
         sev = {"high": "🔴 High", "medium": "🟡 Medium", "low": "⚪ Low"}.get(payload.get("severity"), "?")
-        refs = ", ".join(f"#{e}" for e in payload.get("entry_ids") or [])
-        parts += ["#### The finding", f"**{_cell(payload.get('title'))}** · severity {sev}"
+        refs = ", ".join(_entry(e, f"#{e}") for e in payload.get("entry_ids") or [] if isinstance(e, int))
+        by_id = {v: k for k, v in (context.get("documents") or {}).items()}
+        docs = ", ".join(nav.md(nav.document(d), by_id[d]) for d in payload.get("document_ids") or []
+                         if isinstance(d, int) and d in by_id)
+        link = lambda t: nav.linkify(t, markdown=True, accounts=context.get("accounts") or frozenset(),  # noqa: E731
+                                     documents=context.get("documents") or {})
+        parts += ["#### The finding", f"**{link(payload.get('title'))}** · severity {sev}"
                   + (f" · period {_cell(payload.get('period'))}" if payload.get("period") else ""), "",
-                  f"> {_cell(payload.get('finding'))}", ""]
+                  f"> {link(payload.get('finding'))}", ""]
         if refs:
-            parts.append(f"Journal entries concerned: {refs} (open them under Journal Entries → Posted journal).")
+            parts.append(f"Journal entries concerned: {refs}.")
+        if docs:
+            parts.append(f"Documents concerned: {docs}.")
         if payload.get("suggested_action"):
-            parts.append(f"**Suggested action:** {_cell(payload.get('suggested_action'))}")
+            parts.append(f"**Suggested action:** {link(payload.get('suggested_action'))}")
+        if context.get("actions"):
+            parts += ["", "**One click** (queues a proposal for review; nothing is posted): "
+                      + " ".join(nav.md(t, label) for label, t in context["actions"])]
         parts += ["", "**Approve = acknowledge** (you reviewed it); **Reject = dismiss** (not an issue). Either way "
                   "the books do not change: any correction is a separate proposal with its own approval."]
     elif row["kind"] == "bank_unmatch":
@@ -217,14 +249,16 @@ def proposal_summary_md(row: dict, chart: dict, ledger_line: dict | None = None,
         if what:
             parts += ["", f"**If you approve:** {_cell(what)}"]
     if (row.get("rationale") or "").strip():
-        parts += ["", "#### Why", f"> {_cell(row['rationale'])}"]
+        parts += ["", "#### Why", "> " + nav.linkify(row["rationale"], markdown=True,
+                                                     accounts=context.get("accounts") or frozenset(),
+                                                     documents=context.get("documents") or {})]
     check = next((c for c in all_cites if isinstance(c, dict) and c.get("type") == "evidence"), None)
     if check:
         icon = {"strong": "🟢", "moderate": "🟡", "weak": "🔴"}.get(check.get("strength"), "⚪")
         parts += ["", "#### Evidence check (done in code before queuing)",
                   f"{icon} **{_cell(check.get('label') or check.get('strength'))}**",
                   *[f"- {_cell(n)}" for n in check.get("notes") or []]]
-    cites = _citations(all_cites)
+    cites = _citations(all_cites, context.get("documents"), context.get("accounts") or frozenset())
     if cites:
         parts += ["", "#### Evidence", *cites]
     if row["status"] != "pending":
