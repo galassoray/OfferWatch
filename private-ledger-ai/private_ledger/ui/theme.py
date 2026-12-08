@@ -115,7 +115,7 @@ a.pla-link, a[href^="#nav:"]:not(.pla-act):not([href^="#nav:act:"]) {
   cursor: pointer; font-weight: 500; }
 a.pla-link:hover, a[href^="#nav:"]:not(.pla-act):not([href^="#nav:act:"]):hover { text-decoration: underline solid; }
 a.pla-link::after, a[href^="#nav:"]:not(.pla-act):not([href^="#nav:act:"])::after {
-  content: "\2197"; font-size: 0.75em; margin-left: 2px; opacity: .65; }
+  content: "↗"; font-size: 0.75em; margin-left: 2px; opacity: .65; }
 a.pla-act, a[href^="#nav:act:"] { display: inline-block; padding: 2px 10px; margin: 2px 4px 2px 0; border-radius: 6px;
   border: 1px solid var(--pla-brand); color: var(--pla-brand) !important; background: var(--pla-brand-soft);
   font-weight: 600; font-size: 13px; text-decoration: none !important; cursor: pointer; white-space: nowrap; }
@@ -285,11 +285,7 @@ HEAD_JS = """
   // or runs a one-click action that only queues proposals (private_ledger/actions.py).
   if (window.__plaNav) return;
   window.__plaNav = true;
-  document.addEventListener('click', (ev) => {
-    const a = ev.target.closest && ev.target.closest('a[href^="#nav:"]');
-    if (!a) return;
-    ev.preventDefault();
-    ev.stopPropagation();
+  const go = (a) => {
     const box = document.querySelector('#pla-nav-bus textarea, #pla-nav-bus input');
     if (!box) return;
     const target = decodeURIComponent(a.getAttribute('href').slice(5));
@@ -298,6 +294,22 @@ HEAD_JS = """
     box.dispatchEvent(new Event('input', {bubbles: true}));
     if (target.startsWith('act:')) { a.classList.add('pla-act-busy'); setTimeout(() => a.classList.remove('pla-act-busy'), 4000); }
     else window.scrollTo({top: 0, behavior: 'smooth'});
+  };
+  const link = (ev) => ev.target.closest && ev.target.closest('a[href^="#nav:"]');
+  // Tables re-render a cell on mouse-down, so a link is followed on pointer-down (capture phase, before
+  // the table sees it); the click that follows is swallowed. Keyboard activation (Enter) arrives as a
+  // click with detail 0 and is followed then.
+  document.addEventListener('pointerdown', (ev) => {
+    const a = link(ev);
+    if (!a || ev.button !== 0) return;
+    ev.preventDefault(); ev.stopPropagation();
+    go(a);
+  }, true);
+  document.addEventListener('click', (ev) => {
+    const a = link(ev);
+    if (!a) return;
+    ev.preventDefault(); ev.stopPropagation();
+    if (ev.detail === 0) go(a);
   }, true);
 }
 """

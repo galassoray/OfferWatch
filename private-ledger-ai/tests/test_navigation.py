@@ -30,6 +30,9 @@ def test_linkify_links_only_unambiguous_references():
     md = nav.linkify("Entry #1 cites inv.txt", markdown=True, documents={"inv.txt": 3})
     assert md == r"Entry [\#1](#nav:entry:1) cites [inv.txt](#nav:document:3)"
     assert nav.linkify("<script>", accounts=frozenset()) == "&lt;script&gt;"
+    # Whole words only: "po" (purchase order) inside "proposal" does not stop the link.
+    assert nav.a("proposal:13", "#13") in nav.linkify("Proposal #13 added to the Review Queue")
+    assert "proposal:7" not in nav.linkify("PO #7 and order #8") and "proposal:8" not in nav.linkify("order #8")
 
 
 def test_resolve_finds_each_destination_in_this_client_only(settings):

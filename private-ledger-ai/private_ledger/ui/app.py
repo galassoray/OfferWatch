@@ -1310,7 +1310,8 @@ def build_app(services: Services) -> gr.Blocks:
         return (msg, s1[0], s1[1], s2[0] + s2[2], s2[1], s3[0] + s3[2], s3[1], s1[2],
                 gr.Dataframe(value=prev, visible=bool(prev)),
                 gr.DownloadButton(value=str(path), visible=True, label="Download workpaper (CSV)"),
-                r.exceptions, account, gr.Column(visible=False), gr.Accordion(visible=bool(prev)),
+                [{**e, "document_id": e.get("document_id") or int(document_id)} for e in r.exceptions], account,
+                gr.Column(visible=False), gr.Accordion(visible=bool(prev)),
                 gr.DownloadButton(value=str(pdf.download), visible=True, label="Download workpaper (PDF)"))
 
     # ================================================================ navigation (one router for every link)
@@ -1396,7 +1397,9 @@ def build_app(services: Services) -> gr.Blocks:
         conn = ws.connect()
         try:
             run = actions.latest_run_for(conn, int(document_id), account)
-            open_now = month_end.open_lines(conn, run) if run else []
+            # exception rows name their statement only through the run: carry it on each row
+            open_now = [{**e, "document_id": e.get("document_id") or int(document_id)}
+                        for e in (month_end.open_lines(conn, run) if run else [])]
         finally:
             conn.close()
         if not run:
@@ -2261,7 +2264,7 @@ def build_app(services: Services) -> gr.Blocks:
                             me_table = gr.Dataframe(headers=["Status", "Item", "Detail", "Where to fix it", "One click"],
                                                     datatype=linked.CHECKLIST_TYPES, value=[],
                                                     interactive=False, wrap=True, show_label=False, visible=False,
-                                                    column_widths=["14%", "26%", "46%", "14%"])
+                                                    column_widths=["11%", "20%", "33%", "20%", "16%"])
                             me_msg = H()
                             me_dl = gr.DownloadButton("Download checklist (CSV)", visible=False)
                             me_state = gr.State(None)

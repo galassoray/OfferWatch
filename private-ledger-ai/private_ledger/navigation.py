@@ -145,14 +145,17 @@ _PROPOSAL_WORD = re.compile(r"\b(Proposals?) (\d{1,9})\b")
 _ACCOUNT = re.compile(r"\b([Aa]ccount) ([0-9][0-9A-Za-z.-]{1,19})\b")
 
 
+_KEYWORD_RE = [(k, re.compile(r"\b" + re.escape(w) + r"\b")) for k, words in _KEYWORDS for w in words]
+
+
 def _kind_before(text: str, pos: int) -> str | None:
+    """The kind of the nearest whole-word keyword before ``pos`` ("po" never matches inside "proposal")."""
     window = text[max(0, pos - 60):pos].lower()
     best, kind = -1, None
-    for k, words in _KEYWORDS:
-        for w in words:
-            i = window.rfind(w)
-            if i > best:
-                best, kind = i, k
+    for k, rx in _KEYWORD_RE:
+        for m in rx.finditer(window):
+            if m.end() > best or (m.end() == best and len(m[0]) > 2):
+                best, kind = m.end(), k
     return kind
 
 
