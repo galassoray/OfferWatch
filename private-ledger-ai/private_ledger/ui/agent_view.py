@@ -6,6 +6,8 @@ the same everywhere.
 
 from __future__ import annotations
 
+from private_ledger import navigation as nav
+
 from private_ledger.entries.common import describe_errors
 from private_ledger.ui.components import banner, esc, money
 
@@ -71,11 +73,13 @@ def drafter_result_html(result, trail: str = "") -> str:
     for d in queued:
         ev = d.evidence or {}
         notes = "".join(f"<li>{esc(n)}</li>" for n in ev.get("notes", []))
-        cites = ", ".join(f"{c['document']} ({c['locator']})" for c in d.citations)
+        cites = ", ".join(f"{nav.a(nav.docname(c['document']), c['document'])} ({esc(c['locator'])})"
+                          for c in d.citations)
         cards.append(
-            f'<div class="pla-draft"><div class="pla-draft-head"><b>Proposal #{d.proposal_id}</b> · {esc(d.date)} · '
+            f'<div class="pla-draft"><div class="pla-draft-head"><b>'
+            f'{nav.a(nav.proposal(d.proposal_id), "Proposal #" + str(d.proposal_id))}</b> · {esc(d.date)} · '
             f'{esc(d.memo)} · {money(d.total_cents)} {strength_badge(ev.get("strength"))}</div>'
-            f'<div class="pla-help">Cites: {esc(cites)}</div><ul>{notes}</ul></div>')
+            f'<div class="pla-help">Cites: {cites}</div><ul>{notes}</ul></div>')
     tail = ""
     if skipped:
         tail = banner("warning", f"{len(skipped)} draft{'s' if len(skipped) != 1 else ''} not queued",

@@ -326,7 +326,8 @@ def build_app(services: Services) -> gr.Blocks:
         parts = ['<div class="pla-section">Sources</div>']
         for src in ordered:
             mark = "cited in the answer" if src.tag in cited else "retrieved, not cited"
-            parts.append(f"<details {'open' if src.tag in cited else ''}><summary><b>[{src.tag}] {ui.esc(src.document)}, "
+            parts.append(f"<details {'open' if src.tag in cited else ''}><summary><b>[{src.tag}] "
+                         f"{navigation.a(navigation.docname(src.document), src.document)}, "
                          f"{ui.esc(src.label)}</b> · {mark} · relevance {src.score:.2f}</summary>"
                          f'<pre class="pla-mono" style="white-space:pre-wrap">{ui.esc(src.text[:900])}</pre></details>')
         return "".join(parts)
@@ -479,7 +480,7 @@ def build_app(services: Services) -> gr.Blocks:
         if status != "Ready":
             return None, gr.Row(visible=True), ui.banner("info", f"{name} is not searchable yet",
                                                          "Index it first (Maintenance below).")
-        return tag(cid, (doc_id, name)), gr.Row(visible=True), f'<div class="pla-help">Selected: <b>{ui.esc(name)}</b></div>'
+        return tag(cid, (doc_id, name)), gr.Row(visible=True), document_uses(cid, doc_id, name)
 
     def summary_card(cid, doc_id):
         from private_ledger.agents.document_summarizer import TYPE_LABELS, latest_summaries
@@ -848,6 +849,7 @@ def build_app(services: Services) -> gr.Blocks:
         context = q.review_context(ws, row)
         context["accounts"], context["documents"] = navigation.context(ws)
         context["actions"] = actions.for_proposal(ws, row)
+        context["links"] = proposal_links(ws, row)
         detail = {k: row[k] for k in ("id", "status", "source", "kind", "rationale", "decided_by", "decided_at",
                                       "decision_note")}
         detail.update(payload=json.loads(row["payload"]), citations=json.loads(row["citations"]),
@@ -1373,6 +1375,28 @@ def build_app(services: Services) -> gr.Blocks:
         if d.activity_filter is not None:
             out[19] = d.activity_filter
         out[20] = ui.banner("info", d.message)
+        return out
+
+    def proposal_links(ws, row) -> list[tuple[str, str]]:
+        """Where a proposal's subject is resolved: its reconciliation (statement findings and bank
+        matches), its run's activity. Read-only."""
+        out = []
+        p = json.loads(row["payload"])
+        docs = [d for d in (p.get("document_ids") or []) if isinstance(d, int)] if isinstance(p, dict) else []
+        rule = str(p.get("rule", "")) if isinstance(p, dict) else ""
+        if row["kind"] in ("bank_match", "bank_match_group") and isinstance(p, dict):
+            lines = p.get("bank_lines") or [p.get("bank_line") or {}]
+            doc = next((b.get("document_id") for b in lines if isinstance(b, dict) and b.get("document_id")), None)
+            if doc and p.get("account"):
+                out.append(("Open the reconciliation", navigation.recon(doc, p["account"])))
+        elif rule.startswith("reconciliation:") and docs:
+            conn = ws.connect()
+            try:
+                acct = next((d.get("account") for d in actions._runs_of(conn, docs[0])), None)
+            finally:
+                conn.close()
+            if acct:
+                out.append(("Open the reconciliation", navigation.recon(docs[0], acct)))
         return out
 
     def document_uses(cid, doc_id, name):

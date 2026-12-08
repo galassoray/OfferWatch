@@ -157,7 +157,9 @@ def _citations(citations: list, documents: dict | None = None, accounts=frozense
     documents = documents or {}
 
     def doc(name) -> str:
-        return nav.md(nav.document(documents[name]), name) if name in documents else _cell(name)
+        if name in documents:
+            return nav.md(nav.document(documents[name]), name)
+        return nav.md(nav.docname(name), name) if name else ""
 
     out = []
     for c in citations or []:
@@ -243,6 +245,8 @@ def proposal_summary_md(row: dict, chart: dict, ledger_line: dict | None = None,
     else:
         parts += ["#### The entry", *_journal_table(payload, chart)]
     all_cites = json.loads(row.get("citations") or "[]")
+    if context.get("links"):
+        parts += ["", "**Go to:** " + " · ".join(nav.md(t, label) for label, t in context["links"])]
     if row["status"] == "pending":
         from private_ledger.controls.priority import impact
         what = impact(row["kind"], payload if isinstance(payload, dict) else {}, all_cites, chart)

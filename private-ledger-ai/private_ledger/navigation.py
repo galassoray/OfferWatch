@@ -7,6 +7,7 @@ A **target** is a short string: ``kind:arg[:arg...]``.
 ``entry:N``            Journal Entries → Posted journal, filtered to entry N, its lines open
 ``account:CODE``       Posted journal filtered to the account, the account highlighted
 ``document:N``         Documents, document N selected with its summary, actions and uses
+``docname:NAME``       the same, for a document known only by its file name
 ``run:ID``             Audit & Controls → Agent activity filtered to the automated run
 ``recon:DOC:ACCOUNT``  Bank Reconciliation with that statement and account selected and
                        the latest reconciliation's exceptions and outstanding items shown
@@ -103,6 +104,11 @@ def document(n) -> str:
     return f"document:{int(n)}"
 
 
+def docname(name: str) -> str:
+    """A document known only by its file name (resolved in the current client)."""
+    return f"docname:{name}"
+
+
 def run(batch_id) -> str:
     return f"run:{batch_id}"
 
@@ -126,6 +132,8 @@ def parse(raw: str) -> tuple[str, list[str]]:
     if t.startswith(PREFIX):
         t = t[len(PREFIX):]
     kind, _, rest = t.partition(":")
+    if kind == "docname":                       # a file name may itself contain ':'
+        return kind, [rest] if rest else []
     return kind, (rest.split(":") if rest else [])
 
 
@@ -258,6 +266,13 @@ def resolve(ws: Workspace, raw: str) -> Destination:
             row = conn.execute("SELECT id, original_name FROM documents WHERE id = ?", (int(args[0]),)).fetchone()
             if row is None:
                 return Destination(False, f"Document #{args[0]} is not in this client.")
+            return Destination(True, f"Opened document {row['original_name']}.", "docs", document=row["id"],
+                               document_name=row["original_name"])
+        if kind == "docname" and args:
+            row = conn.execute("SELECT id, original_name FROM documents WHERE original_name = ? ORDER BY id DESC",
+                               (args[0],)).fetchone()
+            if row is None:
+                return Destination(False, f"Document {args[0]} is not in this client.")
             return Destination(True, f"Opened document {row['original_name']}.", "docs", document=row["id"],
                                document_name=row["original_name"])
         if kind == "run" and args:
