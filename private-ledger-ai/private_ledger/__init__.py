@@ -8,4 +8,4 @@ from private_ledger.privacy import apply_offline_env
 
 apply_offline_env()
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

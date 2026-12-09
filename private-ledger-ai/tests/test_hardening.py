@@ -26,10 +26,16 @@ from private_ledger.ui import queries as q
     (RuntimeError("Cannot reach Ollama at http://127.0.0.1:11434"), "Start 'Ollama'"),
     (OSError(errno.ENOSPC, "No space left on device"), "disk is full"),
     (PermissionError("in use"), "another program"),
-    (ValueError("odd"), "ValueError: odd"),
+    (ValueError("odd"), "unexpected problem"),
+    (KeyError("payload"), "unexpected problem"),
+    (sqlite3.DatabaseError("file is not a database"), "Run the installation check"),
 ])
 def test_errors_are_explained_in_plain_words(exc, words):
-    assert words in errors.explain(exc)
+    text = errors.explain(exc)
+    assert words in text
+    # A bookkeeper never sees a Python class name, a module name or raw internals.
+    for leak in ("ValueError", "KeyError", "Error:", "Traceback", "private_ledger", "sqlite3", "payload"):
+        assert leak not in text, leak
 
 
 def test_guarded_handlers_explain_log_and_keep_their_signature(tmp_path):
@@ -147,7 +153,10 @@ def test_declined_and_failed_agent_runs_are_always_recorded(settings, tmp_path, 
     r = svc.draft_entry(ws.id, "fee")                           # too short to act on
     assert r.status == "declined" and last_run(ws, "journal-drafter")["outcome"] == "declined"
     r = svc.draft_entry(ws.id, "Record the March monthly service fee")
-    assert r.status == "error" and "Cannot reach Ollama" in last_run(ws, "journal-drafter")["message"]
+    run = last_run(ws, "journal-drafter")
+    # The message is plain language with the next step; the raw cause is kept separately for support.
+    assert r.status == "error" and "Start 'Ollama'" in r.message and "RuntimeError" not in r.message
+    assert "Start 'Ollama'" in run["message"] and "Cannot reach Ollama" in run["technical"]
     rr = svc.reconcile(ws.id, doc, "1000")
     assert rr.status == "error" and last_run(ws, "reconciliation-matcher")["outcome"] == "error"
     sm = svc.summarize_document(ws.id, doc)

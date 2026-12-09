@@ -38,6 +38,22 @@ class PracticeResult:
     statement_message: str
 
 
+def find_practice_clients(services) -> list[tuple[str, str]]:
+    """(client id, name) of every practice client in the client list (archived ones are not listed)."""
+    out = []
+    for c in services.workspaces.list():
+        try:
+            conn = services.workspace(c.id).connect()
+        except Exception:                      # an unreadable client is not a practice client we can open
+            continue
+        try:
+            if conn.execute("SELECT 1 FROM audit_log WHERE action = 'practice.loaded' LIMIT 1").fetchone():
+                out.append((c.id, c.name))
+        finally:
+            conn.close()
+    return out
+
+
 def create_practice_workspace(services, actor: str) -> PracticeResult:
     """Create a new practice client with pending sample entries and a sample statement."""
     existing = {c.name.casefold() for c in services.workspaces.list()}

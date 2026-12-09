@@ -38,7 +38,18 @@ This first vertical slice lets you:
     checkpoints** that detect a rewrite of the whole history.
 
 New to it? **Home → Open a practice client (sample data)** creates a separate sample client
-whose entries wait in the Review Queue for you to approve, then reconcile exactly.
+whose entries wait in the Review Queue for you to approve, then reconcile exactly. Once you have
+clients, the practice client stays one click away: **System → Sample data** (or the button beside
+**+ New client**). Opening it again reuses the one you have; **Start a fresh practice client** begins
+again from the beginning.
+
+**System → About** shows the version, the data folder (with a button to open it), the address and
+the installation check. After an update, a short **What's new** note appears once at the top
+(**Got it** dismisses it; System → *What's new in this version* shows it again).
+
+**Keyboard:** every control shows a visible focus ring; the first **Tab** offers *Skip to the current
+screen*; links in cards and tables open with **Enter**; the archive confirmation receives focus when
+it opens.
 
 It runs fully offline once the models have been pulled.
 
@@ -142,8 +153,11 @@ Without the local AI, documents, journal entries, reviews, reconciliation of CSV
 exports all keep working; Ask, the AI drafter, summaries and PDF statement reading wait for it.
 
 **Starting the app**
-- If `run.bat` says *"PROBLEM: Web port: another program is using port 7860"* → close that program,
-  or in a Command Prompt run `set PLA_PORT=7861` and then `run.bat` from that same window.
+- If `run.bat` says *"Note: another program is using port 7860"* → nothing to do: the app starts on the
+  next free port by itself and prints the address (for example `http://127.0.0.1:7861`). To choose the
+  port yourself, in a Command Prompt run `set PLA_PORT=7861` and then `run.bat` from that same window.
+- If the window says *"The local AI (Ollama) is installed but not running"* → start **Ollama** from the
+  Start menu. The app opens anyway; the status at the top turns to *Local AI ready* within a minute.
 - If it says *"Private Ledger AI is already running at http://127.0.0.1:7860. Opening it in your
   browser."* → nothing is wrong: use that browser tab (or close the other `run.bat` window first).
 - If `run.bat` says *"Setup has not been run in this folder yet"* → double-click `setup.bat` first.
@@ -168,8 +182,8 @@ exports all keep working; Ask, the AI drafter, summaries and PDF statement readi
   folder to a local folder (for example `C:\PrivateLedgerData`), and point the app at it once with
   `setx PLA_DATA_DIR "C:\PrivateLedgerData"` (then open a new window and `run.bat`). Keep backups with
   **Export client backup** instead of syncing the live folder.
-- If you see *"Cannot write to the data folder …"* or *"Data folder: … cannot be written"* → choose a
-  folder you can write to (as above), or ask IT to allow writing there.
+- If you see *"Private Ledger AI cannot save files in its data folder …"* or *"Data folder: … cannot be
+  written"* → choose a folder you can write to (as above), or ask IT to allow writing there.
 - If an action says *"A file could not be opened (another program, such as Excel or antivirus, may
   be using it, or the folder is not writable)"* → close the file in Excel, or ask IT to exclude the
   data folder (and the program's `.venv` folder) from real-time antivirus scanning; then try again.
@@ -216,7 +230,7 @@ name the exact file, and **System → Error logs and getting help** shows the fo
 file. Logs contain technical details only; review them before sending, as an error message can quote
 a document name.
 
-**If you need help, run verify.bat and include the output plus the latest log file.**
+**If you need help, send the latest log file together with the result of System → Run the installation check (or verify.bat).**
 
 ### macOS / Linux
 

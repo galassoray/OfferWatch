@@ -299,7 +299,8 @@ def test_model_failure_is_reported_and_nothing_queued(settings, tmp_path):
     pdf = make_pdf(tmp_path / "m.pdf", ["03/28 Monthly service fee -25.00 and more statement text"])
     doc_id = svc.ingest(ws.id, [(pdf, pdf.name)])[0].document_id
     result = svc.reconcile(ws.id, doc_id, "1000")
-    assert result.status == "error" and "Cannot reach Ollama" in result.message
+    assert result.status == "error" and "Start 'Ollama'" in result.message and "RuntimeError" not in result.message
+    assert "Cannot reach Ollama" in result.technical
     assert review_queue.list_proposals(ws.connect()) == []
 
 

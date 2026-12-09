@@ -22,6 +22,8 @@ The agent cannot approve, reject, post, or record a match itself.
 
 from __future__ import annotations
 
+from private_ledger import plain
+
 import itertools
 import re
 from collections.abc import Callable
@@ -123,6 +125,7 @@ class ReconResult:
     document_name: str = ""
     account: str = ""
     statement_opening_cents: int | None = None   # as printed on the statement (verified in code)
+    technical: str = ""                           # raw cause of an error (audit record only, for support)
     statement_closing_cents: int | None = None
     period_start: str = ""
     period_end: str = ""
@@ -442,7 +445,8 @@ def run_reconciliation_matcher(
     try:
         result = _run(ws, document_id, account, complete)
     except Exception as exc:  # model down, bad document... report, never half-decide
-        result = ReconResult("error", f"Reconciliation failed: {exc}")
+        result = ReconResult("error", f"The reconciliation stopped: {plain.explain(exc)}",
+                             technical=plain.technical(exc))
     result.run_at = audit.utc_now()
     result.account = account
     _record_run(ws, actor, document_id, account, result, chat_model)
@@ -638,7 +642,7 @@ def _record_run(ws: Workspace, actor: str, document_id: int, account: str, resul
                 "document_id": document_id,
                 "account": account,
                 "outcome": result.status,
-                "message": result.message[:500],
+                "message": result.message[:500], **({"technical": result.technical} if result.technical else {}),
                 "statement_lines": result.statement_lines,
                 "proposal_ids": sorted({p["proposal_id"] for p in result.proposals}),
                 "exceptions": result.exceptions[:100],

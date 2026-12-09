@@ -91,9 +91,10 @@ def test_port_used_by_another_program_or_by_the_app_itself(env, monkeypatch):
     blocker.listen()
     try:
         c = by_name(doctor.run_checks(include_port=True))["Web port"]
-        assert c.status == "FAIL" and f"PLA_PORT={port + 1}" in c.fix
+        # Not a blocker any more: the app moves to the next free port by itself (private_ledger/startup.py).
+        assert c.status == "WARN" and f"PLA_PORT={port + 1}" in c.fix and "next free port" in c.fix
         code, text = doctor.startup_checks()
-        assert code == 1 and "another program is using port" in text and "verify.bat" in text
+        assert code == 0 and "another program is using port" in text and "next free port" in text
     finally:
         blocker.close()
 

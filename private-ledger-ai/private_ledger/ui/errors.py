@@ -9,15 +9,15 @@ is never left in a silent, ambiguous state.
 
 from __future__ import annotations
 
-import errno
 import functools
 import inspect
-import sqlite3
 import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 
 import gradio as gr
+
+from private_ledger.plain import explain  # noqa: F401  (re-exported: one wording everywhere)
 
 _LOG_DIR: Path | None = None
 
@@ -26,29 +26,6 @@ def set_log_dir(path: Path) -> None:
     global _LOG_DIR
     _LOG_DIR = path
 
-
-def explain(exc: BaseException) -> str:
-    """Plain-language cause and fix for common failures."""
-    text = str(exc)
-    low = text.lower()
-    if isinstance(exc, sqlite3.OperationalError) and ("locked" in low or "busy" in low):
-        return ("Another operation was still saving to this client. Wait a few seconds and try again "
-                "(if it keeps happening, close other windows of the app).")
-    if isinstance(exc, sqlite3.IntegrityError):
-        return f"The database refused this change because it would break a safety rule ({text})."
-    if isinstance(exc, sqlite3.DatabaseError):
-        return f"The client's database reported a problem ({text}). Run verify.bat to check it."
-    if type(exc).__name__ in ("OllamaError", "ConnectError", "ConnectTimeout", "ReadTimeout") or "ollama" in low:
-        return ("The local AI (Ollama) did not answer. Start 'Ollama' from the Start menu, check the System tab, "
-                "then try again. Documents, entries and reviews keep working without it.")
-    if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
-        return "The disk is full. Free some space, then try again."
-    if isinstance(exc, PermissionError):
-        return ("A file could not be opened (another program, such as Excel or antivirus, may be using it, or "
-                "the folder is not writable). Close it and try again; run verify.bat if it persists.")
-    if isinstance(exc, MemoryError):
-        return "The computer ran out of memory. Close other programs or use a smaller file, then try again."
-    return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
 
 
 def _log(exc: BaseException) -> Path | None:
@@ -67,8 +44,9 @@ def message(what: str, exc: BaseException) -> str:
     log = _log(exc)
     return (f"Something went wrong while {what}. {explain(exc)} Nothing was half-saved: every change is written "
             "in one database transaction, so it either happened completely or not at all."
-            + (f" Details were saved to {log}. If you need help, run verify.bat and include its output plus "
-               "that file." if log else " If you need help, run verify.bat and include its output."))
+            + (f" Technical details were saved to {log}. If you need help, send that file together with the result "
+               "of System → Run the installation check." if log else
+               " If you need help, send the result of System → Run the installation check."))
 
 
 def guarded(what: str):

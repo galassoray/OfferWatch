@@ -26,7 +26,7 @@ from private_ledger.ingest.loaders import SUPPORTED
 from private_ledger.reports import journal as journal_report
 from private_ledger.reports import reconciliation as recon_report
 from private_ledger.reports import trial_balance as tb_report
-from private_ledger import backup, practice
+from private_ledger import backup, practice, release, startup
 from private_ledger import actions, archive, navigation
 from private_ledger.agents import document_batch, investigator, month_end
 from private_ledger.services import Services
@@ -59,8 +59,8 @@ MANUAL_EXAMPLE = json.dumps({
     ],
 }, indent=2)
 NO_CLIENT = ui.empty_state("No client selected",
-                           "Choose a client in the bar above, or create one on the Home tab.",
-                           "Every screen works on one client at a time.")
+                           "Every screen works on one client at a time.",
+                           "Next: choose a client in Client workspace at the top, or click + New client.")
 
 
 def H(value="", **kwargs) -> gr.HTML:
@@ -99,6 +99,13 @@ def build_app(services: Services) -> gr.Blocks:
         name = ws_of(cid).name if cid else None
         sample = bool(cid) and q.is_practice(ws_of(cid))
         return ui.header_html(ui.HeaderState(name, lock_of(cid), ai_state(), guard_on, len(blocked), sample))
+
+    def header_quiet(cid):
+        """The header for the periodic status refresh: never raises (a failed refresh just waits a minute)."""
+        try:
+            return header(cid)
+        except Exception:                     # e.g. the client was archived in another window
+            return gr.skip()
 
     def lock_banner(cid, where: str):
         lock = lock_of(cid)
@@ -198,10 +205,63 @@ def build_app(services: Services) -> gr.Blocks:
         progress(0.3, desc="Creating the practice client and loading sample data…")
         try:
             res = practice.create_practice_workspace(services, services.actor)
-        except (WorkspaceError, OSError, ValueError) as exc:
+        except WorkspaceError as exc:
             return gr.skip(), ui.banner("danger", "Could not create the practice client", str(exc))
+        except (OSError, ValueError) as exc:
+            return gr.skip(), ui.banner("danger", "Could not create the practice client", errors_explain(exc))
         gr.Info(f"Opened {res.name}: {res.queued} sample entries are waiting for your review", duration=4)
         return gr.Dropdown(choices=client_choices(), value=res.client_id), ""
+
+    @guarded("opening the practice client")
+    def open_practice(fresh=False, progress=gr.Progress()):
+        """The practice client you already have (or a new one when there is none, or when ``fresh``).
+        Returns: client, message."""
+        if not fresh:
+            found = practice.find_practice_clients(services)
+            if found:
+                cid, name = found[0]
+                gr.Info(f"Opened {name}", duration=3)
+                return (gr.Dropdown(choices=client_choices(), value=cid),
+                        ui.banner("success", f"Opened {name}", "Your existing practice client (sample data only). "
+                                  "To practice again from the beginning, click Start a fresh practice client on the "
+                                  "System tab."))
+        dropdown, msg = practice_client(progress)
+        return dropdown, msg or (ui.banner("success", "Practice client ready", "Sample entries are waiting in the "
+                                           "Review Queue; Home shows the next click.") if fresh else "")
+
+    # ================================================================ about / what's new
+    def about():
+        s = services.settings
+        ai = {"ok": "Ready", "models_missing": "Running, but a model is missing (see Status below)",
+              "down": "Not running: start 'Ollama' from the Start menu (documents, entries and reviews work without "
+                      "it)"}.get(ai_state(), "Unknown")
+        rows = [("Data folder", f"<code>{ui.esc(s.data_dir)}</code>"),
+                ("Address", f"<code>http://{ui.esc(s.host)}:{s.port}</code> (this computer only)"
+                 + (", password protected" if s.ui_password else "")),
+                ("Local AI", ui.esc(ai)),
+                ("Error logs", f"<code>{ui.esc(s.data_dir / 'logs')}</code>"),
+                ("Clients", f"{len(client_choices())} active, {len(services.archived_clients())} archived")]
+        return ui.about_html(release.VERSION, release.DESCRIPTION, release.LOCAL, rows)
+
+    def open_data_folder():
+        path = services.settings.data_dir
+        if startup.open_folder(path):
+            return ui.banner("success", "Opened the data folder", f"{path}")
+        return ui.banner("info", "Open the data folder yourself",
+                         f"It could not be opened automatically on this computer. The folder is: {path} "
+                         "(copy it into the File Explorer address bar).")
+
+    def whats_new_now():
+        has = bool(client_choices()) or bool(services.archived_clients())
+        notes = release.whats_new(services.settings.data_dir, has)
+        return gr.Row(visible=bool(notes)), ui.whats_new_html(release.VERSION, notes)
+
+    def show_whats_new():
+        return gr.Row(visible=True), ui.whats_new_html(release.VERSION, release.NOTES.get(release.VERSION, []))
+
+    def dismiss_whats_new():
+        release.dismiss_whats_new(services.settings.data_dir)
+        return gr.Row(visible=False)
 
     # ================================================================ archive / restore
     def archived_items():
@@ -259,8 +319,9 @@ def build_app(services: Services) -> gr.Blocks:
         return (gr.Dropdown(choices=client_choices(), value=None), gr.Column(visible=False), "",
                 gr.Button(interactive=False), None, "", msg, archived_items())
 
-    def restore(client_id):
+    def restore(client_id, progress=gr.Progress()):
         """Returns: client, restore message, archived list, header message, tabs."""
+        progress(0.3, desc="Restoring the client folder and checking its records…")
         try:
             ws = services.restore_client(client_id)
         except archive.ArchiveError as exc:
@@ -385,7 +446,7 @@ def build_app(services: Services) -> gr.Blocks:
                 yield history, "", "", sources_md(final)
         except Exception as exc:  # surface Ollama / index problems next to the question
             history[-1] = {"role": "assistant", "content": "I could not answer that."}
-            yield history, "", ui.banner("danger", "The local AI could not answer", str(exc)), ""
+            yield history, "", ui.banner("danger", "The local AI could not answer", errors_explain(exc)), ""
 
     def sources_md(final) -> str:
         if not final.sources:
@@ -883,7 +944,9 @@ def build_app(services: Services) -> gr.Blocks:
                                    "Proposals from the journal entry form, bulk uploads and the AI agents appear here.",
                                    f"Next: {step[0]} ({step[2].removeprefix('Open ')}).")
         else:
-            empty = ui.empty_state("No proposals match this filter", "Try another status or type.")
+            empty = ui.empty_state("No proposals match this filter",
+                                   f"Showing {status_label or 'Pending'} · {kind_label or 'All types'}: nothing in this client fits.",
+                                   "Next: under Show, click All (and under Type, All types) to see every proposal.")
         label = f"Review Queue ({c['pending']})" if c["pending"] else "Review Queue"
         pending = q.queue_rows(ws, "Pending", kind_label)
         choices = [(f"#{r[0]} · {r[3]} · {r[6]} · {r[7]} · {r[8]} · {'passes validation now' if r[5] == 'Passes' else 'FAILS validation now'}",
@@ -905,7 +968,8 @@ def build_app(services: Services) -> gr.Blocks:
     def load_proposal(cid, pid):
         """Returns: summary, json, decision panel visibility."""
         if not cid or not pid:
-            return (ui.empty_state("Select a proposal", "Click a row in the list above to open it."), None,
+            return (ui.empty_state("Select a proposal", "Its details, evidence and checks open here.",
+                                   "Next: click a row in the list above, or any #number link in the app."), None,
                     gr.Column(visible=False))
         ws = ws_of(cid)
         conn = ws.connect()
@@ -1045,7 +1109,11 @@ def build_app(services: Services) -> gr.Blocks:
                              f"{ui.money(sum(ln['credit_cents'] for ln in lines))} · balance {ui.money(bal)}",
                              "The account is shown in bold in each entry. Choose All accounts above to see every "
                              "entry; click an entry to see its lines.")
-            empty = "" if shown else ui.empty_state("No posted entries use this account", "Choose All accounts.")
+            empty = "" if shown else ui.empty_state(
+                f"Nothing posted to account {account} yet" + (" in these dates" if (date_from or date_to) else ""),
+                "Entries appear here once a reviewer approves them in the Review Queue.",
+                "Next: choose All accounts" + (" or clear the From/To dates" if (date_from or date_to) else "")
+                + ", or check the Review Queue for entries waiting on this account.")
             return head, empty, gr.Dataframe(value=linked.journal_rows(shown, account), visible=bool(shown))
         summary = ui.banner("info" if dr == cr else "danger",
                             f"{ui.plural(len(shown), 'entry', 'entries')}"
@@ -1054,7 +1122,10 @@ def build_app(services: Services) -> gr.Blocks:
                             + (" · balanced" if dr == cr else " · OUT OF BALANCE"),
                             "Read-only. Posted entries cannot be edited or deleted; correct them with a reversing "
                             "entry, which goes through the Review Queue.")
-        empty = "" if shown else ui.empty_state("No entries match the filter", "Clear the search or the dates.")
+        empty = "" if shown else ui.empty_state("No entries match the filter",
+                                                f"{ui.plural(len(everything), 'posted entry', 'posted entries')} in "
+                                                "total; none matches the search and dates above.",
+                                                "Next: clear the search box and the From/To dates.")
         return summary, empty, gr.Dataframe(value=linked.journal_rows(shown), visible=bool(shown))
 
     def open_entry(cid, evt: gr.SelectData):
@@ -1192,7 +1263,9 @@ def build_app(services: Services) -> gr.Blocks:
     def matches_view(cid):
         rows = linked.recorded_match_rows(ws_of(cid)) if cid else []
         none = "" if rows else ui.empty_state("No matches recorded yet",
-                                              "Approved bank matches appear here, with who approved them and when.")
+                                              "Approved bank matches appear here, with who approved them and when.",
+                                              "Next: click Run matching above, then approve the proposed matches in "
+                                              "the Review Queue.")
         return gr.Dataframe(value=rows, visible=bool(rows)), none, gr.Column(visible=False), None, ""
 
     def pick_match(cid, evt: gr.SelectData):
@@ -1565,9 +1638,10 @@ def build_app(services: Services) -> gr.Blocks:
         return gr.Dropdown(choices=choices, value=current if current in {c for _, c in choices} else None)
 
     @guarded("investigating the account")
-    def run_investigation(cid, account, date_from, date_to, amount, line):
+    def run_investigation(cid, account, date_from, date_to, amount, line, progress=gr.Progress()):
         """Read-only investigation of one account. Returns: focus html, card html, draft row, draft target,
         message (the conclusion is also kept as one review note, never raised twice)."""
+        progress(0.3, desc="Reading the books, the reconciliation and the waiting proposals…")
         none = gr.Row(visible=False)
         if not cid:
             return "", ui.banner("warning", "Select a client first"), none, "", ""
@@ -1798,7 +1872,10 @@ def build_app(services: Services) -> gr.Blocks:
             return ""
         items = backup.list_backups(services.workspaces, cid)
         if not items:
-            return ui.empty_state("No backup yet", "Click Export client backup, then copy the file off this computer.")
+            return ui.empty_state("No backup of this client yet", "A backup is one file with the whole client: "
+                                  "database, documents and history.",
+                                  "Next: click Export client backup, then copy the file to a USB drive or the "
+                                  "firm's file server.")
         rows = [f"{b['name']} ({b['bytes'] / 1024 / 1024:.1f} MB)" for b in items[:10]]
         return ui.banner("info", f"{ui.plural(len(items), 'backup')} in {backup.backups_dir(services.workspaces, cid)}",
                          "Newest first. Only the copies you keep elsewhere protect against losing this computer.",
@@ -1866,20 +1943,33 @@ def build_app(services: Services) -> gr.Blocks:
         ]
         return "".join(ui.banner(k, t, b) for k, t, b in items)
 
+    LINKS_TIP = ui.tip("Links and one-click actions",
+                 "Anything underlined with ↗ is a link: a proposal, journal entry, account, document, statement or "
+                 "automated run. One click opens it exactly (the right screen, filter and item). A small button with "
+                 "<b>+</b> is a <b>one-click action</b>: it only adds a proposal to the Review Queue (for example "
+                 "<i>Draft entry for this line</i>), checked like any other, and says which proposal it added; "
+                 "nothing is approved, posted or matched. Actions appear only where the app has already found a "
+                 "safe, specific next step, and are checked again when clicked.")
+
     # ================================================================ layout
     with gr.Blocks(title="Private Ledger AI", analytics_enabled=False, delete_cache=(1800, 3600),
                    fill_width=True) as demo:
         header_box = H(header(None), elem_id="pla-header-block")
         with gr.Row(elem_classes="pla-bar", equal_height=True):
             client = gr.Dropdown(choices=client_choices(), value=None, label="Client workspace", scale=5)
-            new_client_btn = gr.Button("+ New client", scale=0, min_width=150)
-            archive_open_btn = gr.Button("Archive client…", scale=0, min_width=150, visible=False,
+            new_client_btn = gr.Button("+ New client", scale=0, min_width=150, size="md")
+            archive_open_btn = gr.Button("Archive client…", scale=0, min_width=170, size="md", visible=False,
                                          elem_id="pla-archive-open")
-            theme_btn = gr.Button("◐ Light / Dark", scale=0, min_width=150, elem_id="pla-theme-btn")
+            theme_btn = gr.Button("Light / Dark", scale=0, min_width=130, size="md", elem_id="pla-theme-btn")
         with gr.Row(visible=False, elem_classes="pla-actionrow") as new_client_row:
             new_name = gr.Textbox(label="New client name", placeholder="e.g. Acme Plumbing LLC", scale=4)
             create_btn = gr.Button("Create workspace", variant="primary", scale=1)
             cancel_new_btn = gr.Button("Cancel", scale=0)
+            new_practice_btn = gr.Button("Or open the practice client (sample data)", scale=0, min_width=320)
+        # "What's new": once after an update (release.whats_new), dismissed with "Got it".
+        with gr.Row(visible=False, elem_classes="pla-newrow", equal_height=False) as new_row:
+            new_html = H()
+            new_ok = gr.Button("Got it", scale=0, min_width=110, size="sm")
         client_msg = H()
         # Archive confirmation (opened from the header button or from System). Archiving moves the client's
         # whole folder to the archive and hides it from the list; nothing is deleted (private_ledger/archive.py).
@@ -1899,40 +1989,38 @@ def build_app(services: Services) -> gr.Blocks:
         nav_sink = gr.State(None)
         nav_ts = gr.State(0.0)              # when the last navigation message was written
         nav_msg = H()
-        H(ui.tip("Links and one-click actions",
-                 "Anything underlined with ↗ is a link: a proposal, journal entry, account, document, statement or "
-                 "automated run. One click opens it exactly (the right screen, filter and item). A small button with "
-                 "<b>+</b> is a <b>one-click action</b>: it only adds a proposal to the Review Queue (for example "
-                 "<i>Draft entry for this line</i>), checked like any other, and says which proposal it added; "
-                 "nothing is approved, posted or matched. Actions appear only where the app has already found a "
-                 "safe, specific next step, and are checked again when clicked."))
-
-        with gr.Tabs(selected="home") as tabs:
+        with gr.Tabs(selected="home", elem_id="pla-main") as tabs:
             # ---------------------------------------------------------------- Home
             with gr.Tab("Home", id="home") as home_tab:
                 home_title = H()
                 with gr.Column(visible=True) as welcome_col:
-                    H('<div class="pla-help">New here? <b>System → What this tool will and will not do</b> is a '
-                      "one-page summary. In short: it prepares work on this computer, and nothing reaches the books "
-                      "until a named reviewer approves it.</div>")
-                    H(ui.banner("info", "Create your first client workspace",
-                                      "Each client gets an isolated database, documents folder and search index on "
-                                      "this computer. Nothing is sent anywhere."))
-                    with gr.Row(elem_classes="pla-actionrow"):
-                        first_name = gr.Textbox(label="Client name", placeholder="e.g. Acme Plumbing LLC", scale=4)
-                        first_create = gr.Button("Create client workspace", variant="primary", scale=1)
-                    H('<div class="pla-help" style="margin-top:14px">New to Private Ledger AI? Open a <b>practice '
-                      "client</b> with sample entries and a sample bank statement. The entries wait in the Review "
-                      "Queue for you to approve, then the reconciliation shows matches, split matches and an "
-                      "outstanding check. It is a separate client; real data is never touched.</div>")
-                    practice_btn = gr.Button("Open a practice client (sample data)", variant="secondary", scale=0,
-                                             min_width=320)
+                    with gr.Row(equal_height=True, elem_classes="pla-startrow"):
+                        with gr.Column(elem_classes="pla-startcol"):
+                            H('<div class="pla-start-card"><div class="n">Start here</div><div class="t">Create a '
+                              'client workspace</div><div class="d">One per client: its own database, documents '
+                              "folder and search index, on this computer. Nothing is sent anywhere.</div></div>")
+                            first_name = gr.Textbox(label="Client name", placeholder="e.g. Acme Plumbing LLC")
+                            first_create = gr.Button("Create client workspace", variant="primary")
+                        with gr.Column(elem_classes="pla-startcol"):
+                            H('<div class="pla-start-card"><div class="n">Try it first</div><div class="t">Open the '
+                              'practice client</div><div class="d">Sample entries and a sample bank statement. '
+                              "Approve the entries, reconcile the statement, download the workpaper: about ten "
+                              "minutes, guided step by step. It is a separate client; real data is never touched."
+                              "</div></div>")
+                            practice_btn = gr.Button("Open a practice client (sample data)", variant="secondary")
+                        with gr.Column(elem_classes="pla-startcol"):
+                            H('<div class="pla-start-card will"><div class="n">Before you start</div><div class="t">'
+                              'What it will and will not do</div><ul><li>Prepares entries, matches, '
+                              "reconciliations and workpapers from your documents.</li><li>Never posts, matches or "
+                              "locks anything: a named reviewer approves every change.</li><li>Runs entirely on "
+                              "this computer; nothing is uploaded.</li></ul></div>")
+                            read_btn = gr.Button("Read the one-page summary", variant="secondary")
                     first_msg = H()
                 with gr.Column(visible=False) as dash_col:
                     home_kpis = H()
                     with gr.Row(elem_classes="pla-nextrow"):
                         next_html = H()
-                        next_btn = gr.Button("Next step", variant="primary", visible=False, scale=0, min_width=220)
+                        next_btn = gr.Button("Next step", variant="primary", visible=False, scale=0, min_width=280)
                     next_target = gr.State("home")
                     activity = H()
                     with gr.Accordion("Prepare the period (one click)", open=True) as hands_acc:
@@ -1984,6 +2072,7 @@ def build_app(services: Services) -> gr.Blocks:
                                                    column_widths=["5%", "8%", "14%", "10%", "24%", "9%", "30%"])
                         hands_wp = gr.File(label="Reconciliation workpapers (PDF)", file_count="multiple",
                                            interactive=False, visible=False)
+                    H(LINKS_TIP)
 
             # ---------------------------------------------------------------- Documents
             with gr.Tab("Documents", id="docs") as docs_tab:
@@ -2656,15 +2745,30 @@ def build_app(services: Services) -> gr.Blocks:
 
             # ---------------------------------------------------------------- System
             with gr.Tab("System", id="system") as system_tab:
-                H(ui.page_title("System", "Local AI, privacy and storage status for this computer."))
-                sys_box = H()
-                sys_btn = gr.Button("Check again", variant="primary")
-                H(ui.section("Verify installation") + '<div class="pla-help">A full read-only check of this '
-                  "installation: Python, components, the data folder, free space, the local AI and its models, and "
-                  "every client database (integrity, audit trail, checkpoints). The same check runs from "
-                  "<code>verify.bat</code>. It never changes your data.</div>")
-                verify_install_btn = gr.Button("Run the installation check", scale=0, min_width=280)
+                H(ui.page_title("System", "About this installation, the local AI and privacy status, sample "
+                                "data, and archived clients."))
+                H(ui.section("About"))
+                about_box = H()
+                with gr.Row(elem_classes="pla-actionrow"):
+                    open_data_btn = gr.Button("Open the data folder", scale=0, min_width=220)
+                    verify_install_btn = gr.Button("Run the installation check", scale=0, min_width=260)
+                    show_new_btn = gr.Button("What's new in this version", scale=0, min_width=240)
+                H('<div class="pla-help">The installation check is read-only: Python, components, the data folder, '
+                  "free space, the local AI and its models, and every client database (integrity, audit trail, "
+                  "checkpoints). The same check runs from <code>verify.bat</code>.</div>")
+                about_msg = H()
                 verify_install_box = H()
+                H(ui.section("Status"))
+                sys_box = H()
+                sys_btn = gr.Button("Check again", scale=0, min_width=160, size="sm")
+                H(ui.section("Sample data") + '<div class="pla-help">The <b>practice client</b> holds sample entries '
+                  "and a sample bank statement, separate from your real clients, with a guided five-step path on "
+                  "Home. Open the one you have, or start a fresh one to practice again from the beginning.</div>")
+                with gr.Row(elem_classes="pla-actionrow"):
+                    sys_practice_btn = gr.Button("Open the practice client (sample data)", variant="primary",
+                                                 scale=0, min_width=380)
+                    sys_practice_new_btn = gr.Button("Start a fresh practice client", scale=0, min_width=260)
+                sys_practice_msg = H()
                 H(ui.section("Client workspace") + '<div class="pla-help"><b>Archive</b> takes a client out of the '
                   "client list without deleting anything: its whole folder (database, documents, search index, "
                   "reports) moves to the <code>archived</code> folder in the data folder, and the archive is "
@@ -2678,27 +2782,52 @@ def build_app(services: Services) -> gr.Blocks:
                 def archived_list(items):
                     if not items:
                         H(ui.empty_state("No archived clients", "Archived clients appear here, with a Restore button. "
-                                         "Archiving never deletes anything."))
+                                         "Archiving never deletes anything.",
+                                         "To archive one: select it at the top, then click Archive client…"))
                         return
                     for it in items:
                         with gr.Row(elem_classes="pla-archived-row", equal_height=True):
                             H(archived_row_html(it), elem_classes="pla-archived-text")
                             btn = gr.Button("Restore", variant="primary", scale=0, min_width=140,
                                             interactive=bool(it["ready"]), key=f"restore-{it['client_id']}")
-                            btn.click(lambda c=it["client_id"]: restore(c), None,
+                            btn.click(lambda c=it["client_id"], pr=gr.Progress(): restore(c, pr), None,
                                       [client, restore_msg, archived_state, archive_msg, tabs])
 
                 archived_refresh_btn = gr.Button("Refresh the list", scale=0, min_width=200, size="sm")
-                with gr.Accordion("What this tool will and will not do", open=False):
+                H(ui.section("Help") + LINKS_TIP)
+                with gr.Accordion("What this tool will and will not do", open=False) as will_acc:
                     gr.Markdown(ui.what_it_does())
 
         # ================================================================ events
         theme_btn.click(None, js=TOGGLE_JS)
+        # Window title follows the client ("Acme Plumbing LLC · Private Ledger AI").
+        header_box.change(None, None, None, js="() => { setTimeout(() => { const n = document.querySelector("
+                          "'.pla-header-client .name:not(.none)'); document.title = n ? n.textContent.trim() + "
+                          "' · Private Ledger AI' : 'Private Ledger AI'; }, 50); }")
+        # The status pills (local AI, offline guard, lock) refresh every minute, so starting Ollama while the
+        # app is open clears "Local AI not running" without a reload. One local check; nothing else runs.
+        status_timer = gr.Timer(60)
+        status_timer.tick(header_quiet, [client], [header_box], queue=False, show_progress="hidden")
+        new_ok.click(dismiss_whats_new, None, [new_row], queue=False)
+        show_new_btn.click(show_whats_new, None, [new_row, new_html], queue=False,
+                           js="() => { window.scrollTo({top: 0, behavior: 'smooth'}); }")
+        open_data_btn.click(open_data_folder, None, [about_msg])
+        system_tab.select(about, None, [about_box])
+        read_btn.click(lambda: (gr.Tabs(selected="system"), gr.Accordion(open=True)), None, [tabs, will_acc])
+        practice_btn.click(open_practice, None, [client, first_msg])
+        sys_practice_btn.click(lambda pr=gr.Progress(): open_practice(False, pr), None, [client, sys_practice_msg]).then(
+            lambda: gr.Tabs(selected="home"), None, [tabs])
+        sys_practice_new_btn.click(lambda pr=gr.Progress(): open_practice(True, pr), None,
+                                   [client, sys_practice_msg]).then(lambda: gr.Tabs(selected="home"), None, [tabs])
+        new_practice_btn.click(lambda pr=gr.Progress(): open_practice(False, pr), None, [client, client_msg]).then(
+            lambda: (gr.Row(visible=False), gr.Tabs(selected="home")), None, [new_client_row, tabs])
         new_client_btn.click(lambda: gr.Row(visible=True), None, [new_client_row])
         archive_outputs = [archive_dlg, archive_head, archive_confirm, archive_go, archive_target, archive_err]
-        archive_open_btn.click(open_archive, [client], archive_outputs)
+        FOCUS_CONFIRM = ("() => { setTimeout(() => { const box = document.querySelector('#pla-archive-dialog input, "
+                         "#pla-archive-dialog textarea'); if (box) box.focus(); }, 150); }")
+        archive_open_btn.click(open_archive, [client], archive_outputs).then(None, js=FOCUS_CONFIRM)
         sys_archive_btn.click(open_archive, [client], archive_outputs, js="(c) => { window.scrollTo({top: 0, "
-                              "behavior: 'smooth'}); return c; }").then(
+                              "behavior: 'smooth'}); return c; }").then(None, js=FOCUS_CONFIRM).then(
             lambda c: "" if c else ui.banner("warning", "Select a client first",
                                              "Choose the client to archive in the Client workspace list."),
             [client], [restore_msg])
@@ -2730,7 +2859,8 @@ def build_app(services: Services) -> gr.Blocks:
 
         def reset_recon():
             hide = gr.Dataframe(value=[], visible=False)
-            return (ui.empty_state("No reconciliation run yet", "Choose a statement and a cash account, then click "
+            return (ui.empty_state("No reconciliation run yet", "Matches, open statement lines and outstanding "
+                                   "items appear here.", "Next: choose a statement and a cash account, then click "
                                    "Run matching."), "", hide, "", hide, "", hide, "", hide,
                     gr.DownloadButton(visible=False), [], "", gr.Column(visible=False), gr.Accordion(visible=False),
                     gr.DownloadButton(visible=False))
@@ -2789,7 +2919,6 @@ def build_app(services: Services) -> gr.Blocks:
             pending = q.queue_rows(ws_of(cid), "Pending", "All types")
             return gr.Tabs(selected="review"), "Pending", "All types", (pending[0][0] if pending else gr.skip())
 
-        practice_btn.click(practice_client, None, [client, first_msg])
         next_btn.click(go_next, [client, next_target], [tabs, status_filter, kind_filter, pid])
         home_tab.select(home, [client], home_outputs)
 
@@ -2972,7 +3101,9 @@ def build_app(services: Services) -> gr.Blocks:
             refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs)
         close_tab.select(lambda c, a: investigate_choices(c, a), [client, inv_account], [inv_account])
         switch.then(lambda c: (investigate_choices(c), None, None, "", None, "", ui.empty_state(
-            "No investigation yet", "Choose an account and click Investigate."), gr.Row(visible=False), "", "",
+            "No investigation yet", "Choose an account and click Investigate.",
+            "Tip: the dates default to the latest reconciled statement of the account, or its latest month of "
+            "activity."), gr.Row(visible=False), "", "",
                                gr.Row(visible=False)),
                     [client], [inv_account, inv_from, inv_to, inv_amount, inv_line, *inv_run_outputs, pj_inv_row])
         suggest_btn.click(suggest_all, [client, exc_state, acct_state], [suggest_msg]).then(
@@ -3057,10 +3188,15 @@ def build_app(services: Services) -> gr.Blocks:
             t.select(lambda ts: "" if time.time() - (ts or 0) > 4 else gr.skip(), [nav_ts], [nav_msg], queue=False)
 
         demo.load(archived_items, None, [archived_state])
+        demo.load(whats_new_now, None, [new_row, new_html])
+        demo.load(about, None, [about_box])
         demo.load(lambda: (system_html(), gr.Dropdown(choices=client_choices(), value=None), *home(None)), None,
                   [sys_box, client, *home_outputs])
 
     return demo
+
+
+ICON_PATH = Path(__file__).resolve().parent / "assets" / "icon.png"
 
 
 def launch_kwargs(services: Services) -> dict:
@@ -3070,6 +3206,7 @@ def launch_kwargs(services: Services) -> dict:
         server_port=s.port,
         share=False,
         inbrowser=True,
+        favicon_path=str(ICON_PATH),
         theme=build_theme(),
         css=CSS,
         js=HEAD_JS,

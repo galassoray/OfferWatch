@@ -23,6 +23,7 @@ LIGHT = {
     "bg": "#f4f6f8", "surface": "#ffffff", "surface-2": "#f8fafc", "border": "#dde3ea", "border-strong": "#c4ccd6",
     "text": "#17212d", "text-2": "#4b5767", "text-3": "#6b7684",
     "brand": "#1f4f8f", "brand-hover": "#183f73", "brand-soft": "#e8f0fb", "brand-ink": "#ffffff",
+    "fill": "#1f4f8f", "fill-hover": "#183f73", "link": "#1d4f91", "focus": "#2563eb", "tab-active": "#1f4f8f",
     "header": "#14273f", "header-ink": "#ffffff", "header-ink-2": "#b9c6d8",
     "success": "#13723b", "success-bg": "#ecf8f0", "success-bd": "#9fd8b4",
     "warning": "#8a4b00", "warning-bg": "#fff7e6", "warning-bd": "#f1cf8b",
@@ -32,7 +33,9 @@ LIGHT = {
 DARK = {
     "bg": "#0d131b", "surface": "#141c26", "surface-2": "#1a2330", "border": "#283444", "border-strong": "#384658",
     "text": "#e7ecf2", "text-2": "#aeb9c7", "text-3": "#8592a3",
-    "brand": "#4b8ad8", "brand-hover": "#62a0ec", "brand-soft": "#17263a", "brand-ink": "#ffffff",
+    "brand": "#6ea5e8", "brand-hover": "#8dbaf0", "brand-soft": "#16283f", "brand-ink": "#ffffff",
+    # filled buttons stay a deep blue so white text keeps AA contrast; links and accents use a lighter tone
+    "fill": "#2b63a8", "fill-hover": "#3672bd", "link": "#8dbaf0", "focus": "#93c5fd", "tab-active": "#8dbaf0",
     "header": "#0a1420", "header-ink": "#f3f6fa", "header-ink-2": "#93a4ba",
     "success": "#6fd39a", "success-bg": "#0f2519", "success-bd": "#1f5636",
     "warning": "#f3c56b", "warning-bg": "#2a2010", "warning-bd": "#6a4f14",
@@ -73,10 +76,10 @@ def build_theme() -> gr.themes.Base:
         input_border_color_focus=L["brand"], input_border_color_focus_dark=D["brand"],
         input_border_width="1px", input_shadow="none", input_shadow_focus=f"0 0 0 3px {L['brand-soft']}",
         input_shadow_focus_dark=f"0 0 0 3px {D['brand-soft']}",
-        button_primary_background_fill=L["brand"], button_primary_background_fill_dark=D["brand"],
-        button_primary_background_fill_hover=L["brand-hover"], button_primary_background_fill_hover_dark=D["brand-hover"],
+        button_primary_background_fill=L["fill"], button_primary_background_fill_dark=D["fill"],
+        button_primary_background_fill_hover=L["fill-hover"], button_primary_background_fill_hover_dark=D["fill-hover"],
         button_primary_text_color=L["brand-ink"], button_primary_text_color_dark=D["brand-ink"],
-        button_primary_border_color=L["brand"], button_primary_border_color_dark=D["brand"],
+        button_primary_border_color=L["fill"], button_primary_border_color_dark=D["fill"],
         button_secondary_background_fill=L["surface"], button_secondary_background_fill_dark=D["surface-2"],
         button_secondary_background_fill_hover=L["surface-2"], button_secondary_background_fill_hover_dark=D["border"],
         button_secondary_text_color=L["text"], button_secondary_text_color_dark=D["text"],
@@ -91,7 +94,7 @@ def build_theme() -> gr.themes.Base:
         table_odd_background_fill=L["surface-2"], table_odd_background_fill_dark=D["surface-2"],
         checkbox_label_background_fill_selected=L["brand-soft"],
         checkbox_label_background_fill_selected_dark=D["brand-soft"],
-        link_text_color=L["brand"], link_text_color_dark=D["brand-hover"],
+        link_text_color=L["link"], link_text_color_dark=D["link"],
     )
 
 
@@ -312,6 +315,138 @@ a.pla-act-busy { opacity: .55; pointer-events: none; }
 
 /* subordinate actions look quieter than the primary one */
 button.secondary.pla-quiet, .pla-quiet button { opacity: .92; }
+
+/* =====================================================================================
+   Polish layer (v1.1): one spacing scale, one type scale, one application chrome,
+   visible keyboard focus everywhere, calmer tables. Later rules win over the above.
+   Spacing: 4 · 8 · 12 · 16 · 24 · 32 px.   Type: 22 / 17 / 15 / 14 / 13 / 12 px.
+   ===================================================================================== */
+:root, .dark { --pla-s1: 4px; --pla-s2: 8px; --pla-s3: 12px; --pla-s4: 16px; --pla-s5: 24px; --pla-s6: 32px; }
+.gradio-container { --layout-gap: 12px; }
+
+/* Empty message areas take no space until they have something to say (they still show a
+   spinner while their operation runs, because the status tracker is then not hidden). */
+.block:has(> .html-container > .prose:empty):has(> [data-testid="status-tracker"].hide) { display: none !important; }
+
+/* ---------- application chrome: header + workspace bar + tabs read as one unit ---------- */
+#pla-header-block { padding-bottom: 0 !important; margin-bottom: 0 !important; }
+#pla-header-block .html-container, #pla-header-block .prose { padding: 0 !important; margin: 0 !important; }
+.pla-header { border-radius: 12px 12px 0 0; padding: 10px 18px; min-height: 58px; }
+.pla-bar { border-radius: 0 0 12px 12px !important; border-top: 0 !important; margin-top: calc(-1 * var(--layout-gap)) !important;
+  padding: 6px 12px 8px !important; background: var(--pla-surface) !important; box-shadow: 0 1px 0 var(--pla-border); }
+.dark .pla-bar { background: var(--pla-surface) !important; border-color: var(--pla-border) !important; }
+.pla-bar > .block, .pla-bar .form { border: 0 !important; box-shadow: none !important; background: transparent !important; }
+.pla-bar button { margin-bottom: 2px; white-space: nowrap; }
+.pla-bar label span[data-testid="block-info"] { font-size: 12px !important; text-transform: uppercase; letter-spacing: .05em;
+  color: var(--pla-text-3) !important; }
+#pla-theme-btn { max-width: 140px; }
+
+/* tab bar */
+.tab-wrapper { margin-bottom: var(--pla-s2); }
+.tab-container button[role="tab"] { font-size: 14.5px; font-weight: 500; padding: 10px 14px !important; color: var(--pla-text-2) !important;
+  border-radius: 6px 6px 0 0; }
+.tab-container button[role="tab"]:hover { color: var(--pla-text) !important; background: var(--pla-surface-2); }
+.tab-container button[role="tab"][aria-selected="true"] { color: var(--pla-tab-active) !important; font-weight: 650; }
+.tab-container button[role="tab"][aria-selected="true"]::after { background: var(--pla-tab-active) !important; height: 3px !important; }
+/* sub-tabs are quieter than the main tabs */
+.tabs .tabs .tab-container button[role="tab"] { font-size: 14px; padding: 8px 12px !important; }
+
+/* ---------- keyboard focus: always visible, same ring everywhere ---------- */
+button:focus-visible, [role="tab"]:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-visible,
+input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible, select:focus-visible {
+  outline: 2px solid var(--pla-focus) !important; outline-offset: 2px !important; border-radius: 6px; }
+input:focus-visible, textarea:focus-visible { outline: 2px solid var(--pla-focus) !important; outline-offset: 0 !important; }
+label:has(input[type="radio"]:focus-visible), label:has(input[type="checkbox"]:focus-visible) {
+  outline: 2px solid var(--pla-focus); outline-offset: 2px; border-radius: 6px; }
+td:focus-visible, th:focus-visible { outline: 2px solid var(--pla-focus) !important; outline-offset: -2px !important; }
+a.pla-link:focus-visible, a.pla-act:focus-visible { outline: 2px solid var(--pla-focus) !important; outline-offset: 2px; }
+.pla-skip { position: absolute; left: -9999px; top: 8px; z-index: 60; background: var(--pla-surface); color: var(--pla-text);
+  padding: 8px 14px; border: 2px solid var(--pla-focus); border-radius: 8px; }
+.pla-skip:focus { left: 16px; }
+
+/* ---------- links, actions and pills in both modes ---------- */
+a.pla-link, a[href^="#nav:"]:not(.pla-act):not([href^="#nav:act:"]) { color: var(--pla-link) !important; }
+a.pla-act, a[href^="#nav:act:"] { color: var(--pla-link) !important; border-color: var(--pla-link); }
+a.pla-act:hover, a[href^="#nav:act:"]:hover { background: var(--pla-fill); border-color: var(--pla-fill); color: #fff !important; }
+.pla-ev-good { color: var(--pla-success) !important; } .pla-ev-attn { color: var(--pla-warning) !important; }
+.pla-ev-bad { color: var(--pla-danger) !important; }
+.dark .pla-pill { border-color: var(--pla-border-strong); background: var(--pla-surface-2); }
+.dark .pla-pill.sample { background: #f59e0b !important; border-color: #f59e0b !important; }
+
+/* ---------- rhythm: titles, sections, help, banners ---------- */
+.pla-page-title { font-size: 22px; margin: var(--pla-s2) 0 var(--pla-s1); line-height: 1.25; }
+.pla-page-sub { font-size: 14px; margin: 0 0 var(--pla-s2); max-width: 980px; line-height: 1.45; }
+.pla-section { font-size: 17px; margin: var(--pla-s4) 0 var(--pla-s2); line-height: 1.3; }
+.pla-help, .pla-help p { line-height: 1.5; max-width: 1100px; }
+.pla-banner { margin: var(--pla-s2) 0; }
+.pla-empty { padding: var(--pla-s5) var(--pla-s4); }
+.pla-empty .next b { color: var(--pla-text); }
+
+/* ---------- tables: denser, calmer, numbers aligned ---------- */
+table td, table th { font-size: 13.5px !important; }
+/* data tables use the interface font (not a code font) with aligned figures */
+.virtual-table-viewport td, .virtual-table-viewport th, .table-wrap td, .table-wrap th,
+.virtual-table-viewport td *, .table-wrap td * { font-family: var(--font) !important; font-variant-numeric: tabular-nums; }
+.table-wrap td .cell-wrap, .virtual-table-viewport td .cell-wrap { padding: 5px 8px !important; line-height: 1.4; }
+.table-wrap th, .virtual-table-viewport th { background: var(--pla-surface-2) !important; color: var(--pla-text-2) !important;
+  font-size: 12.5px !important; text-transform: uppercase; letter-spacing: .03em; }
+.table-wrap tr:hover td, .virtual-table-viewport tbody tr:hover td { background: var(--pla-brand-soft) !important; }
+
+/* ---------- first screen ---------- */
+.pla-start { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--pla-s3); margin: var(--pla-s3) 0; }
+@media (max-width: 1000px) { .pla-start { grid-template-columns: 1fr; } }
+.pla-start-card { border: 1px solid var(--pla-border); border-radius: 12px; background: var(--pla-surface); padding: var(--pla-s4); }
+.pla-start-card .n { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--pla-text-3); }
+.pla-start-card .t { font-size: 17px; font-weight: 650; color: var(--pla-text); margin: var(--pla-s1) 0; }
+.pla-start-card .d { font-size: 14px; color: var(--pla-text-2); line-height: 1.5; }
+.pla-start-card ul { margin: var(--pla-s2) 0 0 18px; padding: 0; font-size: 14px; color: var(--pla-text-2); }
+.pla-start-card.will li::marker { color: var(--pla-success); }
+.pla-startcol .pla-start-card { border: 0; padding: 0 0 var(--pla-s2); background: transparent; }
+.pla-startcol > .block, .pla-startcol .form { border: 0 !important; box-shadow: none !important; padding-left: 0 !important;
+  padding-right: 0 !important; background: transparent !important; }
+.pla-startrow { gap: var(--pla-s3) !important; }
+.pla-nextrow > button { white-space: nowrap; max-height: none !important; padding-left: 20px; padding-right: 20px; }
+.pla-startcol { border: 1px solid var(--pla-border) !important; border-radius: 12px !important; background: var(--pla-surface) !important;
+  padding: var(--pla-s3) var(--pla-s4) !important; }
+
+/* ---------- what's new / about ---------- */
+.pla-new { border: 1px solid var(--pla-info-bd); border-left: 4px solid var(--pla-link); border-radius: 10px; background: var(--pla-surface);
+  padding: var(--pla-s3) var(--pla-s4); }
+.pla-new .t { font-weight: 650; color: var(--pla-text); } .pla-new ul { margin: var(--pla-s1) 0 0 18px; padding: 0; }
+.pla-new li { font-size: 14px; color: var(--pla-text-2); margin: 2px 0; }
+.pla-newrow { align-items: center !important; gap: var(--pla-s3) !important; }
+.pla-about { display: flex; gap: var(--pla-s4); align-items: center; border: 1px solid var(--pla-border); border-radius: 12px;
+  background: var(--pla-surface); padding: var(--pla-s4); }
+.pla-about img { width: 56px; height: 56px; border-radius: 12px; }
+.pla-about .t { font-size: 20px; font-weight: 650; color: var(--pla-text); }
+.pla-about .v { font-size: 13px; color: var(--pla-text-3); font-variant-numeric: tabular-nums; }
+.pla-about .d { font-size: 14.5px; color: var(--pla-text-2); margin-top: 2px; }
+.pla-about .local { display: inline-block; margin-top: var(--pla-s2); font-size: 13px; font-weight: 600; color: var(--pla-success);
+  border: 1px solid var(--pla-success-bd); background: var(--pla-success-bg); border-radius: 999px; padding: 2px 10px; }
+.pla-kv { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: var(--pla-s2); }
+.pla-kv, .pla-kv tbody, .pla-kv tr, .pla-kv td { border: 0 !important; background: transparent !important; }
+/* tables inside cards: hairlines between rows only (the default prose table draws a full grid) */
+.pla-cash, .pla-cash tbody, .pla-cash tr, .pla-cash td, .pla-cash th { border-left: 0 !important; border-right: 0 !important;
+  border-top: 0 !important; background: transparent !important; }
+.pla-cash td, .pla-cash th { border-bottom: 1px solid var(--pla-border) !important; color: var(--pla-text); }
+.pla-cash tr.tot td, .pla-inv-box tr.tot td { border-top: 2px solid var(--pla-border-strong) !important; }
+.pla-kv td { padding: 6px 8px; border-bottom: 1px solid var(--pla-border) !important; vertical-align: top; color: var(--pla-text); }
+.pla-kv td:first-child { color: var(--pla-text-3); width: 210px; }
+.pla-kv code { font-size: 13px; overflow-wrap: anywhere; }
+
+/* ---------- brand mark ---------- */
+.pla-brand-row { display: flex; align-items: center; gap: 10px; }
+svg.pla-logo { width: 32px; height: 32px; flex: none; }
+svg.pla-logo-lg { width: 56px; height: 56px; flex: none; }
+.dark .pla-header svg.pla-logo rect:first-child { stroke: var(--pla-border-strong); stroke-width: 1; }
+
+/* ---------- progress: buttons that started something look busy ---------- */
+.pla-progress { display: flex; align-items: center; gap: var(--pla-s2); font-size: 14px; color: var(--pla-text-2); padding: var(--pla-s2) 0; }
+.pla-spinner { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--pla-border-strong); border-top-color: var(--pla-link);
+  animation: pla-spin .8s linear infinite; flex: none; }
+@keyframes pla-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .pla-spinner { animation: none; } }
+.progress-text, .eta-bar { font-variant-numeric: tabular-nums; }
 """
 )
 

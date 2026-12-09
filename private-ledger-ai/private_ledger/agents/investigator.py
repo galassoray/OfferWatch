@@ -236,7 +236,7 @@ def _books(conn, inv: Investigation) -> None:
                     "lines": e.lines} for e in mine]
     inv.pending = [{"id": p.ref, "date": p.date, "memo": p.memo, "effect_cents": _effect(p, inv.account)}
                    for p in history.pending_journal_proposals(conn)
-                   if inv.account in p.accounts and (not p.date or p.date <= inv.end)]
+                   if inv.account in p.accounts and (not p.date or inv.start <= p.date <= inv.end)]
 
 
 # ------------------------------------------------------------------ the outside source
@@ -756,7 +756,8 @@ def _recommend(ws, inv: Investigation) -> None:
         if c.fix.kind == "manual":
             inv.recommended = Step("manual", f"{c.title}. {c.fix.text}")
             return
-    actionable = [c for c in inv.causes if c.fix.kind in ("manual", "existing", "action")]
+    actionable = [c for c in inv.causes if c.fix.kind in ("manual", "existing", "action")
+                  and not (c.key == "pending" and c.confidence == LOW)]
     if actionable:
         c = actionable[0]
         verb = {"action": "Check first, then", "existing": "Check first:", "manual": ""}[c.fix.kind]
@@ -776,8 +777,12 @@ def _recommend(ws, inv: Investigation) -> None:
                                   if inv.account_type == "asset" and month_end.CASHY.search(inv.account_name or "")
                                   else "."))
     else:
-        inv.recommended = Step("none", "No action needed: every difference is accounted for by items that will clear "
-                               "on their own." if inv.causes else "No action needed: nothing is out of line.")
+        waiting = [c for c in inv.causes if c.key == "pending"]
+        inv.recommended = Step("none", ("No action needed: every difference is accounted for by items that will "
+                                        "clear on their own." if inv.difference_cents else
+                                        "No action needed: nothing is out of line.")
+                               + (f" {len(waiting)} draft(s) for this account are waiting in the Review Queue and "
+                                  "are not in any balance yet." if waiting else ""))
 
 
 def _cite(inv: Investigation) -> None:
@@ -804,9 +809,12 @@ def _cite(inv: Investigation) -> None:
 def _headline(inv: Investigation) -> str:
     if inv.focus_line and inv.focus_line.get("resolved"):
         return f"Statement line {inv.focus_line.get('line_ref')} is already {inv.focus_line['resolved']['status']}."
-    top = next((c for c in inv.causes if c.fix.kind != "none"), None)
+    top = next((c for c in inv.causes if c.fix.kind != "none"
+                and not (c.key == "pending" and c.confidence == LOW)), None)
     if inv.difference_cents is None and top is None:
-        return f"Nothing out of line found for account {inv.account} from {inv.start} to {inv.end}."
+        waiting = sum(1 for c in inv.causes if c.key == "pending")
+        return (f"Nothing out of line found for account {inv.account} from {inv.start} to {inv.end}."
+                + (f" {waiting} draft(s) are waiting for review." if waiting else ""))
     lead = (f"Difference {money(inv.difference_cents)} ({inv.difference_label})." if inv.difference_cents is not None
             else "")
     if inv.unexplained_cents == 0 and top is None:

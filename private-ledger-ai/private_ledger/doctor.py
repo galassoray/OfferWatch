@@ -120,9 +120,9 @@ def _port(settings) -> Check:
                          "Use that browser tab (or close the other run.bat window first).")
     except Exception:
         pass
-    return Check("Web port", FAIL, f"another program is using port {port}",
-                 f"Close that program, or start on another port: in Command Prompt run  set PLA_PORT={port + 1}  "
-                 "then run.bat from the same window.")
+    return Check("Web port", WARN, f"another program is using port {port}",
+                 "The app starts on the next free port by itself and shows the address. To choose the port "
+                 f"yourself: in Command Prompt run  set PLA_PORT={port + 1}  then run.bat from the same window.")
 
 
 def ollama_executable() -> str | None:
@@ -291,12 +291,15 @@ def startup_checks() -> tuple[int, str]:
     if settings is not None:
         checks += [c for c in _data_folder(settings) if c.name == "Data folder"]
         port = _port(settings)
-        if port.status == WARN:      # already running
+        if port.status == WARN and "already running" in port.detail:
             return ALREADY_RUNNING, f" {port.detail}. Opening it in your browser."
-        checks.append(port)
+        note = (f" Note: {port.detail}; the app will use the next free port and show its address."
+                if port.status == WARN else "")
+    else:
+        note = ""
     bad = [c for c in checks if c.status == FAIL]
     if not bad:
-        return 0, ""
+        return 0, note
     text = "\n".join(f" PROBLEM: {c.name}: {c.detail}\n   Fix: {c.fix}" for c in bad)
     return 1, text + "\n Run verify.bat for a full check."
 
@@ -306,7 +309,8 @@ def main() -> int:
         try:
             code, text = startup_checks()
         except Exception as exc:
-            code, text = 1, f" PROBLEM: the start-up check failed: {exc}\n   Fix: run setup.bat again."
+            from private_ledger.plain import explain
+            code, text = 1, f" PROBLEM: the start-up check could not finish. {explain(exc)}\n   Fix: run setup.bat again."
         if text:
             print(text)
         return code

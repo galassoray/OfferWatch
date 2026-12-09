@@ -199,7 +199,8 @@ def test_model_failure_is_reported_not_half_submitted(setup):
 
     svc._complete_fn = boom
     result = svc.draft_entry(ws.id, TASK)
-    assert result.status == "error" and "Cannot reach Ollama" in result.message
+    assert result.status == "error" and "did not answer" in result.message and "Start 'Ollama'" in result.message
+    assert "Cannot reach Ollama" in result.technical and "RuntimeError" not in result.message
     conn = ws.connect()
     assert review_queue.list_proposals(conn) == []
 

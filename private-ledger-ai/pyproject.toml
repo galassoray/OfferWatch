@@ -1,6 +1,6 @@
 [project]
 name = "private-ledger-ai"
-version = "0.1.0"
+version = "0.2.0"
 description = "Privacy-first local document intelligence for CPAs and bookkeepers"
 requires-python = ">=3.10"
 dependencies = ["gradio>=6.0,<7", "chromadb>=1.0,<2", "pypdf>=5.0", "httpx>=0.27", "openpyxl>=3.1", "fpdf2>=2.8,<3"]
@@ -18,4 +18,4 @@ addopts = "-q"
 filterwarnings = ["ignore::DeprecationWarning"]
 
 [tool.setuptools.package-data]
-private_ledger = ["templates/*.csv", "templates/*.xlsx"]
+private_ledger = ["templates/*.csv", "templates/*.xlsx", "ui/assets/*.svg", "ui/assets/*.png", "ui/assets/*.ico"]

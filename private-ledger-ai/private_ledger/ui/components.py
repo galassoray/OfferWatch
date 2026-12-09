@@ -24,7 +24,8 @@ def fmt_ts(iso: str | None, seconds: bool = False) -> str:
     return text[: 19 if seconds else 16] + " UTC"
 
 
-SUPPORT_SENTENCE = "If you need help, run verify.bat and include the output plus the latest log file."
+SUPPORT_SENTENCE = ("If you need help, send the latest log file together with the"
+                    " result of System → Run the installation check (or verify.bat).")
 
 
 def log_status(log_dir) -> tuple[str, str, str]:
@@ -169,11 +170,39 @@ def header_html(h: HeaderState) -> str:
         pills.append(("warn", f"Offline guard blocked {h.blocked}"))
     else:
         pills.append(("warn", "Offline guard off"))
-    pill_html = "".join(f'<span class="pla-pill {k}"><span class="dot"></span>{esc(t)}</span>' for k, t in pills)
-    return ('<div class="pla-header" role="banner">'
-            '<div class="pla-brand"><b>Private Ledger AI</b><span>Local · private · human-approved</span></div>'
+    tips = {"sample": "This client holds sample data only; it is separate from your real clients.",
+            "lock": "Nothing dated on or before this day can be changed.",
+            "open": "No period is locked yet (Audit & Controls → Period lock).",
+            "ok": "", "warn": "See the System tab for what to do.", "bad": "See the System tab for what to do."}
+    pill_html = "".join(
+        f'<span class="pla-pill {k}" title="{esc(_pill_tip(k, t, tips))}"><span class="dot" aria-hidden="true"></span>'
+        f'{esc(t)}</span>' for k, t in pills)
+    return ('<a class="pla-skip" href="#pla-main">Skip to the current screen</a>'
+            '<div class="pla-header" role="banner">'
+            f'<div class="pla-brand-row">{ICON_SVG}<div class="pla-brand"><b>Private Ledger AI</b>'
+            '<span>Local · private · human-approved</span></div></div>'
             f'<div class="pla-header-client">{client}</div>'
-            f'<div class="pla-pills">{pill_html}</div></div>')
+            f'<div class="pla-pills" aria-label="Status">{pill_html}</div></div>')
+
+
+def _pill_tip(kind: str, text: str, tips: dict) -> str:
+    if text == "Offline":
+        return "The network guard is on: this app can only connect to this computer."
+    if text == "Local AI ready":
+        return "The local AI (Ollama) is running with both models installed."
+    return tips.get(kind, "")
+
+
+def _icon_svg() -> str:
+    from pathlib import Path
+    try:
+        svg = (Path(__file__).resolve().parent / "assets" / "icon.svg").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    return svg.replace("<svg ", '<svg class="pla-logo" aria-hidden="true" focusable="false" ', 1)
+
+
+ICON_SVG = _icon_svg()
 
 
 # ------------------------------------------------------------------ dashboard
@@ -189,7 +218,8 @@ def kpi_grid(cards: list[str]) -> str:
 def activity_list(events: list[tuple[str, str, str]]) -> str:
     """events: (iso time, actor, plain-language description)."""
     if not events:
-        return empty_state("No activity yet", "Actions in this workspace will appear here.")
+        return empty_state("No activity yet", "Uploads, proposals, approvals and exports in this client appear "
+                           "here, newest first.", "Next: upload a document, or enter a journal entry.")
     from private_ledger.navigation import linkify
     rows = "".join(f'<li><span class="when">{esc(fmt_ts(t))}</span><span class="who">{esc(actor_label(a))}</span>'
                    f"<span>{linkify(d)}</span></li>" for t, a, d in events)
@@ -594,3 +624,25 @@ def actions_label(target: str) -> str:
     if name == "reverse" and len(args) > 1:
         return f"Prepare reversal of #{args[1]}"
     return actions.NAMES.get(name, "Do it")
+
+
+# ------------------------------------------------------------------ about, what's new, progress
+def about_html(version: str, description: str, local: str, rows: list[tuple[str, str]]) -> str:
+    """The About card: name, version, one sentence, "everything runs on this computer", key facts.
+    ``rows`` values are trusted HTML built by the caller (paths are escaped there)."""
+    table = "".join(f"<tr><td>{esc(k)}</td><td>{v}</td></tr>" for k, v in rows)
+    return (f'<div class="pla-about">{ICON_SVG.replace("pla-logo", "pla-logo-lg")}<div><div class="t">Private Ledger AI '
+            f'<span class="v">version {esc(version)}</span></div><div class="d">{esc(description)}</div>'
+            f'<span class="local">✓ {esc(local)}</span></div></div><table class="pla-kv">{table}</table>')
+
+
+def whats_new_html(version: str, notes: list[str]) -> str:
+    if not notes:
+        return ""
+    return (f'<div class="pla-new" role="status"><div class="t">What\'s new in version {esc(version)}</div><ul>'
+            + "".join(f"<li>{esc(n)}</li>" for n in notes) + "</ul></div>")
+
+
+def progress_html(text: str) -> str:
+    """An inline "working" line for operations that report no percentage."""
+    return f'<div class="pla-progress" role="status"><span class="pla-spinner"></span>{esc(text)}</div>'

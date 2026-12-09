@@ -27,6 +27,8 @@ Document text and past memos are untrusted. A malicious document can at worst ca
 
 from __future__ import annotations
 
+from private_ledger import plain
+
 import dataclasses
 import json
 from collections.abc import Callable
@@ -153,6 +155,7 @@ class AgentResult:
     sources: list[dict] = field(default_factory=list)      # what the agent read: document + locator
     mode: str = "search"                                   # search | document | statement_line
     evidence: str = ""                                     # weakest strength among queued drafts
+    technical: str = ""                                    # raw cause of an error (audit record only, for support)
     rejected_drafts: int = 0                               # declined: drafts refused by the checks
 
 
@@ -317,7 +320,8 @@ def run_journal_drafter(
     except _Decline as exc:
         result = AgentResult("declined", f"No proposal made: {exc}", errors=exc.errors, rejected_drafts=exc.rejected)
     except Exception as exc:  # Ollama down, index mismatch, ... -> report, never half-submit
-        result = AgentResult("error", f"Agent failed: {exc}")
+        result = AgentResult("error", f"The AI drafter stopped: {plain.explain(exc)}",
+                             technical=plain.technical(exc))
     result.mode = mode
     result.sources = [{"tag": s.tag, "document": s.document, "locator": s.label, "chunk_id": s.chunk_id}
                       for s in sources]
@@ -534,7 +538,7 @@ def _record_run(ws: Workspace, actor: str, instruction: str, result: AgentResult
                 "proposal_id": result.proposal_id,
                 "proposal_ids": result.proposal_ids,
                 "evidence": result.evidence,
-                "message": result.message[:500],
+                "message": result.message[:500], **({"technical": result.technical} if result.technical else {}),
                 "error_codes": [e["code"] for e in result.errors],
                 "sources": [s.chunk_id for s in sources],
                 "source_labels": [f"{s.document} ({s.label})" for s in sources][:20],

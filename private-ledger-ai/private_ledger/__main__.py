@@ -19,12 +19,15 @@ def main() -> int:
 
     # Gradio stages uploads in a temp folder. Keep those copies of client files
     # inside the app's own data folder (not the shared system temp).
-    try:
-        settings.upload_tmp_dir.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        print(f"Cannot write to the data folder {settings.data_dir}: {exc}\n"
-              "Choose a folder you can write to (Command Prompt: set PLA_DATA_DIR=C:\\Users\\<you>\\PrivateLedgerData,"
-              " then run.bat from that window), or ask IT to allow writing there.", file=sys.stderr)
+    from private_ledger import startup
+    problem = startup.data_folder_problem(settings.data_dir)
+    if not problem:
+        try:
+            settings.upload_tmp_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            problem = startup.data_folder_problem(settings.upload_tmp_dir)
+    if problem:
+        print(problem, file=sys.stderr)
         return 4
     os.environ["GRADIO_TEMP_DIR"] = str(settings.upload_tmp_dir)
 
@@ -48,22 +51,30 @@ def main() -> int:
                 print(f"                ollama pull {model}")
     else:
         from private_ledger.doctor import ollama_executable
-        if ollama_executable():
-            print("  Local AI    : Ollama is installed but NOT RUNNING. Start 'Ollama' from the Start menu.")
-        else:
-            print("  Local AI    : Ollama is NOT INSTALLED. Install it from https://ollama.com/download, then run")
-            print(f"                ollama pull {settings.chat_model}  and  ollama pull {settings.embed_model}")
-        print("                The app still opens: documents, entries and reviews work without it;")
-        print("                search, Ask and the AI agents work once Ollama is running.")
+        print("  Local AI    : " + startup.ollama_hint(bool(ollama_executable()), settings.chat_model,
+                                                       settings.embed_model))
+    # Port: if this app already runs there, open it; if another program uses it, take the next free one.
+    choice = startup.choose_port(settings.host, settings.port)
+    if choice.port is None:
+        print("\n" + choice.message, file=sys.stderr)
+        if choice.already_running:
+            import webbrowser
+            webbrowser.open(f"http://{settings.host}:{settings.port}")
+            return 0
+        return 3
+    if choice.port != settings.port:
+        print("  Note        : " + choice.message)
+        import dataclasses
+        settings = dataclasses.replace(settings, port=choice.port)
+        services.settings = settings
     print(f"  Address     : http://{settings.host}:{settings.port} (this computer only). Ctrl+C to stop.")
     demo = build_app(services)
     try:
         demo.queue(default_concurrency_limit=1).launch(**launch_kwargs(services))
     except OSError as exc:
         if "port" in str(exc).lower():
-            print(f"\nPort {settings.port} is already in use. Private Ledger AI is probably open in another "
-                  f"window: use http://{settings.host}:{settings.port} in your browser, or start this copy on "
-                  "another port (Command Prompt: set PLA_PORT=7861, then run.bat).", file=sys.stderr)
+            print(f"\nPort {settings.port} was taken while starting. Next step: run run.bat again (it picks a free "
+                  "port), or close the other program using it.", file=sys.stderr)
             return 3
         raise
     return 0
