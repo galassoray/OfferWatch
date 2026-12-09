@@ -34,6 +34,7 @@ from private_ledger.ui import agent_view
 from private_ledger.ui.errors import explain as errors_explain
 from private_ledger.ui.errors import guarded, set_log_dir
 from private_ledger.ui import components as ui
+from private_ledger.ui import delivery
 from private_ledger.ui import linked
 from private_ledger.ui import queries as q
 from private_ledger.ui.review_view import proposal_summary_md
@@ -651,7 +652,6 @@ def build_app(services: Services) -> gr.Blocks:
                          "Built from the books as they are now (read-only)." + audit_note(cid, "agent.run"))
         return head, gr.Dataframe(value=rows, visible=True), tag(cid, cl), "", gr.DownloadButton(visible=False)
 
-    @guarded("exporting the checklist")
     @guarded("preparing the month-end pack")
     def prepare_pack(cid, month, progress=gr.Progress()):
         hide = gr.Dataframe(value=[], visible=False)
@@ -663,7 +663,7 @@ def build_app(services: Services) -> gr.Blocks:
         pack = services.prepare_month_end_pack(cid, month.strip(), progress=lambda f, d: progress(max(f, 0.05), desc=d))
         order = linked.order_rows(pack.priority, with_origin=True)
         unmatched = linked.unmatched_rows(pack.unmatched, navigation.context(ws_of(cid))[1])
-        msg = ui.banner("success", f"Month-end pack {pack.batch_id} for {pack.month} is ready", pack.message +
+        msg = ui.banner("success", f"Month-end pack for {pack.month} is ready", pack.message +
                         " Work through the Review Queue in the order below; each item is still checked again when you "
                         "approve it." + audit_note(cid, "agent.run"))
         return (msg, gr.Dataframe(value=order, visible=bool(order)), gr.Dataframe(value=unmatched, visible=bool(unmatched)),
@@ -671,6 +671,7 @@ def build_app(services: Services) -> gr.Blocks:
                 gr.DownloadButton(value=str(pack.export_pdf.download), visible=True) if pack.export_pdf else no,
                 ui.close_package_html(pack.package, *navigation.context(ws_of(cid))) if pack.package else "")
 
+    @guarded("exporting the checklist")
     def export_month_end(cid, cl):
         cl = mine(cid, cl)
         if not cid or cl is None:
@@ -678,8 +679,9 @@ def build_app(services: Services) -> gr.Blocks:
         from private_ledger.reports import month_end as month_end_report
         out = month_end_report.export_csv(ws_of(cid), cl, services.actor, services.settings.upload_tmp_dir / "reports",
                                           audit.utc_now())
-        return (ui.banner("success", "Checklist exported", f"Saved as {out.saved.name}; SHA-256 {out.sha256[:16]}… "
-                          f"recorded in audit event #{out.audit_seq}."), gr.DownloadButton(value=str(out.download),
+        return (ui.banner("success", "Checklist ready", "Click Download checklist (CSV) to save it. A copy is kept "
+                          "in this client's folder." + audit_note(cid, "month_end.exported")),
+                gr.DownloadButton(value=str(out.download),
                                                                                          visible=True))
 
     @guarded("raising review notes")
@@ -794,7 +796,7 @@ def build_app(services: Services) -> gr.Blocks:
             " Start with Home → Review high-priority items, or work down the order below; each item is checked again "
             "when you approve it." + audit_note(cid, "agent.run"))
         msg = ui.banner(kind, (f"{rd.label} · " if rd else "")
-                        + f"run {r.batch_id}: {len(r.proposal_ids)} proposal(s) prepared for review", body)
+                        + f"{len(r.proposal_ids)} proposal(s) prepared for review", body)
         wps = [str(w.download) for w in r.workpapers]
         return (msg, ui.close_package_html(r.package, *navigation.context(ws_of(cid))) if r.package else "",
                 gr.Dataframe(value=rows, visible=bool(rows)), gr.Dataframe(value=order, visible=bool(order)),
@@ -1255,8 +1257,8 @@ def build_app(services: Services) -> gr.Blocks:
         out = tb_report.export_csv(ws_of(cid), tb, services.actor, services.settings.upload_tmp_dir / "reports",
                                    audit.utc_now())
         return (ui.banner("success", f"Trial balance exported ({tb.basis.lower()})",
-                          f"Saved in this client's reports folder as {out.saved.name}. SHA-256 {out.sha256[:16]}… is "
-                          f"recorded in audit event #{out.audit_seq}."),
+                          "Click Download trial balance (CSV) to save it. A copy is kept in this client's folder."
+                          + audit_note(cid, "trial_balance.exported")),
                 gr.DownloadButton(value=str(out.download), visible=True))
 
     @guarded("listing the recorded matches")
@@ -1435,8 +1437,8 @@ def build_app(services: Services) -> gr.Blocks:
         dl_dir = services.settings.upload_tmp_dir / "reports"
         path = recon_report.export_report(ws_of(cid), r, services.actor, dl_dir)
         pdf = recon_report.export_pdf(ws_of(cid), r, services.actor, dl_dir)
-        details.append(f"Workpaper saved in this client's folder as CSV and PDF; each file's SHA-256 is recorded in "
-                       f"the audit trail.{audit_note(cid, 'reconciliation.report_saved')}")
+        details.append("Workpaper ready as PDF and CSV (the buttons below save them). A copy of each is kept in this "
+                       f"client's folder and recorded in the audit trail.{audit_note(cid, 'reconciliation.report_saved')}")
         msg = steps_html + card + ui.banner("info", "Notes", items=details)
         _, documents = navigation.context(ws_of(cid))
         props = linked.match_rows(r.proposals)
@@ -1458,6 +1460,38 @@ def build_app(services: Services) -> gr.Blocks:
                 gr.Column(visible=False), gr.Accordion(visible=bool(prev)),
                 gr.DownloadButton(value=str(pdf.download), visible=True, label="Download workpaper (PDF)"))
 
+    # ================================================================ delivering files (installed app: Downloads)
+    def deliver(cid, value, title):
+        """Copy an offered file into Downloads (the installed app's window does not download by itself).
+        From source in a browser, the browser downloads it and this does nothing."""
+        if not delivery.saves_to_downloads():
+            return gr.skip()
+        if not value:
+            return ui.banner("info", f"Nothing to save yet", f"Create the {title.lower()} first.")
+        try:                                   # a blank template belongs to no client
+            client_name = ws_of(cid).name if cid and not title.endswith("template") else ""
+        except WorkspaceError:
+            client_name = ""
+        try:
+            d = delivery.save_copy(value, client_name, title)
+        except delivery.DeliveryError as exc:
+            return ui.banner("danger", f"{title} not saved", str(exc))
+        gr.Info(f"Saved to Downloads: {d.path.name}", duration=6)
+        return ui.saved_html(title, d.path, d.token)
+
+    def deliver_many(cid, values, title):
+        """Several files (for example one workpaper per statement): each into Downloads."""
+        if not delivery.saves_to_downloads():
+            return gr.skip()
+        items = [v if isinstance(v, str) else getattr(v, "path", None) or getattr(v, "name", None)
+                 for v in (values or [])]
+        out = [deliver(cid, v, f"{title} {i}" if len(items) > 1 else title) for i, v in enumerate(items, 1) if v]
+        return "".join(x for x in out if isinstance(x, str))
+
+    def deliver_workpaper(cid, evt: gr.DownloadData):
+        """A workpaper picked from a list of files (gr.File download event)."""
+        return deliver(cid, getattr(evt.file, "path", None), "Reconciliation workpaper")
+
     # ================================================================ navigation (one router for every link)
     N_NAV = 21          # outputs of `navigate` before the reconciliation outputs (see nav_outputs)
 
@@ -1469,6 +1503,11 @@ def build_app(services: Services) -> gr.Blocks:
         if not raw:
             return skip
         kind, args = navigation.parse(raw)
+        if kind == "file" and len(args) == 2 and args[0] in ("open", "show"):
+            ok, text = delivery.open_saved(args[1], reveal=args[0] == "show")
+            out = list(skip)
+            out[20] = ui.banner("success" if ok else "info", "Downloads", text)
+            return out
         if not cid and kind == "screen" and args and args[0] in ("system", "archived"):
             out = list(skip)                     # screens that do not belong to a client
             out[0], out[20] = gr.Tabs(selected="system"), ""
@@ -1898,9 +1937,9 @@ def build_app(services: Services) -> gr.Blocks:
         import shutil as _sh
         _sh.copy2(r.path, copy)
         return (ui.banner("success", f"Backup saved: {r.path.name}",
-                          f"{r.files} files, {r.bytes / 1024 / 1024:.1f} MB, SHA-256 {r.sha256[:16]}…, recorded in "
-                          f"audit event #{r.audit_seq} with a checkpoint. Saved in {r.path.parent}. Now copy it off "
-                          "this computer."), gr.DownloadButton(value=str(copy), visible=True), backup_listing(cid))
+                          f"{r.files} files, {r.bytes / 1024 / 1024:.1f} MB, kept in {r.path.parent}. Click Download "
+                          "the backup to save a copy, then keep it off this computer (a USB drive or the firm's file "
+                          "server)." + audit_note(cid, "client.backup_exported")), gr.DownloadButton(value=str(copy), visible=True), backup_listing(cid))
 
     @guarded("checking the installation")
     def install_check(progress=gr.Progress()):
@@ -2060,6 +2099,7 @@ def build_app(services: Services) -> gr.Blocks:
                                                    min_width=240)
                             hands_dl = gr.DownloadButton("Download close package (CSV)", visible=False, scale=0)
                             hands_pdf = gr.DownloadButton("Download close package (PDF)", visible=False, scale=0)
+                        hands_saved = H()
                         hands_msg = H()
                         hands_card = H()
                         hands_table = gr.Dataframe(headers=["Item", "Result", "Proposals", "Notes"], value=[],
@@ -2072,6 +2112,7 @@ def build_app(services: Services) -> gr.Blocks:
                                                    column_widths=["5%", "8%", "14%", "10%", "24%", "9%", "30%"])
                         hands_wp = gr.File(label="Reconciliation workpapers (PDF)", file_count="multiple",
                                            interactive=False, visible=False)
+                        hands_wp_saved = H()
                     H(LINKS_TIP)
 
             # ---------------------------------------------------------------- Documents
@@ -2259,9 +2300,12 @@ def build_app(services: Services) -> gr.Blocks:
                                                 file_types=[".csv", ".xlsx"], file_count="single", height=140)
                             with gr.Row():
                                 bulk_btn = gr.Button("Check and add to review queue", variant="primary", scale=3)
-                                gr.DownloadButton("CSV template", value=str(bulk_csv.TEMPLATE_PATH), size="sm", scale=1)
-                                gr.DownloadButton("Excel template", value=str(bulk_csv.XLSX_TEMPLATE_PATH), size="sm",
-                                                  scale=1)
+                                bulk_tpl_csv = gr.DownloadButton("CSV template", value=str(bulk_csv.TEMPLATE_PATH),
+                                                                 size="sm", scale=1)
+                                bulk_tpl_xlsx = gr.DownloadButton("Excel template",
+                                                                  value=str(bulk_csv.XLSX_TEMPLATE_PATH), size="sm",
+                                                                  scale=1)
+                            bulk_saved = H()
                             bulk_msg = H()
                             bulk_table = gr.Dataframe(headers=BULK_HEADERS, value=[], interactive=False, wrap=True,
                                                       label="Problems to fix (these entries were not queued)",
@@ -2324,6 +2368,7 @@ def build_app(services: Services) -> gr.Blocks:
                                                           min_width=320)
                                 pj_download = gr.DownloadButton(visible=False, scale=0, min_width=320)
                             pj_msg = H()
+                            pj_saved = H()
 
             # ---------------------------------------------------------------- Review Queue
             with gr.Tab("Review Queue", id="review") as review_tab:
@@ -2405,17 +2450,19 @@ def build_app(services: Services) -> gr.Blocks:
                     with gr.Row(elem_classes="pla-actionrow"):
                         recon_doc = gr.Dropdown(label="Bank statement", choices=[], scale=3)
                         recon_acct = gr.Dropdown(label="Cash account", choices=[], scale=2)
-                        recon_btn = gr.Button("Run matching", variant="primary", scale=1)
-                        recon_all_btn = gr.Button("Process end to end", variant="secondary", scale=1)
+                        recon_btn = gr.Button("Run matching", variant="primary", scale=0, min_width=170)
+                        recon_all_btn = gr.Button("Process end to end", variant="secondary", scale=0, min_width=200)
                     recon_msg = H(ui.empty_state("No reconciliation run yet",
                                                  "Run matching proposes matches; Process end to end also explains "
                                                  "exceptions and drafts entries for lines missing from the books.",
                                                  "Next: choose a statement and a cash account, then click Run "
                                                  "matching or Process end to end."))
                     with gr.Row():
-                        recon_dl = gr.DownloadButton("Download report", visible=False, scale=0, min_width=300)
+                        recon_dl = gr.DownloadButton("Download workpaper (CSV)", visible=False, scale=0,
+                                                     min_width=300)
                         recon_pdf = gr.DownloadButton("Download workpaper (PDF)", visible=False, scale=0,
                                                       min_width=300)
+                    recon_saved = H()
                     m_title = H()
                     m_table = gr.Dataframe(headers=MATCH_HEADERS, value=[], interactive=False, visible=False,
                                            datatype=linked.MATCH_TYPES,
@@ -2424,10 +2471,14 @@ def build_app(services: Services) -> gr.Blocks:
                     e_title = H()
                     e_table = gr.Dataframe(headers=EXC_HEADERS, value=[], interactive=False, wrap=True, visible=False,
                                            datatype=linked.EXC_TYPES,
-                                           label="Click an exception to see what can be done about it")
-                    with gr.Row(visible=False, elem_classes="pla-actionrow") as suggest_row:
-                        suggest_btn = gr.Button("Suggest entries for all exceptions missing from the books",
-                                                variant="secondary", scale=0, min_width=440)
+                                           label="Click an exception to see what can be done about it",
+                                           column_widths=["11%", "17%", "9%", "15%", "34%", "14%"])
+                    with gr.Row(visible=False, elem_classes="pla-actionrow pla-suggestrow") as suggest_row:
+                        suggest_btn = gr.Button("Draft entries for all missing lines", variant="secondary", scale=0,
+                                                min_width=300)
+                        H('<div class="pla-help">One journal entry for each statement line that is missing from the '
+                          "books, each checked against the statement and the books. Lines that point at an existing "
+                          "entry are never drafted. Everything goes to the Review Queue.</div>")
                     suggest_msg = H()
                     with gr.Column(visible=False) as exc_panel:
                         exc_card = H()
@@ -2516,6 +2567,7 @@ def build_app(services: Services) -> gr.Blocks:
                                                     min_width=240)
                                 pc_csv = gr.DownloadButton("Download close package (CSV)", visible=False, scale=0)
                                 pc_pdf = gr.DownloadButton("Download close package (PDF)", visible=False, scale=0)
+                            pc_saved = H()
                             pc_msg = H()
                             pc_card = H()
                             pc_table = gr.Dataframe(headers=["Item", "Result", "Proposals", "Notes"], value=[],
@@ -2528,6 +2580,7 @@ def build_app(services: Services) -> gr.Blocks:
                                                     column_widths=["5%", "8%", "14%", "10%", "24%", "9%", "30%"])
                             pc_wp = gr.File(label="Reconciliation workpapers (PDF)", file_count="multiple",
                                             interactive=False, visible=False)
+                            pc_wp_saved = H()
                         with gr.Tab("Month-end checklist", id="cl_checklist"):
                             with gr.Row(equal_height=True):
                                 me_month = gr.Textbox(label="Month (YYYY-MM)", value=ui.last_month(), scale=1)
@@ -2541,6 +2594,7 @@ def build_app(services: Services) -> gr.Blocks:
                                                     column_widths=["11%", "20%", "33%", "20%", "16%"])
                             me_msg = H()
                             me_dl = gr.DownloadButton("Download checklist (CSV)", visible=False)
+                            me_saved = H()
                             me_state = gr.State(None)
                             H(ui.section("Prepare the whole month-end pack") +
                               '<div class="pla-help">One run for the month above: the anomaly review (findings '
@@ -2556,6 +2610,7 @@ def build_app(services: Services) -> gr.Blocks:
                                                             min_width=300)
                                 pack_pdf = gr.DownloadButton("Download close package (PDF)", visible=False, scale=0,
                                                              min_width=300)
+                            pack_saved = H()
                             pack_msg = H()
                             pack_card = H()
                             pack_order = gr.Dataframe(headers=["#", "Proposal", "Group", "Type", "What", "Amount",
@@ -2639,7 +2694,8 @@ def build_app(services: Services) -> gr.Blocks:
                             verify_msg = H()
                             audit_table = gr.Dataframe(headers=q.AUDIT_HEADERS, value=[], interactive=False,
                                                        datatype=linked.AUDIT_TYPES,
-                                                       wrap=True, show_label=False)
+                                                       wrap=True, show_label=False,
+                                                       column_widths=["6%", "13%", "11%", "30%", "14%", "26%"])
                         with gr.Tab("Agent activity", id="au_activity"):
                             H('<div class="pla-help">Every AI agent run in this workspace, newest first: what it was '
                               "asked, what it read, what it proposed, or why it declined. Agents can only propose; "
@@ -2675,6 +2731,7 @@ def build_app(services: Services) -> gr.Blocks:
                                 backup_dl = gr.DownloadButton("Download the backup", visible=False, scale=0,
                                                               min_width=240)
                             backup_msg = H()
+                            backup_saved = H()
                             backup_list = H()
                         with gr.Tab("Period lock", id="au_lock"):
                             lock_status = H()
@@ -2706,10 +2763,11 @@ def build_app(services: Services) -> gr.Blocks:
                             with gr.Row(elem_classes="pla-actionrow"):
                                 coa_by = gr.Textbox(label="Imported by (your name or initials)", scale=2)
                                 coa_btn = gr.Button("Check and import", variant="primary", scale=1)
-                                gr.DownloadButton("CSV template", value=str(chart_file.TEMPLATE_PATH), size="sm",
-                                                  scale=0, min_width=140)
-                                gr.DownloadButton("Excel template", value=str(chart_file.TEMPLATE_PATH.with_suffix(
-                                    ".xlsx")), size="sm", scale=0, min_width=140)
+                                coa_tpl_csv = gr.DownloadButton("CSV template", value=str(chart_file.TEMPLATE_PATH),
+                                                                size="sm", scale=0, min_width=140)
+                                coa_tpl_xlsx = gr.DownloadButton("Excel template", value=str(
+                                    chart_file.TEMPLATE_PATH.with_suffix(".xlsx")), size="sm", scale=0, min_width=140)
+                            coa_saved = H()
                             coa_msg = H()
                             coa_rejected = gr.Dataframe(headers=["Row", "Code", "Why it was not applied"], value=[],
                                                         interactive=False, wrap=True, visible=False,
@@ -2742,6 +2800,7 @@ def build_app(services: Services) -> gr.Blocks:
                                 tb_dl = gr.DownloadButton("Download trial balance (CSV)", visible=False, scale=0,
                                                           min_width=280)
                             tb_msg = H()
+                            tb_saved = H()
 
             # ---------------------------------------------------------------- System
             with gr.Tab("System", id="system") as system_tab:
@@ -3189,6 +3248,25 @@ def build_app(services: Services) -> gr.Blocks:
         for t in (home_tab, docs_tab, ask_tab, journal_tab, review_tab, recon_tab, close_tab, audit_tab, system_tab):
             t.select(lambda ts: "" if time.time() - (ts or 0) > 4 else gr.skip(), [nav_ts], [nav_msg], queue=False)
 
+        # Every download point: in the installed app the file is copied into Downloads, with Open / Show in folder.
+        for btn, title, where in [
+                (hands_dl, "Close package", hands_saved), (hands_pdf, "Close package", hands_saved),
+                (pc_csv, "Close package", pc_saved), (pc_pdf, "Close package", pc_saved),
+                (pack_dl, "Month-end pack", pack_saved), (pack_pdf, "Close package", pack_saved),
+                (me_dl, "Month-end checklist", me_saved), (pj_download, "Posted journal", pj_saved),
+                (recon_dl, "Bank reconciliation workpaper", recon_saved),
+                (recon_pdf, "Bank reconciliation workpaper", recon_saved),
+                (tb_dl, "Trial balance", tb_saved), (backup_dl, "Client backup", backup_saved),
+                (bulk_tpl_csv, "Journal entries template", bulk_saved),
+                (bulk_tpl_xlsx, "Journal entries template", bulk_saved),
+                (coa_tpl_csv, "Chart of accounts template", coa_saved),
+                (coa_tpl_xlsx, "Chart of accounts template", coa_saved)]:
+            btn.click(lambda c, f, t=title: deliver(c, f, t), [client, btn], [where])
+        for files_out, where in ((hands_wp, hands_wp_saved), (pc_wp, pc_wp_saved)):
+            files_out.download(deliver_workpaper, [client], [where])
+        switch.then(lambda: [""] * 12, None, [hands_saved, hands_wp_saved, pj_saved, recon_saved, pc_saved,
+                                               pc_wp_saved, me_saved, pack_saved, backup_saved, tb_saved, bulk_saved,
+                                               coa_saved])
         demo.load(archived_items, None, [archived_state])
         demo.load(whats_new_now, None, [new_row, new_html])
         demo.load(about, None, [about_box])

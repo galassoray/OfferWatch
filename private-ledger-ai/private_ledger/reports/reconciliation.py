@@ -14,7 +14,7 @@ from pathlib import Path
 
 from private_ledger.agents.reconciliation_matcher import ReconResult
 from private_ledger.controls.reconciliation import parse_signed_cents, proposal_statuses
-from private_ledger.reports.exports import (GENERATOR, INTEGRITY, SavedExport, current_checkpoint, file_stem, safe_cell,
+from private_ledger.reports.exports import (GENERATOR, INTEGRITY, provenance_rows, SavedExport, current_checkpoint, file_stem, safe_cell,
                                            save_audited, stamp, utc_label)
 from private_ledger.workspaces import Workspace
 
@@ -85,9 +85,14 @@ def render_csv(result: ReconResult, client_name: str, statuses: dict[int, str], 
     """A workpaper-ready table: a details block, one section per result type, and a total row per section."""
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\r\n")
-    w.writerow(COLUMNS)
     dates = sorted({x.get("date") for x in [*result.proposals, *result.exceptions, *result.already] if x.get("date")})
     start, end = result.period_start or (dates[0] if dates else ""), result.period_end or (dates[-1] if dates else "")
+    # The standard identification block (as on every export), a blank row, then the workpaper table.
+    for row in provenance_rows(f"Bank reconciliation workpaper: account {result.account} {account_name}".strip(),
+                               client_name, generated_at, checkpoint, f"{start} to {end}" if start else ""):
+        w.writerow(row)
+    w.writerow([])
+    w.writerow(COLUMNS)
     sm = reconciliation_summary(result)
     status = {"reconciled": "Reconciled: no unexplained difference",
               "difference": "NOT reconciled: investigate the unexplained difference before sign-off",

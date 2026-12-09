@@ -184,9 +184,8 @@ a.pla-act-busy { opacity: .55; pointer-events: none; }
 .pla-bar button { margin-bottom: 4px; }
 .pla-compact { max-width: 220px; }
 .pla-actionrow { align-items: flex-end !important; }
-.pla-actionrow > button { margin-bottom: 4px; max-height: 46px; }
+.pla-actionrow > button { margin-bottom: 4px; }
 .pla-nextrow { align-items: center !important; }
-.pla-nextrow > button { max-height: 52px; }
 
 /* ---------- type ---------- */
 .pla-page-title { font-size: 22px; font-weight: 650; margin: 6px 0 2px; color: var(--pla-text); letter-spacing: -0.01em; }
@@ -384,12 +383,20 @@ a.pla-act:hover, a[href^="#nav:act:"]:hover { background: var(--pla-fill); borde
 
 /* ---------- tables: denser, calmer, numbers aligned ---------- */
 table td, table th { font-size: 13.5px !important; }
+/* data tables use the interface font (not a code font) with aligned figures; Gradio 6 draws rows as
+   div.virtual-row > div.body-cell (and sets a code font on them), older tables as td */
+.virtual-table-viewport .virtual-row, .virtual-table-viewport .virtual-row *, .virtual-table-viewport .body-cell * {
+  font-family: "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif !important;
+  font-variant-numeric: tabular-nums; }
 /* data tables use the interface font (not a code font) with aligned figures */
 .virtual-table-viewport td, .virtual-table-viewport th, .table-wrap td, .table-wrap th,
 .virtual-table-viewport td *, .table-wrap td * { font-family: var(--font) !important; font-variant-numeric: tabular-nums; }
 .table-wrap td .cell-wrap, .virtual-table-viewport td .cell-wrap { padding: 5px 8px !important; line-height: 1.4; }
 .table-wrap th, .virtual-table-viewport th { background: var(--pla-surface-2) !important; color: var(--pla-text-2) !important;
-  font-size: 12.5px !important; text-transform: uppercase; letter-spacing: .03em; }
+  font-size: 12.5px !important; font-weight: 650 !important; }
+/* header words never split in the middle ("Amou / nt"): a column is at least as wide as its longest word */
+.table-wrap th *, .virtual-table-viewport th * { word-break: keep-all !important; overflow-wrap: normal !important;
+  hyphens: none !important; }
 .table-wrap tr:hover td, .virtual-table-viewport tbody tr:hover td { background: var(--pla-brand-soft) !important; }
 
 /* ---------- first screen ---------- */
@@ -405,7 +412,7 @@ table td, table th { font-size: 13.5px !important; }
 .pla-startcol > .block, .pla-startcol .form { border: 0 !important; box-shadow: none !important; padding-left: 0 !important;
   padding-right: 0 !important; background: transparent !important; }
 .pla-startrow { gap: var(--pla-s3) !important; }
-.pla-nextrow > button { white-space: nowrap; max-height: none !important; padding-left: 20px; padding-right: 20px; }
+.pla-nextrow > button { padding-left: 20px; padding-right: 20px; }
 .pla-startcol { border: 1px solid var(--pla-border) !important; border-radius: 12px !important; background: var(--pla-surface) !important;
   padding: var(--pla-s3) var(--pla-s4) !important; }
 
@@ -433,6 +440,39 @@ table td, table th { font-size: 13.5px !important; }
 .pla-kv td { padding: 6px 8px; border-bottom: 1px solid var(--pla-border) !important; vertical-align: top; color: var(--pla-text); }
 .pla-kv td:first-child { color: var(--pla-text-3); width: 210px; }
 .pla-kv code { font-size: 13px; overflow-wrap: anywhere; }
+
+/* ---------- buttons: the whole label is always visible ----------
+   A button grows to fit its label (wrapping into balanced lines only when the window is narrow), and
+   rows of actions wrap onto a second line instead of squeezing their buttons. */
+.gradio-container button.lg, .gradio-container button.md, .gradio-container button.sm {
+  white-space: normal !important; height: auto !important; min-height: 38px; line-height: 1.25 !important;
+  text-wrap: balance; overflow: visible !important; text-overflow: clip !important; padding-top: 7px; padding-bottom: 7px; }
+.gradio-container button.sm { min-height: 30px; padding-top: 4px; padding-bottom: 4px; }
+.pla-actionrow, .pla-bar, .pla-nextrow { flex-wrap: wrap !important; row-gap: 8px; }
+.pla-suggestrow { align-items: center !important; }
+.pla-suggestrow .pla-help { max-width: 760px; }
+
+/* ---------- narrower windows (laptops at 125-150 % scaling): every main tab stays visible ---------- */
+/* Gradio decides which tabs fit by measuring a hidden copy of the buttons, so the copy gets the same sizes. */
+@media (max-width: 1180px) {
+  .tab-wrapper .tab-container button { padding: 9px 9px !important; font-size: 13.8px !important; }
+  .tabs .tabs .tab-wrapper .tab-container button { padding: 7px 8px !important; font-size: 13.5px !important; }
+  .gradio-container { padding-left: 10px !important; padding-right: 10px !important; }
+}
+@media (max-width: 980px) {
+  .tab-wrapper .tab-container button { padding: 8px 6px !important; font-size: 13px !important; letter-spacing: -0.1px; }
+  .pla-header { gap: 10px; } .pla-brand span { display: none; }
+  .pla-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+/* ---------- saved files: path and Open / Show in folder ---------- */
+code.pla-path { display: block; overflow-wrap: anywhere; font-size: 13px; margin: 2px 0 6px; padding: 4px 8px;
+  border-radius: 6px; background: var(--pla-surface-2); color: var(--pla-text); }
+.pla-fileacts a[href^="#nav:file:"] { display: inline-block; padding: 3px 12px; margin-right: 6px; border-radius: 6px;
+  border: 1px solid var(--pla-border-strong); background: var(--pla-surface); color: var(--pla-text) !important;
+  text-decoration: none !important; font-weight: 600; font-size: 13px; }
+.pla-fileacts a[href^="#nav:file:"]::after { content: none !important; }
+.pla-fileacts a[href^="#nav:file:"]:hover { border-color: var(--pla-link); color: var(--pla-link) !important; }
 
 /* ---------- brand mark ---------- */
 .pla-brand-row { display: flex; align-items: center; gap: 10px; }
@@ -469,7 +509,7 @@ HEAD_JS = """
     setter.call(box, target + '|' + Date.now());
     box.dispatchEvent(new Event('input', {bubbles: true}));
     if (target.startsWith('act:')) { a.classList.add('pla-act-busy'); setTimeout(() => a.classList.remove('pla-act-busy'), 4000); }
-    else window.scrollTo({top: 0, behavior: 'smooth'});
+    else if (!target.startsWith('file:')) window.scrollTo({top: 0, behavior: 'smooth'});   // Open / Show in folder: stay put
   };
   const link = (ev) => ev.target.closest && ev.target.closest('a[href^="#nav:"]');
   // Tables re-render a cell on mouse-down, so a link is followed on pointer-down (capture phase, before

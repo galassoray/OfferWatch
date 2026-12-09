@@ -162,22 +162,71 @@ def open_ui(demo, services) -> None:
     kwargs = {**launch_kwargs(services), "inbrowser": False, "prevent_thread_lock": True}
     demo.queue(default_concurrency_limit=1).launch(**kwargs)
     if want_window():
+        # The window's browser engine does not save downloads: the app copies files into Downloads itself.
+        os.environ.setdefault("PLA_DELIVERY", "downloads")
         try:
             show_window(url, s.data_dir, ICON_PATH.with_suffix(".ico"))
             demo.close()
             return
         except Exception as exc:        # no WebView2, no .NET, a driver problem: the browser still works
             print(f"The app window could not open ({type(exc).__name__}: {exc}); using the browser instead.")
+    os.environ.setdefault("PLA_DELIVERY", "browser")      # the browser downloads files itself (an explicit
+    #                                                         PLA_DELIVERY, e.g. for support, is kept)
     import webbrowser
     webbrowser.open(url)
     demo.block_thread()
 
 
+MIN_SIZE = (1024, 680)          # the smallest window in which every screen stays usable
+FIRST_MAX = (1480, 980)         # first start: large enough for the main workflow, not a whole 4K screen
+
+
+def initial_geometry(saved: dict | None, screens: list[tuple[int, int, int, int]]) -> dict:
+    """Where the window opens: as it was last closed (if that is still on a screen), else 85% of the
+    primary screen, centred. ``screens``: (x, y, width, height) of each screen, primary first."""
+    sx, sy, sw, sh = screens[0] if screens else (0, 0, 1600, 1000)
+    if isinstance(saved, dict):
+        try:
+            w, h = max(int(saved["width"]), MIN_SIZE[0]), max(int(saved["height"]), MIN_SIZE[1])
+            x, y = int(saved["x"]), int(saved["y"])
+            visible = any(x + 80 < scx + scw and x + w - 80 > scx and scy <= y < scy + sch - 40
+                          for scx, scy, scw, sch in screens or [(sx, sy, sw, sh)])
+            if visible:
+                return {"width": w, "height": h, "x": x, "y": y, "maximized": bool(saved.get("maximized"))}
+        except (KeyError, TypeError, ValueError):
+            pass
+    w = max(MIN_SIZE[0], min(FIRST_MAX[0], int(sw * 0.85)))
+    h = max(MIN_SIZE[1], min(FIRST_MAX[1], int(sh * 0.85)))
+    return {"width": w, "height": h, "x": sx + max(0, (sw - w) // 2), "y": sy + max(0, (sh - h) // 3),
+            "maximized": False}
+
+
+def _screens(webview) -> list[tuple[int, int, int, int]]:
+    try:
+        return [(int(getattr(s, "x", 0)), int(getattr(s, "y", 0)), int(s.width), int(s.height)) for s in webview.screens]
+    except Exception:
+        return []
+
+
 def show_window(url: str, data_dir: Path, icon: Path) -> None:
-    """The native window (blocks until it is closed). Its title follows the page title."""
+    """The native window (blocks until it is closed). Its title follows the page title; its size and
+    position are remembered in the data folder's ui-state.json (a settings file, not client data)."""
     import webview
-    window = webview.create_window(TITLE, url, width=1360, height=900, min_size=(1000, 680), text_select=True,
-                                   zoomable=True)
+    from private_ledger import release
+    geo = initial_geometry(release.load_state(data_dir).get("window"), _screens(webview))
+    window = webview.create_window(TITLE, url, width=geo["width"], height=geo["height"], x=geo["x"], y=geo["y"],
+                                   min_size=MIN_SIZE, maximized=geo["maximized"], text_select=True, zoomable=True)
+    state = dict(geo)
+
+    def remember(**changes):
+        state.update(changes)
+
+    window.events.resized += lambda width, height: remember(width=width, height=height) \
+        if not state.get("maximized") else None
+    window.events.moved += lambda x, y: remember(x=x, y=y) if not state.get("maximized") else None
+    window.events.maximized += lambda: remember(maximized=True)
+    window.events.restored += lambda: remember(maximized=False)
+    window.events.closing += lambda: release.save_state(data_dir, window=state)
 
     def follow_title():
         last = TITLE

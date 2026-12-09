@@ -77,7 +77,10 @@ def test_pdf_balances_come_from_verified_text(run):
 
 def test_csv_report_leads_with_the_summary(run):
     r = run()
-    rows = list(csv.DictReader(io.StringIO(render_csv(r, "Co", {}, "RG", "Operating cash"))))
+    text = render_csv(r, "Co", {}, "RG", "Operating cash")
+    head, _, table = text.partition("\r\n\r\n")                    # identification block, blank row, the table
+    assert head.startswith("Bank reconciliation workpaper") and "Period,2026-03-03 to 2026-03-31" in head
+    rows = list(csv.DictReader(io.StringIO(table)))
     summary = {x["Description"]: x["Status / reason"] for x in rows if x["Section"] == "Reconciliation summary"}
     assert rows[0]["Section"] == "Reconciliation summary"
     assert summary["Statement closing balance"] == "4,325.55"

@@ -12,8 +12,9 @@ from private_ledger.workspaces import Workspace
 
 def render_csv(res, client_name: str, prepared_by: str, generated_at: str, checkpoint: str = "") -> str:
     prep = res.preparation
-    rows = provenance_rows("Period close package", client_name, generated_at, checkpoint) + [
-        ["Prepared by", safe_cell(prepared_by)], ["Period", f"{res.start} to {res.end}"], ["Run", res.batch_id],
+    rows = provenance_rows("Period close package", client_name, generated_at, checkpoint,
+                           f"{res.start} to {res.end}") + [
+        ["Prepared by", safe_cell(prepared_by)], ["Automated run", res.batch_id],
         ["Summary", safe_cell(res.message)]]
     rows += [["Warning", safe_cell(w)] for w in res.warnings]
     rows += [[], ["1. Documents"], ["Document", "Result", "Type", "Proposals", "Notes"]]

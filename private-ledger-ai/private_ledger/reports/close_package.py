@@ -457,7 +457,7 @@ def csv_sections(pkg: ClosePackage, first: int = 1) -> list[list]:
              ["Proposal #", "Review order", "Type", "What", "Amount", "Why it blocks", "What approving it will do"]]
     rows += [[b["proposal_id"], b["rank"], b["kind"].replace("_", " "), safe_cell(b["what"]), b["amount"],
               safe_cell(b["why"]), safe_cell(b["impact"])] for b in pkg.blockers] or [["(no proposal blocks the close)"]]
-    rows += [["Not a proposal", "", "", safe_cell(x), "", "blocks the close", ""] for x in pkg.other_blockers]
+    rows += [["Also to resolve", "", "", safe_cell(x), "", "blocks the close", ""] for x in pkg.other_blockers]
     rows += [[], [f"{first + 4}. Nice to have: informational, the period can close without them"],
              ["Proposal #", "Review order", "Type", "What", "Amount", "Why", "What approving it will do"]]
     rows += [[n["proposal_id"], n["rank"], n["kind"].replace("_", " "), safe_cell(n["what"]), n["amount"],
@@ -470,25 +470,35 @@ def csv_sections(pkg: ClosePackage, first: int = 1) -> list[list]:
 
 def render_pdf(pkg: ClosePackage, *, title: str, client_name: str, prepared_by: str, generated_at: str,
                checkpoint: str = "", summary: str = "", run: str = "") -> bytes:
-    from private_ledger.reports.recon_pdf import INK, MUTED, _Paper, _heading, _table, latin1
+    from private_ledger.reports.recon_pdf import (INK, MUTED, _Paper, _heading, _table, frame, latin1, summary_box,
+                                                  verification_note)
 
     pdf = _Paper(format="Letter", unit="mm")
-    pdf.footer_text = f"{GENERATOR} · {client_name} · generated {utc_label(generated_at)}"
+    frame(pdf, title, client_name, f"{pkg.start} to {pkg.end}", utc_label(generated_at))
     pdf.set_title(latin1(f"{title} - {client_name}"))
     pdf.set_author(latin1(prepared_by or "Private Ledger AI"))
     pdf.set_creator("Private Ledger AI")
-    pdf.set_margins(16, 14, 16)
-    pdf.set_auto_page_break(True, margin=16)
+    pdf.set_margins(16, 16, 16)
+    pdf.set_auto_page_break(True, margin=18)
     pdf.add_page()
     pdf.set_font("Helvetica", "B", 15)
     pdf.set_text_color(*INK)
     pdf.cell(0, 8, latin1(title), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.set_font("Helvetica", "", 9)
     pdf.set_text_color(*MUTED)
-    pdf.multi_cell(0, 4.4, latin1(f"{client_name} · period {pkg.start} to {pkg.end}" + (f" · run {run}" if run else "")
-                                  + f" · prepared by {prepared_by} · {utc_label(generated_at)}"),
+    pdf.multi_cell(0, 4.4, latin1(f"Client: {client_name}   Period: {pkg.start} to {pkg.end}   Prepared by: "
+                                  f"{prepared_by}   Generated: {utc_label(generated_at)}"),
                    new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.set_text_color(*INK)
+    pdf.ln(2)
+    r0 = getattr(pkg, "readiness", None)
+    summary_box(pdf, f"The close package for {client_name}, {pkg.start} to {pkg.end}: what is ready, what still needs "
+                     "a decision before the period closes, and the order to work in.",
+                "Status", (f"{r0.label}. {pkg.headline}" if r0 else pkg.headline),
+                (pkg.next_actions[0] if pkg.next_actions else "Nothing is waiting: lock the period when you are "
+                 "satisfied (Audit & Controls -> Period lock)."),
+                {"ready": "good", "blocked": "attention", "needs_documents": "attention"}.get(getattr(r0, "level", ""),
+                                                                                          "info"))
     pdf.ln(1)
     pdf.set_font("Helvetica", "", 9)
     pdf.multi_cell(0, 4.6, latin1(pkg.headline + (" " + summary if summary else "")), new_x=XPos.LMARGIN,
@@ -548,10 +558,7 @@ def render_pdf(pkg: ClosePackage, *, title: str, client_name: str, prepared_by: 
     pdf.set_font("Helvetica", "", 9)
     for label in ("Reviewed by", "Date"):
         pdf.cell(0, 8, latin1(f"{label}: ______________________________"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.set_font("Helvetica", "", 7)
-    pdf.set_text_color(*MUTED)
-    pdf.multi_cell(0, 3.6, latin1(f"Integrity: {INTEGRITY} Audit checkpoint: {checkpoint or 'not available'}."),
-                   new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    verification_note(pdf, checkpoint + (f"; prepared in automated run {run}" if run else ""))
     return bytes(pdf.output())
 
 
@@ -574,7 +581,8 @@ def _items(pdf, title: str, rows: list[dict], extra: list[str], limit: int) -> N
         return
     for r in rows[:limit]:
         pdf.set_font("Helvetica", "B", 8.5)
-        pdf.multi_cell(0, 4.2, latin1(f"#{r['proposal_id']}  {r['what']}" + (f"  ({r['amount']})" if r["amount"] else "")
+        amount = r["amount"] if r["amount"] and r["amount"].replace(",", "") not in r["what"] else ""
+        pdf.multi_cell(0, 4.2, latin1(f"#{r['proposal_id']}  {r['what']}" + (f"  ({amount})" if amount else "")
                                       + f"  - {r['why']}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
         pdf.set_font("Helvetica", "", 8)
         pdf.set_text_color(*MUTED)
@@ -586,5 +594,5 @@ def _items(pdf, title: str, rows: list[dict], extra: list[str], limit: int) -> N
         pdf.cell(0, 5, f"... and {len(rows) - limit} more: see the CSV package.", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     for x in extra:
         pdf.set_font("Helvetica", "B", 8.5)
-        pdf.multi_cell(0, 4.2, latin1(f"Not a proposal: {x}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.multi_cell(0, 4.2, latin1(f"Also to resolve: {x}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.ln(2)

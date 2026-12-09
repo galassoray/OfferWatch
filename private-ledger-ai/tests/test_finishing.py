@@ -218,7 +218,8 @@ def test_reconciliation_report_matches_the_run(settings, tmp_path):
     out = recon_report.export_report(ws, result, "RG", tmp_path / "downloads")
     saved = ws.root / "reports" / out.name
     assert saved.exists() and out.read_bytes() == saved.read_bytes()
-    rows = list(csv.DictReader(io.StringIO(out.read_text(encoding="utf-8-sig"))))
+    table = out.read_text(encoding="utf-8-sig").partition("\n\n")[2]   # after the identification block
+    rows = list(csv.DictReader(io.StringIO(table)))
     meta = {r["Description"]: r["Status / reason"] for r in rows if r["Section"] == "Reconciliation summary"}
     assert meta["Client"] == "Recon Co" and meta["Statement"] == "march_bank.csv"
     assert meta["Cash account"] == "1000 Operating cash" and meta["Prepared by"] == "RG"
@@ -242,7 +243,7 @@ def test_reconciliation_report_matches_the_run(settings, tmp_path):
     # A second run shows the earlier lines as matched / pending, in the tab and the report.
     again = svc.reconcile(ws.id, doc_id, "1000")
     assert {a["status"] for a in again.already} == {"matched", "pending review"}
-    rows2 = list(csv.DictReader(io.StringIO(recon_report.render_csv(again, ws.name, {}))))
+    rows2 = list(csv.DictReader(io.StringIO(recon_report.render_csv(again, ws.name, {}).partition("\r\n\r\n")[2])))
     assert sum(r["Section"] == "Matched earlier / awaiting review" and not r["Description"].startswith("Total")
                for r in rows2) == 3
 

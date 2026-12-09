@@ -89,6 +89,19 @@ logs. The data folder is created on first start and is **never read, moved, chan
 installing, upgrading or uninstalling**. Start menu → Private Ledger AI → **Check the installation**
 runs the read-only check (the same as **System → Run the installation check**).
 
+**Saving files.** Every **Download** button (workpapers, close packages, the posted journal, the trial
+balance, checklists, backups, templates) saves the file straight into your **Downloads** folder under a
+readable name with the date it was saved, for example `Acme Plumbing LLC - Bank reconciliation workpaper -
+2026-12-09.pdf`, and
+never overwrites an existing file (a second copy is named `... (2).pdf`). The message under the button
+shows the full path with **Open** and **Show in folder**. If the file cannot be saved (the folder is
+not writable, the disk is full) the message says what to do. A copy of every export is also kept in
+the client's own folder and recorded in the audit trail. When run from source in a browser, the
+browser downloads the files as usual.
+
+**The window** opens at a size that shows the whole main workflow and remembers its size, position and
+maximized state from last time (a position on a monitor that is no longer connected is ignored).
+
 **IT departments:** silent install `PrivateLedgerAI-Setup-<version>.exe /S` (add `/NODESKTOP` for no desktop
 shortcut; `/ALLUSERS` from an elevated prompt installs for all users in Program Files); silent uninstall
 `"%LOCALAPPDATA%\Programs\PrivateLedgerAI\uninstall.exe" /S`. Exit codes and details:
@@ -449,7 +462,7 @@ are replaced with functions that fail the test if called).
 |---|---|---|---|---|
 | Journal drafter | Journal Entries → Draft with AI; Documents → Draft entries from this document; Reconcile → exception | documents, chart, books (read-only) | journal entries | yes |
 | Reconciliation matcher | Bank Reconciliation → Run matching | one statement, cash lines | one-to-one and split matches | PDF extraction only |
-| Exception drafter | Reconcile → Suggest entries for all exceptions | diagnosed exceptions | one journal entry per line missing from the books | via the drafter |
+| Exception drafter | Reconcile → Draft entries for all missing lines | diagnosed exceptions | one journal entry per line missing from the books | via the drafter |
 | Statement processor | Reconcile → Process end to end | one statement | matches, then entries for missing lines | via the above |
 | Anomaly reviewer | Close & Review → Anomaly review | posted entries, lock history, documents | review notes; reversal of an exact duplicate | no |
 | Document summarizer | Documents → Summarize and classify | one document | nothing (verified audit note) | yes |
@@ -748,7 +761,7 @@ On the **Bank reconciliation** tab, pick a statement document and a cash account
      code: booked on the wrong side, timing difference, booked through another account,
      possible duplicate charge, possible transposed digits, ambiguous, unverifiable, or missing
      from the books (with a hint such as "a bank fee"). Only *missing* lines need a new entry:
-     **Suggest entries for all exceptions** drafts one journal proposal for each of them (through
+     **Draft entries for all missing lines** drafts one journal proposal for each of them (through
      the drafter's statement-line mode) and skips the others with the reason, so nothing is
      counted twice. Selecting an exception hands it to the drafter or the voucher;
    - **Process end to end** does all of this in one run: checks that the document reads like a

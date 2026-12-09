@@ -174,7 +174,7 @@ def test_pdf_workpaper_content_and_audit(ws, tmp_path):
     pages, text = _pdf_text(data)
     assert pages == 1
     for needle in ("Bank reconciliation", "Acme Plumbing", "RECONCILED", "Adjusted bank balance", "6,175.00",
-                   "Mobile deposit - two checks", "split", "JE #4, #5", "Sign-off", "Reviewed by", "Page 1 of 1"):
+                   "Mobile deposit - two checks", "split", "entries 4, 5", "Sign-off", "Reviewed by", "Page 1 of 1"):
         assert needle in text, needle
     event, details = saved_event(conn, "reconciliation.report_saved")
     assert details["format"] == "pdf" and details["sha256"] == hashlib.sha256(data).hexdigest()

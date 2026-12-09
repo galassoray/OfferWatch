@@ -13,8 +13,9 @@ STATUS_TEXT = {"done": "Done", "open": "Open", "attention": "Needs attention"}
 
 
 def render_csv(cl: Checklist, client_name: str, prepared_by: str, generated_at: str, checkpoint: str = "") -> str:
-    rows = provenance_rows("Month-end checklist", client_name, generated_at, checkpoint) + [
-            ["Prepared by", safe_cell(prepared_by)], ["Month", cl.month], ["Month end", cl.month_end],
+    rows = provenance_rows("Month-end checklist", client_name, generated_at, checkpoint,
+                           f"{cl.month} (month ending {cl.month_end})") + [
+            ["Prepared by", safe_cell(prepared_by)],
             [], ["Item", "Status", "Detail", "Where to fix it"]]
     for i in cl.items:
         rows.append([safe_cell(i.title), STATUS_TEXT.get(i.status, i.status), safe_cell(i.detail), i.where])
@@ -32,8 +33,8 @@ def export_csv(ws: Workspace, cl: Checklist, actor: str, download_dir: Path, gen
 def render_pack_csv(pack, client_name: str, prepared_by: str, generated_at: str, checkpoint: str = "") -> str:
     """The month-end pack: identification, then four sections, each with its own header row."""
     cl = pack.checklist
-    rows = provenance_rows("Month-end preparation pack", client_name, generated_at, checkpoint) + [
-        ["Prepared by", safe_cell(prepared_by)], ["Month", pack.month], ["Run", pack.batch_id],
+    rows = provenance_rows("Month-end preparation pack", client_name, generated_at, checkpoint, pack.month) + [
+        ["Prepared by", safe_cell(prepared_by)], ["Automated run", pack.batch_id],
         ["Summary", safe_cell(pack.message)], [],
         ["1. Checklist"], ["Item", "Status", "Detail", "Where to fix it"]]
     rows += [[safe_cell(i.title), STATUS_TEXT.get(i.status, i.status), safe_cell(i.detail), i.where] for i in cl.items]

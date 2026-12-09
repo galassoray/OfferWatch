@@ -395,7 +395,7 @@ def close_package_html(pkg, accounts=frozenset(), documents: dict | None = None)
     blist = "".join(f"<li><b>{nav.a(nav.proposal(b['proposal_id']), '#' + str(b['proposal_id']))}</b> "
                     f"{lk(b['what'])}" + (f" ({esc(b['amount'])})" if b["amount"] else "")
                     + f" · <i>{esc(b['why'])}</i><br><span class='pla-impact'>If approved: {esc(b['impact'])}</span></li>"
-                    for b in blockers[:25]) + "".join(f"<li><b>Not a proposal:</b> {lk(x)}</li>" for x in others)
+                    for b in blockers[:25]) + "".join(f"<li><b>Also to resolve:</b> {lk(x)}</li>" for x in others)
     fixes = []
     for u in o.unmatched:
         if u.get("drafted") or u.get("category") != "not_in_books" or not u.get("has_source") or not u.get("document_id"):
@@ -652,3 +652,12 @@ def whats_new_html(version: str, notes: list[str]) -> str:
 def progress_html(text: str) -> str:
     """An inline "working" line for operations that report no percentage."""
     return f'<div class="pla-progress" role="status"><span class="pla-spinner"></span>{esc(text)}</div>'
+
+
+def saved_html(title: str, path, token: str) -> str:
+    """'Saved to your Downloads folder' with the full path, and Open / Show in folder."""
+    from private_ledger import navigation as nav
+    return (f'<div class="pla-banner success" role="status"><span class="t">{esc(title)} saved to your Downloads '
+            f'folder</span><div class="body"><code class="pla-path">{esc(path)}</code><div class="pla-fileacts">'
+            + nav.a(f"file:open:{token}", "Open") + " " + nav.a(f"file:show:{token}", "Show in folder")
+            + "</div></div></div>")

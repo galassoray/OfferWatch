@@ -23,7 +23,9 @@ def render_journal_csv(entries: list[dict], client_name: str | None = None, gene
                        checkpoint: str = "") -> str:
     """The posted journal as one table. With ``client_name`` (every saved export), the standard
     identification block comes first, then a blank row, then the table."""
-    rows = (provenance_rows("Posted journal", client_name, generated_at, checkpoint) + [[]]
+    dates = sorted(e["date"] for e in entries if e.get("date"))
+    period = f"{dates[0]} to {dates[-1]} (every posted entry)" if dates else "no posted entries"
+    rows = (provenance_rows("Posted journal", client_name, generated_at, checkpoint, period) + [[]]
             if client_name is not None else []) + [COLUMNS]
     for e in entries:
         for ln in e["lines"]:

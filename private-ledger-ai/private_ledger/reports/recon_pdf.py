@@ -46,10 +46,30 @@ def _short(text, n: int) -> str:
 
 
 class _Paper(FPDF):
+    """The page frame every PDF export shares: a running header on every page (document and client on
+    the left, period and generation time on the right), and a footer with the page number."""
     footer_text = ""
+    running_left = ""
+    running_right = ""
+
+    def header(self):
+        if not (self.running_left or self.running_right):
+            return
+        self.set_y(7)
+        self.set_font("Helvetica", "", 7.5)
+        self.set_text_color(*MUTED)
+        width = self.w - self.l_margin - self.r_margin
+        self.cell(width * 0.6, 4, _short(self.running_left, 95), align="L")
+        self.cell(width * 0.4, 4, _short(self.running_right, 62), align="R")
+        self.set_draw_color(*RULE)
+        self.line(self.l_margin, 11.6, self.w - self.r_margin, 11.6)
+        self.set_text_color(*INK)
+        self.set_y(14)
 
     def footer(self):
         self.set_y(-12)
+        self.set_draw_color(*RULE)
+        self.line(self.l_margin, self.get_y() - 1, self.w - self.r_margin, self.get_y() - 1)
         self.set_font("Helvetica", "", 7)
         self.set_text_color(*MUTED)
         self.cell(0, 5, latin1(self.footer_text), align="L")
@@ -57,17 +77,87 @@ class _Paper(FPDF):
         self.cell(0, 5, f"Page {self.page_no()} of {{nb}}", align="R")
 
 
+def frame(pdf: "_Paper", title: str, client_name: str, period: str, generated: str) -> None:
+    """Running header and footer text for every page."""
+    pdf.running_left = f"{title} \u00b7 {client_name}"
+    pdf.running_right = (f"{period} \u00b7 " if period else "") + f"generated {generated}"
+    pdf.footer_text = "Private Ledger AI \u00b7 prepared on this computer \u00b7 confidential client information"
+
+
+SUMMARY_FILL = {"good": (236, 247, 240), "attention": (253, 244, 230), "info": (238, 242, 248)}
+
+
+def summary_box(pdf: FPDF, what: str, key_label: str, key_value: str, next_step: str, tone: str = "info") -> None:
+    """The plain-language summary at the top: what this document is, the key figure, the one next step."""
+    width = pdf.w - pdf.l_margin - pdf.r_margin
+    x, y = pdf.l_margin, pdf.get_y()
+    pdf.set_fill_color(*SUMMARY_FILL.get(tone, SUMMARY_FILL["info"]))
+    pdf.set_draw_color(*RULE)
+    # measure the height first (dry run), then draw the box behind the text
+    lines = [("What this is", what), (key_label, key_value), ("Next step", next_step)]
+    height = 3
+    for label, text in lines:
+        pdf.set_font("Helvetica", "", 9)
+        n = len(pdf.multi_cell(width - 36, 4.6, latin1(text), dry_run=True, output="LINES"))
+        height += max(1, n) * 4.6 + 1.6
+    pdf.rect(x, y, width, height, style="DF")
+    pdf.set_xy(x, y + 1.5)
+    for label, text in lines:
+        top = pdf.get_y()
+        pdf.set_xy(x + 3, top)
+        pdf.set_font("Helvetica", "B", 8.5)
+        pdf.set_text_color(*MUTED)
+        pdf.cell(31, 4.6, latin1(label))
+        pdf.set_xy(x + 34, top)
+        pdf.set_font("Helvetica", "B" if label == key_label else "", 9)
+        pdf.set_text_color(*INK)
+        pdf.multi_cell(width - 36, 4.6, latin1(text), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.ln(1.6)
+    pdf.set_y(y + height + 3)
+
+
+def verification_note(pdf: FPDF, checkpoint: str) -> None:
+    """Technical integrity details, kept out of the main view: small print at the end."""
+    pdf.ln(3)
+    pdf.set_font("Helvetica", "B", 7.5)
+    pdf.set_text_color(*MUTED)
+    pdf.cell(0, 4, "Verification", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_font("Helvetica", "", 7)
+    pdf.multi_cell(0, 3.6, latin1(f"{GENERATOR}. Integrity: {INTEGRITY} Audit checkpoint: "
+                                  f"{checkpoint or 'not available'}."), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_text_color(*INK)
+
+
+def recon_next_step(sm: dict, pending_matches: int) -> tuple[str, str]:
+    """(next step, tone) for a reconciliation, in the order a reviewer would act."""
+    if sm["status"] == "difference":
+        return (f"Find the unexplained difference of {_m(sm['difference'])} before signing: in the app, Close & Review "
+                "-> Investigate a difference explains it line by line.", "attention")
+    missing = sm.get("exceptions", 0)
+    if missing:
+        return (f"Record the {missing} statement item(s) that are not in the books yet (Bank Reconciliation -> Draft "
+                "entries for all missing lines), approve them in the Review Queue, then reconcile again.", "attention")
+    if pending_matches:
+        return (f"Approve the {pending_matches} proposed match(es) in the Review Queue, then have the reviewer sign "
+                "below.", "info")
+    if sm["status"] == "no_statement_balance":
+        return ("Compare the adjusted book balance with the closing balance printed on the bank statement, then sign "
+                "below.", "info")
+    return "Reconciled: have the reviewer sign below and file this workpaper with the period's records.", "good"
+
+
 def render_pdf(result: ReconResult, client_name: str, statuses: dict[int, str], prepared_by: str = "",
                account_name: str = "", checkpoint: str = "", generated_at: str = "") -> bytes:
     sm = reconciliation_summary(result)
     generated = utc_label(generated_at)
     pdf = _Paper(format="Letter", unit="mm")
-    pdf.footer_text = f"{GENERATOR} · {client_name} · generated {generated}"
+    period = f"{result.period_start} to {result.period_end}" if result.period_start else ""
+    frame(pdf, "Bank reconciliation", client_name, period, generated)
     pdf.set_title(latin1(f"Bank reconciliation - {client_name}"))
     pdf.set_author(latin1(prepared_by or "Private Ledger AI"))
     pdf.set_creator("Private Ledger AI")
-    pdf.set_margins(16, 14, 16)
-    pdf.set_auto_page_break(True, margin=16)
+    pdf.set_margins(16, 16, 16)
+    pdf.set_auto_page_break(True, margin=18)
     pdf.add_page()
     width = pdf.w - pdf.l_margin - pdf.r_margin
 
@@ -97,6 +187,14 @@ def render_pdf(result: ReconResult, client_name: str, statuses: dict[int, str], 
     pdf.cell(0, 8, " " + latin1(status), fill=True, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.set_text_color(*INK)
     pdf.ln(3)
+    pending = len({p["proposal_id"] for p in result.proposals if statuses.get(p["proposal_id"], "pending") == "pending"})
+    step, tone = recon_next_step(sm, pending)
+    acct = f"{result.account} {account_name}".strip()
+    summary_box(pdf, f"The bank reconciliation of cash account {acct}" + (f" for {period}" if period else "")
+                + f": the bank statement '{result.document_name}' compared with the posted books.",
+                "Key figure", f"Unexplained difference {_m(sm['difference']) or 'n/a'}"
+                + {"reconciled": " (reconciled)", "difference": " (not reconciled)",
+                   "no_statement_balance": " (statement balance not available)"}[sm["status"]], step, tone)
 
     # ---- summary
     _heading(pdf, "Reconciliation summary")
@@ -142,11 +240,10 @@ def render_pdf(result: ReconResult, client_name: str, statuses: dict[int, str], 
         return f"split, {word}" if p.get("split") else word
 
     def ref_of(p):
-        if p.get("split"):
-            return f"#{p['proposal_id']}: JE " + ", ".join(f"#{e}" for e in p.get("journal_entry_ids") or [])
-        return f"#{p['proposal_id']}: JE #{p['journal_entry_id']}"
+        entries = p.get("journal_entry_ids") or [] if p.get("split") else [p["journal_entry_id"]]
+        return f"#{p['proposal_id']} · " + ("entries " if len(entries) > 1 else "entry ") + ", ".join(map(str, entries))
 
-    _table(pdf, "Proposed matches", ["Date", "Statement description", "Amount", "Status", "Proposal: entries"],
+    _table(pdf, "Proposed matches", ["Date", "Statement description", "Amount", "Status", "Review # · journal entry"],
            [0.12, 0.40, 0.14, 0.14, 0.20],
            [[p["date"], p["description"], p["amount"], status_of(p), ref_of(p)] for p in result.proposals],
            LIMITS["match"], "No new matches were proposed.")
@@ -180,12 +277,7 @@ def render_pdf(result: ReconResult, client_name: str, statuses: dict[int, str], 
         for _, w in cols[1:]:
             pdf.cell(width * w, 11, "", border=1)
         pdf.ln(11)
-    pdf.ln(3)
-    pdf.set_font("Helvetica", "", 7.5)
-    pdf.set_text_color(*MUTED)
-    pdf.multi_cell(0, 3.6, latin1(f"Integrity: {INTEGRITY} Audit checkpoint: {checkpoint or 'not available'}."),
-                   new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.set_text_color(*INK)
+    verification_note(pdf, checkpoint)
     return bytes(pdf.output())
 
 

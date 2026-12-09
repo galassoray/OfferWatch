@@ -19,6 +19,8 @@ installer's SHA-256 (from `dist\*.sha256`) and tick each line for each OS.
 | B6 | Pinned icon while the app is open. | The open window groups under the pinned icon (one taskbar button, not two). | ☐ | ☐ |
 | B7 | Desktop shortcut. | Starts the app; shows the app icon. | ☐ | ☐ |
 | B8 | Settings → Apps → Installed apps. | "Private Ledger AI", version, publisher, app icon; size shown. | ☐ | ☐ |
+| B8a | In the practice client: Bank Reconciliation → Run matching → **Download workpaper (PDF)** and **(CSV)**; Journal Entries → Posted journal → export and **Download**; Audit & Controls → Trial balance and Backup; Close & Review → checklist and month-end pack. | Each one shows "saved to your Downloads folder" with the full path; the file is in Downloads with a readable name; **Show in folder** opens File Explorer with it selected; **Open** opens it (PDF viewer / Excel). Nothing is overwritten (a second copy is named "(2)"). | ☐ | ☐ |
+| B8b | Resize the window, move it, close it, start it again; then maximize, close, start again. | It reopens with the same size and position, then maximized. All tabs visible; no button label is cut off. | ☐ | ☐ |
 | B9 | Start → Private Ledger AI → **Check the installation**. | A console window runs the read-only check and waits for Enter. | ☐ | ☐ |
 | **C. Running, ports, local AI** | | | | |
 | C1 | With the app open, start it again (Start menu). | The existing window comes to the front; no second window, no error. | ☐ | ☐ |

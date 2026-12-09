@@ -71,7 +71,7 @@ def build(rows, date_from: str | None = None, date_to: str | None = None,
 
 
 def render_csv(tb: TrialBalance, client_name: str, prepared_by: str, generated_at: str, checkpoint: str = "") -> str:
-    rows = provenance_rows("Trial balance", client_name, generated_at, checkpoint) + [
+    rows = provenance_rows("Trial balance", client_name, generated_at, checkpoint, tb.basis) + [
             ["Prepared by", safe_cell(prepared_by)],
             ["Basis", safe_cell(tb.basis)],
             ["Period lock", safe_cell(tb.lock_status)],
