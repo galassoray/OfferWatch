@@ -46,6 +46,20 @@ def _chroma_client(path: Path):
         return _clients[key]
 
 
+def release(path: Path) -> None:
+    """Close and forget the cached Chroma client of a vectors folder, so no file handle stays open on
+    it (a folder with open files cannot be moved on Windows). It is reopened on next use."""
+    key = str(Path(path).resolve())
+    with _clients_lock:
+        client = _clients.pop(key, None)
+    close = getattr(client, "close", None)
+    if close is not None:
+        try:
+            close()
+        except Exception:  # pragma: no cover - closing is best effort; the move reports any real problem
+            pass
+
+
 class ClientVectorStore:
     def __init__(self, vectors_dir: Path, client_id: str, embed_model: str):
         self.client_id = client_id

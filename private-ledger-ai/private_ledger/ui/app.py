@@ -27,7 +27,7 @@ from private_ledger.reports import journal as journal_report
 from private_ledger.reports import reconciliation as recon_report
 from private_ledger.reports import trial_balance as tb_report
 from private_ledger import backup, practice
-from private_ledger import actions, navigation
+from private_ledger import actions, archive, navigation
 from private_ledger.agents import document_batch, month_end
 from private_ledger.services import Services
 from private_ledger.ui import agent_view
@@ -202,6 +202,74 @@ def build_app(services: Services) -> gr.Blocks:
             return gr.skip(), ui.banner("danger", "Could not create the practice client", str(exc))
         gr.Info(f"Opened {res.name}: {res.queued} sample entries are waiting for your review", duration=4)
         return gr.Dropdown(choices=client_choices(), value=res.client_id), ""
+
+    # ================================================================ archive / restore
+    def archived_items():
+        return [{"client_id": a.client_id, "name": a.name, "archived_at": a.archived_at, "by": a.archived_by,
+                 "folder": a.folder, "files": a.files, "bytes": a.bytes, "ready": a.ready, "problem": a.problem}
+                for a in services.archived_clients()]
+
+    def archived_row_html(it) -> str:
+        size = f"{it['bytes'] / 1_048_576:,.1f} MB" if it["bytes"] >= 1_048_576 else f"{it['bytes'] / 1024:,.0f} KB"
+        state = ("" if it["ready"] else
+                 f'<div class="pla-help" style="color:var(--pla-danger)">Cannot be restored: {ui.esc(it["problem"])}</div>')
+        return (f'<div class="pla-archived-name">{ui.esc(it["name"])}</div><div class="pla-help">Archived '
+                f'{ui.esc(ui.fmt_ts(it["archived_at"]))} by {ui.esc(it["by"])} · {it["files"]} file(s), {size} · '
+                f'kept in <code>archived/{ui.esc(it["folder"])}</code></div>{state}')
+
+    def open_archive(cid):
+        """Show the confirmation for the selected client. Returns: dialog, head, typed, go, target, error."""
+        if not cid:
+            return (gr.Column(visible=False), "", "", gr.Button(interactive=False), None, "")
+        name = ws_of(cid).name
+        head = ui.banner(
+            "warning", "Archive this client?",
+            f"<b class='pla-archive-name'>{ui.esc(name)}</b> will disappear from the client list. Its data is "
+            "<b>kept</b>: the whole folder (database, documents, search index, reports) moves to the archive "
+            "folder, nothing is deleted, and you can restore it from System → Archived clients. To confirm, "
+            "type the client name exactly as shown (capital letters count).", raw_body=True)
+        return gr.Column(visible=True), head, "", gr.Button(interactive=False), cid, ""
+
+    def confirm_typed(target, typed):
+        if not target:
+            return gr.Button(interactive=False)
+        try:
+            return gr.Button(interactive=typed == ws_of(target).name)
+        except WorkspaceError:
+            return gr.Button(interactive=False)
+
+    def do_archive(cid, target, typed, progress=gr.Progress()):
+        """Returns: client, dialog, typed, go, target, error, message, archived list."""
+        keep = [gr.skip()] * 8
+        if not target or cid != target:
+            keep[5] = ui.banner("warning", "The selected client changed", "Open Archive client again.")
+            return keep
+        progress(0.3, desc="Archiving: moving the client's folder to the archive…")
+        try:
+            a = services.archive_client(target, typed or "")
+        except archive.ArchiveError as exc:
+            keep[5] = ui.banner("danger", "Not archived", str(exc))
+            return keep
+        gr.Info(f"Archived {a.name}", duration=4)
+        msg = ui.banner(
+            "success", f"Archived {a.name}",
+            f"It is no longer in the client list. Nothing was deleted: its folder is kept in "
+            f"<code>archived/{ui.esc(a.folder)}</code> ({a.files} file(s)). "
+            + navigation.a(navigation.screen("archived"), "Open Archived clients") + " to restore it.", raw_body=True)
+        return (gr.Dropdown(choices=client_choices(), value=None), gr.Column(visible=False), "",
+                gr.Button(interactive=False), None, "", msg, archived_items())
+
+    def restore(client_id):
+        """Returns: client, restore message, archived list, header message, tabs."""
+        try:
+            ws = services.restore_client(client_id)
+        except archive.ArchiveError as exc:
+            return gr.skip(), ui.banner("danger", "Not restored", str(exc)), archived_items(), gr.skip(), gr.skip()
+        gr.Info(f"Restored {ws.name}", duration=4)
+        msg = ui.banner("success", f"Restored {ws.name}", "It is back in the client list and selected, with all its "
+                        "documents, entries and history.")
+        return (gr.Dropdown(choices=client_choices(), value=ws.id), msg, archived_items(), msg,
+                gr.Tabs(selected="home"))
 
     def on_switch(cid):
         if cid:
@@ -1327,11 +1395,15 @@ def build_app(services: Services) -> gr.Blocks:
         skip = [gr.skip()] * (N_NAV + 15) + [time.time()]
         if not raw:
             return skip
+        kind, args = navigation.parse(raw)
+        if not cid and kind == "screen" and args and args[0] in ("system", "archived"):
+            out = list(skip)                     # screens that do not belong to a client
+            out[0], out[20] = gr.Tabs(selected="system"), ""
+            return out
         if not cid:
             out = list(skip)
             out[20] = ui.banner("warning", "Select a client first")
             return out
-        kind, args = navigation.parse(raw)
         out = list(skip)
         if kind == "act":
             r = actions.perform(services, cid, "act:" + ":".join(args), (reviewer or "").strip() or services.actor)
@@ -1739,12 +1811,26 @@ def build_app(services: Services) -> gr.Blocks:
         with gr.Row(elem_classes="pla-bar", equal_height=True):
             client = gr.Dropdown(choices=client_choices(), value=None, label="Client workspace", scale=5)
             new_client_btn = gr.Button("+ New client", scale=0, min_width=150)
+            archive_open_btn = gr.Button("Archive client…", scale=0, min_width=150, visible=False,
+                                         elem_id="pla-archive-open")
             theme_btn = gr.Button("◐ Light / Dark", scale=0, min_width=150, elem_id="pla-theme-btn")
         with gr.Row(visible=False, elem_classes="pla-actionrow") as new_client_row:
             new_name = gr.Textbox(label="New client name", placeholder="e.g. Acme Plumbing LLC", scale=4)
             create_btn = gr.Button("Create workspace", variant="primary", scale=1)
             cancel_new_btn = gr.Button("Cancel", scale=0)
         client_msg = H()
+        # Archive confirmation (opened from the header button or from System). Archiving moves the client's
+        # whole folder to the archive and hides it from the list; nothing is deleted (private_ledger/archive.py).
+        with gr.Column(visible=False, elem_classes="pla-dialog", elem_id="pla-archive-dialog") as archive_dlg:
+            archive_head = H()
+            archive_confirm = gr.Textbox(label="Type the client name exactly to confirm (case-sensitive)",
+                                         placeholder="the client name, exactly as shown above", max_lines=1)
+            with gr.Row(elem_classes="pla-actionrow"):
+                archive_go = gr.Button("Archive client", variant="stop", interactive=False, scale=0, min_width=200)
+                archive_cancel = gr.Button("Cancel", scale=0, min_width=120)
+            archive_err = H()
+        archive_target = gr.State(None)     # the client the open dialog is about
+        archive_msg = H()                   # archive / restore results (a client switch does not clear it)
         # Navigation: every "#nav:" link in the page writes its target here (theme.HEAD_JS); one router
         # opens it (navigation.resolve) or runs a one-click action that only queues proposals (actions).
         nav_bus = gr.Textbox(visible="hidden", elem_id="pla-nav-bus", show_label=False, container=False)
@@ -2483,12 +2569,53 @@ def build_app(services: Services) -> gr.Blocks:
                   "<code>verify.bat</code>. It never changes your data.</div>")
                 verify_install_btn = gr.Button("Run the installation check", scale=0, min_width=280)
                 verify_install_box = H()
+                H(ui.section("Client workspace") + '<div class="pla-help"><b>Archive</b> takes a client out of the '
+                  "client list without deleting anything: its whole folder (database, documents, search index, "
+                  "reports) moves to the <code>archived</code> folder in the data folder, and the archive is "
+                  "recorded in the audit trails. Restore it below at any time.</div>")
+                sys_archive_btn = gr.Button("Archive the selected client…", scale=0, min_width=280)
+                H(ui.section("Archived clients"))
+                archived_state = gr.State([])
+                restore_msg = H()
+
+                @gr.render(inputs=[archived_state])
+                def archived_list(items):
+                    if not items:
+                        H(ui.empty_state("No archived clients", "Archived clients appear here, with a Restore button. "
+                                         "Archiving never deletes anything."))
+                        return
+                    for it in items:
+                        with gr.Row(elem_classes="pla-archived-row", equal_height=True):
+                            H(archived_row_html(it), elem_classes="pla-archived-text")
+                            btn = gr.Button("Restore", variant="primary", scale=0, min_width=140,
+                                            interactive=bool(it["ready"]), key=f"restore-{it['client_id']}")
+                            btn.click(lambda c=it["client_id"]: restore(c), None,
+                                      [client, restore_msg, archived_state, archive_msg, tabs])
+
+                archived_refresh_btn = gr.Button("Refresh the list", scale=0, min_width=200, size="sm")
                 with gr.Accordion("What this tool will and will not do", open=False):
                     gr.Markdown(ui.what_it_does())
 
         # ================================================================ events
         theme_btn.click(None, js=TOGGLE_JS)
         new_client_btn.click(lambda: gr.Row(visible=True), None, [new_client_row])
+        archive_outputs = [archive_dlg, archive_head, archive_confirm, archive_go, archive_target, archive_err]
+        archive_open_btn.click(open_archive, [client], archive_outputs)
+        sys_archive_btn.click(open_archive, [client], archive_outputs, js="(c) => { window.scrollTo({top: 0, "
+                              "behavior: 'smooth'}); return c; }").then(
+            lambda c: "" if c else ui.banner("warning", "Select a client first",
+                                             "Choose the client to archive in the Client workspace list."),
+            [client], [restore_msg])
+        # Queued, latest keystroke last: an earlier keystroke's answer can never re-disable the button.
+        archive_confirm.input(confirm_typed, [archive_target, archive_confirm], [archive_go],
+                              trigger_mode="always_last")
+        archive_cancel.click(lambda: (gr.Column(visible=False), "", "", gr.Button(interactive=False), None, ""),
+                             None, archive_outputs, queue=False)
+        archive_go.click(do_archive, [client, archive_target, archive_confirm],
+                         [client, archive_dlg, archive_confirm, archive_go, archive_target, archive_err, archive_msg,
+                          archived_state])
+        archived_refresh_btn.click(lambda: ("", archived_items()), None, [restore_msg, archived_state])
+        system_tab.select(lambda: archived_items(), None, [archived_state])
         cancel_new_btn.click(lambda: (gr.Row(visible=False), ""), None, [new_client_row, new_name])
         create_btn.click(create_client, [new_name], [client, new_name, client_msg, new_client_row])
         new_name.submit(create_client, [new_name], [client, new_name, client_msg, new_client_row])
@@ -2527,6 +2654,12 @@ def build_app(services: Services) -> gr.Blocks:
                                None, gr.Column(visible=False)),
                       None, client_scoped, queue=False)
         switch.then(on_switch, [client], [header_box, client_msg])
+        # The archive button is offered only with a client selected; a switch closes an open confirmation;
+        # an archive/restore message stays when the switch is the archive's own (to "no client").
+        switch.then(lambda c: (gr.Button(visible=bool(c)), gr.Column(visible=False), "", None, "",
+                               "" if c else gr.skip()),
+                    [client], [archive_open_btn, archive_dlg, archive_confirm, archive_target, archive_err,
+                               archive_msg])
         switch.then(home, [client], home_outputs)
         switch.then(gates, [client], gate_outputs)
         switch.then(docs_view, [client], [docs_table, docs_empty, docs_title])
@@ -2803,6 +2936,7 @@ def build_app(services: Services) -> gr.Blocks:
         for t in (home_tab, docs_tab, ask_tab, journal_tab, review_tab, recon_tab, close_tab, audit_tab, system_tab):
             t.select(lambda ts: "" if time.time() - (ts or 0) > 4 else gr.skip(), [nav_ts], [nav_msg], queue=False)
 
+        demo.load(archived_items, None, [archived_state])
         demo.load(lambda: (system_html(), gr.Dropdown(choices=client_choices(), value=None), *home(None)), None,
                   [sys_box, client, *home_outputs])
 

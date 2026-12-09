@@ -309,6 +309,13 @@ def describe_event(action: str, target: str, details_json: str) -> str:
         return f"Acknowledged review note #{num} ({d.get('severity', '?')}): {d.get('title', '')}"
     if action == "client.backup_exported":
         return (f"Exported a client backup ({d.get('files', 0)} files, checksum {str(d.get('sha256', ''))[:12]})")
+    if action == "client.archived":
+        return (f"Archived client {d.get('name', '')}: its folder was moved, whole, to archived/{d.get('folder', '')} "
+                f"({d.get('files', 0)} file(s)); nothing was deleted")
+    if action == "client.archive_cancelled":
+        return f"Archiving was cancelled and the client left as it was ({d.get('reason', '')})"
+    if action == "client.restored":
+        return f"Restored client {d.get('name', '')} from {d.get('from_folder', 'the archive')}"
     if action == "workspace.restored":
         return f"Restored this client from backup {d.get('backup', '')}"
     if action == "audit.anchored":

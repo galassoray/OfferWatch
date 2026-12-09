@@ -55,6 +55,7 @@ SCREENS = {
     "chart": ("audit", "au_chart", "Chart of accounts"),
     "trial-balance": ("audit", "au_tb", "Trial balance"),
     "system": ("system", "", "System"),
+    "archived": ("system", "", "System → Archived clients"),
 }
 
 

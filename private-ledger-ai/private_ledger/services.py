@@ -52,6 +52,31 @@ class Services:
             raise ValueError("Select or create a client first.")
         return self.workspaces.get(client_id)
 
+    # ------------------------------------------------------- archive / restore (never deletes anything)
+    def release(self, ws: Workspace) -> None:
+        """Forget cached handles on a client's folder (its search index) before the folder is moved."""
+        from private_ledger.rag import vectorstore
+        with self._lock:
+            self._stores.pop(ws.id, None)
+        vectorstore.release(ws.vectors_dir)
+
+    def archive_client(self, client_id: str, confirm_name: str):
+        """Move a client to the archive (private_ledger/archive.py). Raises ArchiveError, changing nothing."""
+        from private_ledger import archive
+        runctx.request_stop(client_id)          # an automated run of this client stops after its current item
+        try:
+            return archive.archive_client(self.workspaces, client_id, confirm_name, self.actor, release=self.release)
+        finally:
+            runctx.clear_stop(client_id)
+
+    def restore_client(self, client_id: str):
+        from private_ledger import archive
+        return archive.restore_client(self.workspaces, client_id, self.actor, release=self.release)
+
+    def archived_clients(self):
+        from private_ledger import archive
+        return archive.list_archived(self.workspaces)
+
     def store(self, ws: Workspace) -> ClientVectorStore:
         with self._lock:
             if ws.id not in self._stores:

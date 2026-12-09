@@ -175,8 +175,9 @@ def _databases(settings) -> list[Check]:
         try:
             chain = audit.verify_chain(reg)
             clients = reg.execute("SELECT id, display_name FROM clients ORDER BY display_name").fetchall()
-            from private_ledger.workspaces import registry_checkpoints
+            from private_ledger.workspaces import archived_clients, registry_checkpoints
             anchors = {c["id"]: registry_checkpoints(reg, c["id"]) for c in clients}
+            archived = archived_clients(reg)
         finally:
             reg.close()
     except sqlite3.Error as exc:
@@ -189,6 +190,9 @@ def _databases(settings) -> list[Check]:
     for c in clients:
         name = f"Client '{c['display_name']}'"
         path = settings.clients_dir / c["id"] / "client.sqlite3"
+        if c["id"] in archived:          # archived: checked where it is kept (data/archived/...)
+            name += " (archived)"
+            path = settings.archived_dir / str(archived[c["id"]].get("folder", "")) / "client.sqlite3"
         if not path.exists():
             out.append(Check(name, FAIL, f"its folder or database is missing ({path.parent})",
                              "Restore the client's folder from its backup (README: Backup and recovery)."))

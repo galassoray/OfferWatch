@@ -124,6 +124,14 @@ a.pla-act:hover, a[href^="#nav:act:"]:hover { background: var(--pla-brand); colo
 a.pla-act-busy { opacity: .55; pointer-events: none; }
 #pla-nav-bus { display: none !important; }
 
+/* ---------- archive confirmation and archived clients ---------- */
+.pla-dialog { border: 2px solid var(--pla-warning-bd) !important; border-radius: 12px !important;
+  background: var(--pla-surface) !important; padding: 14px 16px !important; margin: 8px 0 !important; }
+.pla-archive-name, .pla-archived-name { overflow-wrap: anywhere; word-break: break-word; }
+.pla-archived-name { font-weight: 650; font-size: 15.5px; }
+.pla-archived-row { border-bottom: 1px solid var(--pla-border); padding: 6px 0; align-items: center; }
+.pla-archived-text { min-width: 0; }
+
 /* ---------- collapsed help ("How this works") ---------- */
 .pla-tip { margin: 4px 0 10px; font-size: 13.5px; color: var(--pla-text-2, inherit); }
 .pla-tip summary { cursor: pointer; font-weight: 600; width: fit-content; }

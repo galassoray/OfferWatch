@@ -1040,6 +1040,30 @@ missing. A rewrite now has to forge two databases and every report already hande
 questions and answers are kept in `chat_log`, together with the chunk ids that were shown
 to the model.
 
+### Archiving a client (never a deletion)
+
+**In plain words.** When a client is finished, **Archive client…** (next to *+ New client*, or System →
+*Archive the selected client…*) takes it out of the client list without deleting anything. Type the
+client's name exactly (capital letters count) to enable **Archive client**; **Cancel** closes the
+dialog. The client disappears from the list, no client is selected, and the message links to
+**System → Archived clients**, which lists every archived client with its archive date and a
+**Restore** button. Restore puts it back exactly as it was and selects it.
+
+**What happens on disk.** The client's whole folder (database, documents, search index, reports)
+moves with one rename from `clients/<id>` to `archived/<id>` (with `__<time>` added if that name is
+already used), and an `archive.json` describes it. Nothing is deleted, and no other client is touched.
+The client list keeps the client's row (rows are never deleted); the archive is recorded as
+`client.archived` in both the client's audit trail and the client list's, and that record is what
+hides it. The name becomes free, so a new client may use it.
+
+**Safety.** The archive refuses if the client's database is in use (a task is writing) or the folder
+cannot be moved (open in another program); if any step fails, the folder is moved back, the attempt is
+recorded as `client.archive_cancelled`, and the client stays active and unchanged. Restore refuses,
+changing nothing, if an active client now has the same name (rename or archive that one first; it
+never renames on its own), if a folder already exists at the original place, or if the archived folder
+is missing. A backup restore refuses an archived client (restore it from the archive instead), and
+`verify.bat` checks archived clients where they are kept.
+
 ### Backup and recovery
 
 **Where the data is.** Everything lives in the data folder (`%LOCALAPPDATA%\PrivateLedgerAI` unless

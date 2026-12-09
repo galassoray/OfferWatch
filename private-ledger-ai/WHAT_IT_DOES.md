@@ -33,7 +33,8 @@ nothing in the books until a named person approves it.
   and month-end checklist exports. Each export is saved with a checksum and recorded.
 - **Keep a tamper-evident record** of everything that happens. You can verify it at any time, and
   it is also checked against copies kept separately.
-- **Let you back up and restore** each client in one file.
+- **Let you back up and restore** each client in one file, and **archive** a finished client: it
+  leaves the client list but nothing is deleted, and you can restore it at any time.
 
 ## It will not
 

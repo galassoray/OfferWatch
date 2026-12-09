@@ -3,6 +3,7 @@
 Layout under the data folder::
 
     registry.sqlite3                 list of clients + app-level audit chain
+    archived/<client_id>[__<time>]/  archived clients, moved here whole (see archive.py)
     clients/<client_id>/
         client.sqlite3               documents, chunks, chat log, audit, review queue, ledger
         documents/<sha256>.<ext>     original uploads, content-addressed, read-only
@@ -110,23 +111,36 @@ class WorkspaceManager:
         return root
 
     def list(self) -> list[Workspace]:
+        """Active clients (archived clients are listed by archive.list_archived)."""
         conn = self._registry()
         try:
             rows = conn.execute("SELECT id, display_name FROM clients ORDER BY display_name COLLATE NOCASE").fetchall()
+            archived = archived_clients(conn)
         finally:
             conn.close()
-        return [Workspace(r["id"], r["display_name"], self._root_for(r["id"])) for r in rows]
+        return [Workspace(r["id"], r["display_name"], self._root_for(r["id"])) for r in rows if r["id"] not in archived]
 
     def get(self, client_id: str) -> Workspace:
         root = self._root_for(client_id)
         conn = self._registry()
         try:
             row = conn.execute("SELECT id, display_name FROM clients WHERE id = ?", (client_id,)).fetchone()
+            archived = row is not None and client_id in archived_clients(conn)
         finally:
             conn.close()
         if row is None:
             raise WorkspaceError(f"unknown client {client_id!r}")
+        if archived:
+            raise WorkspaceError(f"Client {row['display_name']!r} is archived. Restore it from System → Archived "
+                                 "clients to work in it again.")
         return Workspace(row["id"], row["display_name"], root)
+
+    def is_archived(self, client_id: str) -> bool:
+        conn = self._registry()
+        try:
+            return client_id in archived_clients(conn)
+        finally:
+            conn.close()
 
     def create(self, display_name: str, actor: str | None = None) -> Workspace:
         actor = actor or local_user()
@@ -204,6 +218,23 @@ def anchor_checkpoint(registry_path: Path, ws: Workspace, actor: str, reason: st
     finally:
         reg.close()
     return cp
+
+
+ARCHIVE_EVENTS = ("client.archived", "client.restored")
+
+
+def archived_clients(reg: sqlite3.Connection) -> dict[str, dict]:
+    """client id -> details of its archive event, for every client whose latest archive/restore event
+    in the client list's (append-only, hash-chained) audit trail is ``client.archived``. Read-only.
+
+    The archived state lives in the audit trail, not in a column: the client list's schema is unchanged
+    and its row is never deleted (a trigger forbids that), so archiving is always recoverable."""
+    latest: dict[str, tuple[str, dict]] = {}
+    for r in reg.execute("SELECT ts, actor, action, target, details FROM audit_log WHERE action IN (?, ?) "
+                         "ORDER BY seq", ARCHIVE_EVENTS):
+        cid = r["target"].partition(":")[2]
+        latest[cid] = (r["action"], {**json.loads(r["details"]), "ts": r["ts"], "actor": r["actor"]})
+    return {cid: d for cid, (action, d) in latest.items() if action == "client.archived"}
 
 
 def registry_path_for(ws: Workspace) -> Path:

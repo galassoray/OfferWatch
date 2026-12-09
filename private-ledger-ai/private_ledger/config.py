@@ -64,6 +64,11 @@ class Settings:
         return self.data_dir / "clients"
 
     @property
+    def archived_dir(self) -> Path:
+        """Archived client folders (moved here whole; never deleted). See private_ledger/archive.py."""
+        return self.data_dir / "archived"
+
+    @property
     def registry_path(self) -> Path:
         return self.data_dir / "registry.sqlite3"
 
