@@ -12,6 +12,7 @@ independent checkpoints, folder present), and the offline settings.
 
 from __future__ import annotations
 
+
 import importlib
 import json
 import os
@@ -23,6 +24,8 @@ import sys
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+
+from private_ledger import install
 
 OK, WARN, FAIL = "OK", "WARN", "FAIL"
 PACKAGES = [("gradio", "the web interface"), ("chromadb", "the search index"), ("pypdf", "reading PDFs"),
@@ -38,6 +41,13 @@ class Check:
     fix: str = ""
 
 
+def _fix(from_source: str) -> str:
+    """The repair advice for this kind of installation (installer, or source checkout)."""
+    if install.is_installed():
+        return "Run the Private Ledger AI installer again (it repairs the program and never touches your data)."
+    return from_source
+
+
 def _python() -> list[Check]:
     v = sys.version_info[:2]
     out = []
@@ -45,10 +55,10 @@ def _python() -> list[Check]:
         out.append(Check("Python", OK, f"Python {sys.version.split()[0]}"))
     else:
         out.append(Check("Python", FAIL, f"Python {sys.version.split()[0]} is not supported (3.10 to 3.13 are).",
-                         "Install Python 3.12 (64-bit) from python.org, delete the .venv folder, run setup.bat."))
+                         _fix("Install Python 3.12 (64-bit) from python.org, delete the .venv folder, run setup.bat.")))
     bits = struct.calcsize("P") * 8
     out.append(Check("Python architecture", OK if bits == 64 else FAIL, f"{bits}-bit",
-                     "" if bits == 64 else "Install 64-bit Python 3.12, delete the .venv folder, run setup.bat."))
+                     "" if bits == 64 else _fix("Install 64-bit Python 3.12, delete the .venv folder, run setup.bat.")))
     return out
 
 
@@ -60,8 +70,8 @@ def _packages() -> list[Check]:
             out.append(Check(f"Component {name}", OK, f"{getattr(mod, '__version__', 'installed')} ({purpose})"))
         except Exception as exc:  # ImportError, or a broken install raising something else
             out.append(Check(f"Component {name}", FAIL, f"cannot be loaded ({purpose}): {exc}",
-                             "Run setup.bat again (it is safe to re-run). If it still fails, delete the .venv folder "
-                             "and run setup.bat."))
+                             _fix("Run setup.bat again (it is safe to re-run). If it still fails, delete the .venv "
+                                  "folder and run setup.bat.")))
     return out
 
 
@@ -85,8 +95,11 @@ def _data_folder(settings) -> list[Check]:
         out.append(Check("Data folder", OK, f"{d} (writable)"))
     except OSError as exc:
         out.append(Check("Data folder", FAIL, f"{d} cannot be written: {exc}",
-                         "Choose a folder you can write to: in Command Prompt run  set PLA_DATA_DIR=C:\\Users\\<you>\\"
-                         "PrivateLedgerData  then run.bat; or ask IT to allow writing there."))
+                         ("Choose a folder you can write to: " + install.env_hint(
+                             "PLA_DATA_DIR", "C:\\Users\\<you>\\PrivateLedgerData") + "; or ask IT to allow writing there."
+                          if install.is_installed() else
+                          "Choose a folder you can write to: in Command Prompt run  set PLA_DATA_DIR=C:\\Users\\<you>\\"
+                          "PrivateLedgerData  then run.bat; or ask IT to allow writing there.")))
         return out
     if "onedrive" in str(d).lower() or "dropbox" in str(d).lower() or "google drive" in str(d).lower():
         out.append(Check("Data folder location", WARN, "the data folder is inside a cloud-synced folder",
@@ -117,12 +130,14 @@ def _port(settings) -> Check:
         page = httpx.get(f"http://{host}:{port}/", timeout=2).text
         if "Private Ledger AI" in page:
             return Check("Web port", WARN, f"Private Ledger AI is already running at http://{host}:{port}",
-                         "Use that browser tab (or close the other run.bat window first).")
+                         "Use that window or browser tab." + ("" if install.is_installed() else
+                                                              " (Or close the other run.bat window first.)"))
     except Exception:
         pass
     return Check("Web port", WARN, f"another program is using port {port}",
                  "The app starts on the next free port by itself and shows the address. To choose the port "
-                 f"yourself: in Command Prompt run  set PLA_PORT={port + 1}  then run.bat from the same window.")
+                 + (f"yourself: {install.env_hint('PLA_PORT', str(port + 1))}." if install.is_installed() else
+                    f"yourself: in Command Prompt run  set PLA_PORT={port + 1}  then run.bat from the same window."))
 
 
 def ollama_executable() -> str | None:
@@ -243,7 +258,7 @@ def _privacy() -> Check:
     off = [k for k, v in OFFLINE_ENV.items() if not same(os.environ.get(k), v)]
     return Check("Offline settings", OK if not off else WARN,
                  "telemetry and update checks are switched off" if not off else f"not applied: {', '.join(off)}",
-                 "" if not off else "Start the app with run.bat (it applies them).")
+                 "" if not off else f"Start the app ({install.start_hint()}); it applies them.")
 
 
 def run_checks(include_port: bool = True) -> list[Check]:
@@ -310,7 +325,8 @@ def main() -> int:
             code, text = startup_checks()
         except Exception as exc:
             from private_ledger.plain import explain
-            code, text = 1, f" PROBLEM: the start-up check could not finish. {explain(exc)}\n   Fix: run setup.bat again."
+            code, text = 1, (f" PROBLEM: the start-up check could not finish. {explain(exc)}\n   Fix: "
+                             f"{install.repair_hint()}.")
         if text:
             print(text)
         return code
@@ -322,10 +338,23 @@ def main() -> int:
     try:
         checks = run_checks()
     except Exception as exc:  # the checker itself must never crash without a message
-        print(f"The installation check could not run: {exc}\nRun setup.bat again.", file=sys.stderr)
+        from private_ledger.plain import explain
+        print(f"The installation check could not run. {explain(exc)}\nNext step: {install.repair_hint()}.",
+              file=sys.stderr)
+        _pause()
         return 1
     print(render(checks))
+    _pause()
     return 1 if any(c.status == FAIL for c in checks) else 0
+
+
+def _pause() -> None:
+    """``--pause``: keep the window open (the Start-menu "Check the installation" item opens a console)."""
+    if "--pause" in sys.argv:
+        try:
+            input("\nPress Enter to close this window.")
+        except EOFError:
+            pass
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ from private_ledger.ingest.loaders import SUPPORTED
 from private_ledger.reports import journal as journal_report
 from private_ledger.reports import reconciliation as recon_report
 from private_ledger.reports import trial_balance as tb_report
-from private_ledger import backup, practice, release, startup
+from private_ledger import backup, install, practice, release, startup
 from private_ledger import actions, archive, navigation
 from private_ledger.agents import document_batch, investigator, month_end
 from private_ledger.services import Services
@@ -1890,7 +1890,7 @@ def build_app(services: Services) -> gr.Blocks:
             r = backup.export_client_backup(services.workspaces, ws_of(cid), services.actor)
         except OSError as exc:
             return (ui.banner("danger", "The backup could not be written",
-                              f"{exc}. Check free disk space and that the data folder is writable (run verify.bat). "
+                              f"{exc}. Check free disk space and that the data folder is writable ({install.check_hint()}). "
                               "Nothing was changed."), gr.DownloadButton(visible=False), backup_listing(cid))
         dl = services.settings.upload_tmp_dir / "backups"
         dl.mkdir(parents=True, exist_ok=True)
@@ -2755,7 +2755,9 @@ def build_app(services: Services) -> gr.Blocks:
                     show_new_btn = gr.Button("What's new in this version", scale=0, min_width=240)
                 H('<div class="pla-help">The installation check is read-only: Python, components, the data folder, '
                   "free space, the local AI and its models, and every client database (integrity, audit trail, "
-                  "checkpoints). The same check runs from <code>verify.bat</code>.</div>")
+                  "checkpoints). " + ("The same check is in the Start menu: <b>Private Ledger AI → Check the "
+                                       "installation</b>." if install.is_installed() else
+                                       "The same check runs from <code>verify.bat</code>.") + "</div>")
                 about_msg = H()
                 verify_install_box = H()
                 H(ui.section("Status"))

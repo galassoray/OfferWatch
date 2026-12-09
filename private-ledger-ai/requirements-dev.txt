@@ -1,2 +1,3 @@
 -r requirements.txt
 pytest>=8
+pefile>=2023.2      # tests: version and icon resources of the Windows launcher and installer

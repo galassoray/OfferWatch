@@ -1,0 +1,2 @@
+# Windows-only additions for the installed app (the app's own window). Not needed to run from source.
+pywebview>=6.2,<7

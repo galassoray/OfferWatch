@@ -37,6 +37,9 @@ This first vertical slice lets you:
 11. view a **hash-chained audit trail** and verify it, including against **independent
     checkpoints** that detect a rewrite of the whole history.
 
+**Installing:** run `PrivateLedgerAI-Setup-<version>.exe` (see *Install Private Ledger AI* below);
+no Python or command line needed. Developers can still run it from source.
+
 New to it? **Home → Open a practice client (sample data)** creates a separate sample client
 whose entries wait in the Review Queue for you to approve, then reconcile exactly. Once you have
 clients, the practice client stays one click away: **System → Sample data** (or the button beside
@@ -58,7 +61,66 @@ will not do (also on the System tab).
 
 ---
 
-## Setup (Windows 10/11)
+## Install Private Ledger AI (Windows 10/11)
+
+The recommended way for everyone who is not developing the app. No Python, no command line and no
+administrator rights are needed.
+
+1. **Download** `PrivateLedgerAI-Setup-<version>.exe` and double-click it.
+   - The installer is **not code-signed yet**, so Windows warns on the first run:
+     **Edge** may say the file "isn't commonly downloaded": click **…** → **Keep** → **Show more** →
+     **Keep anyway**. **SmartScreen** then says "Windows protected your PC": click **More info** →
+     **Run anyway**. If your firm distributes the file, compare its SHA-256 with the `.sha256` file
+     (PowerShell: `Get-FileHash .\PrivateLedgerAI-Setup-<version>.exe`).
+2. Click through **Welcome → About → Folder → Components → Install → Finish**. The defaults are right:
+   - the program goes to `%LOCALAPPDATA%\Programs\PrivateLedgerAI` (just for you: no administrator
+     rights);
+   - **Desktop shortcut** is optional;
+   - **Launch Private Ledger AI** on the last page opens it straight away.
+3. Afterwards, start it from **Start → Private Ledger AI**. It opens in its own window. Pin it to the
+   taskbar like any program.
+4. For the AI features, install **Ollama for Windows** (ollama.com/download) and its two models once
+   (about 5 GB): in Command Prompt run `ollama pull llama3.1:8b` and `ollama pull nomic-embed-text`.
+   Without them, documents, journal entries, reviews and CSV bank reconciliation still work.
+
+**Where things are.** Program files: `%LOCALAPPDATA%\Programs\PrivateLedgerAI`. **Your data:**
+`%LOCALAPPDATA%\PrivateLedgerAI` (or the folder in `PLA_DATA_DIR`): clients, archived clients, backups,
+logs. The data folder is created on first start and is **never read, moved, changed or deleted by
+installing, upgrading or uninstalling**. Start menu → Private Ledger AI → **Check the installation**
+runs the read-only check (the same as **System → Run the installation check**).
+
+**IT departments:** silent install `PrivateLedgerAI-Setup-<version>.exe /S` (add `/NODESKTOP` for no desktop
+shortcut; `/ALLUSERS` from an elevated prompt installs for all users in Program Files); silent uninstall
+`"%LOCALAPPDATA%\Programs\PrivateLedgerAI\uninstall.exe" /S`. Exit codes and details:
+`installer/README.md`.
+
+### Upgrading
+
+1. Close Private Ledger AI.
+2. Run the installer for the new version. It finds the existing installation, replaces the program
+   files in the same folder and updates the shortcuts in place (pinned icons keep working). If the
+   app is still open, it asks you to close it and click Retry.
+3. Start the app as usual. Nothing to reconfigure: every client, archived client, backup, log and
+   setting is where it was, because none of it is in the program folder. When the new version has
+   release notes, a short **What's new** note appears once.
+
+### Uninstalling
+
+**Settings → Apps → Installed apps → Private Ledger AI → Uninstall** (or the silent command above).
+It removes the program files, the Start menu and desktop shortcuts and the Installed apps entry, and
+nothing else. **Your data folder is kept exactly as it is**: the uninstaller's last page says where it
+is. Installing again later finds all your clients.
+
+To remove your data as well (only if you are sure: export client backups first, and keep them
+somewhere safe), close all programs and delete the folder `%LOCALAPPDATA%\PrivateLedgerAI` yourself in
+File Explorer (paste `%LOCALAPPDATA%` in the address bar). The uninstaller never does this for you.
+
+---
+
+## Run from source (developers)
+
+For developing the app, or on a computer where the installer cannot be used. Building the installer
+itself: `installer/README.md`.
 
 You need, once:
 
@@ -1193,12 +1255,22 @@ summary arithmetic, and that the real web server starts with telemetry off. Over
 - tamper detection, workspace isolation, PDF/CSV ingestion and citations;
 - recovery when Ollama is down and the embedding-model mismatch check;
 - the review summaries and the reconciliation report;
-- the Ollama client, the network guard and the layering rules.
+- the Ollama client, the network guard and the layering rules;
+- the Windows installer (`test_installer.py`): the installer script never names the data folder in a file
+  operation, removes only the program's own items after an ownership check, and never waits for a click in
+  silent mode; the launcher and installer compile with the right icon and version resources (when MinGW and
+  NSIS are installed); and the installed app's wording, logging, start-up reporting and second-start handling.
 
 ---
 
 ## Known limits and next steps
 
+- **Windows installer**: not code-signed (Edge and SmartScreen warn on first run; see *Install*);
+  no automatic updates (by design: the app never contacts the internet; install the new version over
+  the old one); no MSI package for Group Policy / Intune deployment (the NSIS installer supports silent
+  and all-users installs, which most deployment tools can run). The app's own window needs Microsoft
+  Edge WebView2, which Windows 11 includes and Windows 10 receives with Edge; without it the app opens in
+  the default browser instead.
 - **OCR**: scanned PDFs without a text layer are flagged, not read. Local OCR (Tesseract) is next.
 - **Documents**: Excel is supported for bulk journal-entry upload, but not as a searchable
   document; structured OFX parsing is not built yet.

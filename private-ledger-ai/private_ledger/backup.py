@@ -226,7 +226,8 @@ def main(argv: list[str]) -> int:
                   f"({len(m['files'])} files, {m['audit_events']} audit events).")
             return 0
         ws = restore_client_backup(WorkspaceManager(load_settings()), Path(argv[1]))
-        print(f"Restored '{ws.name}'. Start the app with run.bat; it appears in the client list.")
+        from private_ledger import install
+        print(f"Restored '{ws.name}'. Next: {install.start_hint()}; it appears in the client list.")
         return 0
     except BackupError as exc:
         print(f"Not restored: {exc}", file=sys.stderr)

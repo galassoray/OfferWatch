@@ -34,9 +34,12 @@ def data_folder_problem(data_dir: Path) -> str:
         probe.unlink()
         return ""
     except OSError:
+        from private_ledger import install
+        how = (install.env_hint("PLA_DATA_DIR", "C:\\Users\\<you>\\PrivateLedgerData") if install.is_installed() else
+               "In Command Prompt type  set PLA_DATA_DIR=C:\\Users\\<you>\\PrivateLedgerData  and then run run.bat from "
+               "that same window")
         return (f"Private Ledger AI cannot save files in its data folder ({data_dir}). Next step: choose a folder "
-                "you can write to. In Command Prompt type  set PLA_DATA_DIR=C:\\Users\\<you>\\PrivateLedgerData  "
-                "and then run run.bat from that same window (or ask IT to allow writing to the folder above).")
+                f"you can write to. {how[0].upper() + how[1:]} (or ask IT to allow writing to the folder above).")
 
 
 def port_free(host: str, port: int) -> bool:
@@ -78,9 +81,11 @@ def choose_port(host: str, port: int, tries: int = PORT_TRIES) -> PortChoice:
         if port_free(host, candidate):
             return PortChoice(candidate, False, f"Another program is using port {port}, so Private Ledger AI "
                                                 f"started on port {candidate} instead: http://{host}:{candidate}")
+    from private_ledger import install
+    how = (install.env_hint("PLA_PORT", "8765") if install.is_installed() else
+           "in Command Prompt type  set PLA_PORT=8765  and run run.bat from that same window")
     return PortChoice(None, False, f"Ports {port} to {port + tries} are all in use by other programs. Next step: "
-                                   "close the program using them, or in Command Prompt type  set PLA_PORT=8765  "
-                                   "and run run.bat from that same window.")
+                                   f"close the program using them, or {how}.")
 
 
 def ollama_hint(installed: bool, chat_model: str, embed_model: str) -> str:

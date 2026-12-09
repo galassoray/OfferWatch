@@ -55,6 +55,7 @@ nothing in the books until a named person approves it.
 
 ## If something goes wrong
 
-Run **verify.bat**: it checks the installation and every client's data, read-only, and says what to
-do. Every change is saved in one database transaction, so an error never leaves half-written data.
+Run the **installation check**: Start menu → **Private Ledger AI → Check the installation** (or
+**System → Run the installation check** in the app; from a source folder, `verify.bat`). It checks
+the installation and every client's data, read-only, and says what to do. Every change is saved in one database transaction, so an error never leaves half-written data.
 See *Troubleshooting* and *Backup and recovery* in the README.

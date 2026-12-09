@@ -35,7 +35,13 @@ def log_status(log_dir) -> tuple[str, str, str]:
     latest = f"Latest: {logs[-1].name} ({len(logs)} in total)." if logs else "No errors have been logged."
     return ("info", "Error logs and getting help",
             f"When something unexpected goes wrong, the details are saved in {log_dir} (one file per error, named "
-            f"error-<date and time>.txt). {latest} {SUPPORT_SENTENCE}")
+            f"error-<date and time>.txt). {latest} {support_sentence()}")
+
+
+def support_sentence() -> str:
+    """SUPPORT_SENTENCE for this installation (an installed copy has no verify.bat)."""
+    from private_ledger import install
+    return SUPPORT_SENTENCE.replace(" (or verify.bat)", "") if install.is_installed() else SUPPORT_SENTENCE
 
 
 def tip(title: str, body_html: str) -> str:
@@ -45,7 +51,7 @@ def tip(title: str, body_html: str) -> str:
 
 
 def what_it_does() -> str:
-    """The one-page summary (WHAT_IT_DOES.md next to setup.bat)."""
+    """The one-page summary (WHAT_IT_DOES.md next to the private_ledger package)."""
     from pathlib import Path
     path = Path(__file__).resolve().parents[2] / "WHAT_IT_DOES.md"
     try:

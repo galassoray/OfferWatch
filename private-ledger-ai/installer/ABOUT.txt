@@ -1,0 +1,19 @@
+PRIVATE LEDGER AI - ABOUT THIS SOFTWARE
+
+Private Ledger AI is a private bookkeeping assistant for accounting firms. It prepares journal entries, bank reconciliations and close workpapers from your documents. Nothing reaches the books until a named reviewer approves it in the Review Queue.
+
+EVERYTHING RUNS ON THIS COMPUTER
+- The program, its database and its search index run only on this computer.
+- Client data never leaves this computer. The program connects only to this computer (its own window, and the optional local AI program Ollama). It sends no telemetry and checks for no updates.
+- The optional AI features use Ollama, which you install separately. Without it, documents, entries, reviews and reconciliation of CSV statements still work.
+
+WHERE YOUR DATA IS KEPT
+- Your client data is kept in its own data folder: %LOCALAPPDATA%\PrivateLedgerAI (or the folder named in the PLA_DATA_DIR setting).
+- Installing, upgrading or uninstalling this program never reads, moves, changes or deletes anything in that folder.
+- To keep a copy elsewhere, use Audit & Controls > Backup > Export client backup.
+
+INCLUDED COMPONENTS
+This installation includes a private copy of Python and open-source components. Their names, versions and licenses are listed in THIRD-PARTY-NOTICES.txt in the program folder.
+
+NO WARRANTY
+The software is provided as is. Review every proposal before you approve it; you remain responsible for the books you keep.

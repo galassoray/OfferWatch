@@ -30,7 +30,7 @@ def explain(exc: BaseException) -> str:
         return "The disk is full. Free some space, then try again."
     if isinstance(exc, PermissionError):
         return ("A file could not be opened (another program, such as Excel or antivirus, may be using it, or "
-                "the folder is not writable). Close it and try again; run verify.bat if it persists.")
+                "the folder is not writable). Close it and try again; if it persists, " + _check() + ".")
     if isinstance(exc, MemoryError):
         return "The computer ran out of memory. Close other programs or use a smaller file, then try again."
     if isinstance(exc, FileNotFoundError):
@@ -45,3 +45,8 @@ def explain(exc: BaseException) -> str:
 def technical(exc: BaseException) -> str:
     """The raw cause, for the audit record and support only (never shown as the message)."""
     return f"{type(exc).__name__}: {exc}"[:300]
+
+
+def _check() -> str:
+    from private_ledger import install
+    return install.check_hint()
