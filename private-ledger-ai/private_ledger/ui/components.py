@@ -445,3 +445,152 @@ def readiness_html(r) -> str:
         return ""
     kind = {"ready": "success", "review": "info", "blocked": "warning", "needs_documents": "warning"}.get(r.level, "info")
     return banner(kind, f"Close readiness: {r.label}", r.summary)
+
+
+# ------------------------------------------------------------------ account discrepancy investigation
+CONFIDENCE_TEXT = {"high": "High confidence", "medium": "Medium confidence", "low": "Low confidence"}
+
+
+def investigation_html(inv, accounts=frozenset(), documents=None) -> str:
+    """The investigation card: books, the outside source, the difference, ranked causes, one recommended
+    step and the sources, every record a "#nav:" link. All text from records is escaped."""
+    from private_ledger import navigation as nav
+    from private_ledger.agents.investigator import money
+
+    def link_text(text):
+        return nav.linkify(text, accounts=accounts, documents=documents or {})
+
+    def ref_links(refs):
+        return " · ".join(nav.a(r.target, r.label, r.detail) + (f' <span class="pla-inv-dim">{esc(r.detail)}</span>'
+                                                                if r.detail else "") for r in refs)
+
+    def row(label, value, cls=""):
+        return f'<tr class="{cls}"><td>{label}</td><td class="n">{esc(value)}</td></tr>'
+
+    acct = nav.a(nav.account(inv.account), f"{inv.account} {inv.account_name}", "Open the posted journal for this account")
+    parts = [f'<div class="pla-inv" id="pla-investigation">',
+             f'<div class="pla-inv-head"><div class="k">Investigation · account {acct} · {esc(inv.start)} to '
+             f'{esc(inv.end)}</div><div class="h">{link_text(inv.headline)}</div>']
+    if inv.note_id:
+        state = ("Recorded in the Review Queue as" if inv.note_status == "new" else
+                 "Already in the Review Queue (not raised again) as" if inv.note_status == "pending" else
+                 "Already acknowledged by a reviewer as")
+        parts.append(f'<div class="pla-inv-note">{state} {nav.a(nav.proposal(inv.note_id), f"review note #{inv.note_id}")}'
+                     ". Read-only investigation: nothing in the books was changed.</div>")
+    else:
+        parts.append('<div class="pla-inv-note">Read-only investigation: nothing in the books was changed'
+                     + ("" if inv.needs_attention else ", and nothing needed a review note") + ".</div>")
+    parts.append("</div>")
+
+    # the recommended step, first: it is what the bookkeeper came for
+    step = inv.recommended
+    body = esc(step.text)
+    if step.kind == "action" and not step.drafts_entry:
+        body += " " + nav.act(step.target, "Do it now (adds a proposal to the Review Queue)")
+    elif step.kind == "action":
+        body += " Use <b>Draft the recommended entry</b> below."
+    elif step.kind in ("existing", "manual") and step.target:
+        body += " " + nav.a(step.target, "Open it")
+    tag = {"action": "One click", "existing": "Already prepared", "manual": "Needs a person", "none": "Nothing to do"}
+    parts.append(f'<div class="pla-inv-step {esc(step.kind)}"><div class="k">Recommended next step · '
+                 f'{tag.get(step.kind, "")}</div><div>{body}</div></div>')
+
+    # books | outside | difference
+    books = ['<table class="pla-cash">', row("Opening balance", money(inv.opening_cents)),
+             row("Debits in the period", money(inv.debits_cents)), row("Credits in the period", money(inv.credits_cents)),
+             row(f"<b>Balance at {esc(inv.end)}</b>", money(inv.closing_cents), "tot"), "</table>",
+             f'<div class="pla-inv-dim">{inv.entry_count} posted entr{"y" if inv.entry_count == 1 else "ies"} in the period'
+             + (f"; {len(inv.pending)} proposal(s) waiting, not in the balance" if inv.pending else "") + ".</div>"]
+    if inv.source == "statement":
+        doc = nav.a(nav.document(inv.document_id), inv.document_name or f"document #{inv.document_id}") \
+            if inv.document_id else esc(inv.document_name)
+        outside = [f"<div>Bank statement {doc}, {esc(inv.statement_start)} to {esc(inv.statement_end)}.</div>",
+                   '<table class="pla-cash">', row("Statement closing balance", money(inv.statement_closing_cents)),
+                   row("Statement lines not in the books", money(inv.unrecorded_cents) + f" ({len(inv.open_lines)})"),
+                   row("Book items not on the statement", money(inv.timing_cents) + f" ({len(inv.outstanding)})"),
+                   "</table>",
+                   f'<div class="pla-inv-dim">{nav.a(nav.recon(inv.document_id, inv.account), "Reconciliation")} recorded '
+                   f'{esc(fmt_ts(inv.reconciled_at))}; '
+                   + ("verified complete." if inv.complete_verified else "<b>not verified complete</b>.") + "</div>"]
+    else:
+        outside = [f'<div class="pla-inv-none"><b>No external source.</b> {esc(inv.difference_label[:1].upper() + inv.difference_label[1:]) if inv.difference_label else ""}.</div>']
+    if inv.difference_cents is None:
+        diff = ['<div class="pla-inv-none">No difference to measure: '
+                + ("no statement figure to compare with." if inv.source != "statement" else "the statement closing "
+                   "balance could not be read.") + "</div>"]
+    elif inv.source == "statement" and inv.books_at_statement_end_cents is not None:
+        diff = ['<table class="pla-cash">', row(f"Books at {esc(inv.statement_end)}", money(inv.books_at_statement_end_cents)),
+                row("minus statement closing balance", money(inv.statement_closing_cents)),
+                row("<b>Difference</b>", money(inv.difference_cents), "tot"),
+                row("explained by book items not yet on the statement", money(inv.timing_cents)),
+                row("explained by statement lines not yet in the books", money(-inv.unrecorded_cents)),
+                row("<b>Unexplained</b>", money(inv.unexplained_cents) if inv.unexplained_cents is not None
+                    else "unknown (out of date)", "tot bad" if inv.unexplained_cents else "tot"), "</table>"]
+    else:
+        diff = [f'<div class="pla-inv-big">{esc(money(inv.difference_cents))}</div>',
+                f'<div class="pla-inv-dim">{esc(inv.difference_label)}</div>']
+    parts.append('<div class="pla-inv-grid">'
+                 f'<div class="pla-inv-box"><div class="k">What the books show</div>{"".join(books)}</div>'
+                 f'<div class="pla-inv-box"><div class="k">What the outside source shows</div>{"".join(outside)}</div>'
+                 f'<div class="pla-inv-box"><div class="k">The difference</div>{"".join(diff)}</div></div>')
+
+    # ranked causes
+    if inv.causes:
+        items = []
+        for i, c in enumerate(inv.causes, 1):
+            fix = ""
+            if c.fix.kind == "action":
+                fix = nav.act(c.fix.target, actions_label(c.fix.target)) + f" {esc(c.fix.text)}"
+            elif c.fix.kind == "existing":
+                fix = f"{link_text(c.fix.text)} " + nav.a(c.fix.target, "Open it")
+            elif c.fix.text:
+                fix = link_text(c.fix.text)
+            fix_tag = {"action": "Can be queued in one click", "existing": "Fix already waiting",
+                       "manual": "Needs a person", "none": "No fix needed"}[c.fix.kind]
+            items.append(f'<li class="pla-inv-cause {esc(c.confidence)}"><div class="t"><span class="pla-inv-conf '
+                         f'{esc(c.confidence)}">{CONFIDENCE_TEXT[c.confidence]}</span> {i}. {esc(c.title)}'
+                         + (' <span class="pla-inv-focus">the item you asked about</span>' if c.focus else "")
+                         + f'</div><div class="why">{link_text(c.why)}</div>'
+                         + (f'<div class="refs">Involved: {ref_links(c.refs)}</div>' if c.refs else "")
+                         + f'<div class="fix"><b>{fix_tag}:</b> {fix}</div></li>')
+        parts.append(section("Likely causes, most likely first", len(inv.causes)) + '<ol class="pla-inv-causes">'
+                     + "".join(items) + "</ol>")
+
+    if inv.gaps:
+        parts.append(section("Could not read or verify") + '<ul class="pla-inv-gaps">'
+                     + "".join(f"<li>{link_text(g)}</li>" for g in inv.gaps) + "</ul>")
+
+    # the posted entries behind the balance (cited ones first)
+    cited = {r.target for c in inv.causes for r in c.refs}
+    shown = sorted(inv.entries, key=lambda e: (nav.entry(e["id"]) not in cited, e["date"], e["id"]))[:15]
+    if shown:
+        rows = "".join(f'<tr><td>{esc(e["date"])}</td><td>{nav.a(nav.entry(e["id"]), f"#{e["id"]}")}</td>'
+                       f'<td>{esc(e["memo"])}</td><td class="n">{esc(money(e["effect_cents"]))}</td></tr>'
+                       for e in sorted(shown, key=lambda e: (e["date"], e["id"])))
+        more = (f' <span class="pla-inv-dim">({len(inv.entries) - len(shown)} more: '
+                f'{nav.a(nav.account(inv.account), "see them all in the posted journal")})</span>'
+                if len(inv.entries) > len(shown) else "")
+        parts.append(section("Posted entries on this account in the period", len(inv.entries)) + more
+                     + '<table class="pla-cash pla-inv-entries"><tr><th>Date</th><th>Entry</th><th>Memo</th>'
+                     f"<th>Effect on {esc(inv.account)}</th></tr>{rows}</table>")
+    if inv.pending:
+        parts.append(section("Waiting for review (not in any balance)", len(inv.pending)) + "<ul>" + "".join(
+            f'<li>{nav.a(nav.proposal(p["id"]), f"proposal #{p["id"]}")} {esc(p["date"])} {esc(p["memo"])}: '
+            f'{esc(money(p["effect_cents"]))}</li>' for p in inv.pending[:10]) + "</ul>")
+
+    parts.append(section("Sources used") + '<div class="pla-inv-sources">'
+                 + ref_links(inv.citations) + "</div>"
+                 + '<div class="pla-inv-dim">Every figure above comes from posted entries, pending proposals or the '
+                   "recorded reconciliation. Nothing was estimated or generated by an AI model.</div>")
+    parts.append("</div>")
+    return "".join(parts)
+
+
+def actions_label(target: str) -> str:
+    from private_ledger import actions
+    from private_ledger import navigation as nav
+    _, args = nav.parse(target)
+    name = args[0] if args else ""
+    if name == "reverse" and len(args) > 1:
+        return f"Prepare reversal of #{args[1]}"
+    return actions.NAMES.get(name, "Do it")

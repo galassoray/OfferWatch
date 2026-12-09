@@ -28,7 +28,7 @@ from private_ledger.reports import reconciliation as recon_report
 from private_ledger.reports import trial_balance as tb_report
 from private_ledger import backup, practice
 from private_ledger import actions, archive, navigation
-from private_ledger.agents import document_batch, month_end
+from private_ledger.agents import document_batch, investigator, month_end
 from private_ledger.services import Services
 from private_ledger.ui import agent_view
 from private_ledger.ui.errors import explain as errors_explain
@@ -1392,7 +1392,7 @@ def build_app(services: Services) -> gr.Blocks:
     def navigate(cid, raw, reviewer):
         """Open what a "#nav:" link points at, in THIS client (navigation.resolve), or run a one-click
         action (actions.perform: enqueue only). Returns updates for nav_outputs + recon_clear."""
-        skip = [gr.skip()] * (N_NAV + 15) + [time.time()]
+        skip = [gr.skip()] * (N_NAV + 15) + [time.time(), None]     # ..., nav_ts, investigation request
         if not raw:
             return skip
         kind, args = navigation.parse(raw)
@@ -1447,6 +1447,8 @@ def build_app(services: Services) -> gr.Blocks:
             out[N_NAV:N_NAV + 15] = list(recon_last(cid, d.recon_document, d.recon_account))
         if d.activity_filter is not None:
             out[19] = d.activity_filter
+        if d.extra.get("investigate"):
+            out[-1] = d.extra["investigate"]
         out[20] = ui.banner("info", d.message)
         return out
 
@@ -1547,6 +1549,66 @@ def build_app(services: Services) -> gr.Blocks:
         r = actions.perform(services, cid, actions.target(which, e["document_id"], account, e.get("line_ref", "")))
         if r.ok:
             gr.Info(r.message.split(":")[0] if len(r.message) > 120 else r.message)
+        return ui.banner("success" if r.ok else "info", "Added to the Review Queue" if r.ok else "Nothing was added",
+                         navigation.linkify(r.message) + audit_note(cid, "agent.run"), raw_body=True)
+
+    # ================================================================ account discrepancy investigation
+    def investigate_choices(cid, current=None):
+        """Every account of the client (an investigation may concern an account with no postings yet)."""
+        if not cid:
+            return gr.Dropdown(choices=[], value=None)
+        conn = ws_of(cid).connect()
+        try:
+            choices = [(f"{r['code']} {r['name']}", r["code"]) for r in chart.chart_rows(conn)]
+        finally:
+            conn.close()
+        return gr.Dropdown(choices=choices, value=current if current in {c for _, c in choices} else None)
+
+    @guarded("investigating the account")
+    def run_investigation(cid, account, date_from, date_to, amount, line):
+        """Read-only investigation of one account. Returns: focus html, card html, draft row, draft target,
+        message (the conclusion is also kept as one review note, never raised twice)."""
+        none = gr.Row(visible=False)
+        if not cid:
+            return "", ui.banner("warning", "Select a client first"), none, "", ""
+        if not account:
+            return "", ui.banner("warning", "Choose an account first",
+                                 "Pick the account whose difference you want explained."), none, "", ""
+        line = line if isinstance(line, dict) and line.get("account") == account else None
+        try:
+            inv = services.investigate(cid, account, str(date_from or "")[:10] or None,
+                                       str(date_to or "")[:10] or None, amount=(amount or "").strip() or None,
+                                       document_id=line["document_id"] if line else None,
+                                       line_ref=line["line_ref"] if line else None)
+        except investigator.InvestigationError as exc:
+            return "", ui.banner("warning", "The investigation could not start", str(exc)), none, "", ""
+        accounts, documents = navigation.context(ws_of(cid))
+        focus = ui.banner("info", f"Explaining statement line {line['line_ref']}",
+                          "Opened from a statement exception; it is marked “the item you asked about” below. Choose "
+                          "another account (or click Investigate after changing it) to look at the account as a "
+                          "whole.") if line else ""
+        draft = inv.recommended.target if inv.recommended.drafts_entry else ""
+        return focus, ui.investigation_html(inv, accounts, documents), gr.Row(visible=bool(draft)), draft, ""
+
+    def investigation_from_link(cid, req):
+        """After a link or an entry-point button opened the Investigate screen: fill it in and run."""
+        n = 10
+        if not cid or not req:
+            return [gr.skip()] * n
+        account, start, end, doc, line_ref = (list(req) + [""] * 5)[:5]
+        line = ({"account": account, "document_id": int(doc), "line_ref": line_ref}
+                if str(doc).isdigit() and line_ref else None)
+        result = run_investigation(cid, account, start, end, "", line)
+        return [investigate_choices(cid, account), start or None, end or None, "", line, *result]
+
+    @guarded("drafting the recommended entry")
+    def investigation_draft(cid, step, progress=gr.Progress()):
+        if not cid or not str(step or "").startswith("act:draft_line:"):
+            return ui.banner("info", "Nothing to draft", "Run an investigation first.")
+        progress(0.2, desc="Drafting with the evidence and duplicate checks…")
+        r = actions.perform(services, cid, step)
+        if r.ok:
+            gr.Info("Added to the Review Queue: " + ", ".join(f"#{i}" for i in r.proposal_ids))
         return ui.banner("success" if r.ok else "info", "Added to the Review Queue" if r.ok else "Nothing was added",
                          navigation.linkify(r.message) + audit_note(cid, "agent.run"), raw_body=True)
 
@@ -2138,6 +2200,8 @@ def build_app(services: Services) -> gr.Blocks:
                                                          scale=2)
                                 pj_from = gr.DateTime(label="From", include_time=False, type="string", scale=1)
                                 pj_to = gr.DateTime(label="To", include_time=False, type="string", scale=1)
+                            with gr.Row(visible=False, elem_classes="pla-actionrow") as pj_inv_row:
+                                pj_inv_btn = gr.Button("Investigate this account", scale=0, min_width=260)
                             pj_summary = H()
                             pj_empty = H()
                             pj_table = gr.Dataframe(headers=q.JOURNAL_HEADERS, value=[], interactive=False, wrap=True,
@@ -2282,6 +2346,7 @@ def build_app(services: Services) -> gr.Blocks:
                             exc_draft_btn = gr.Button("Draft entry for this line", variant="primary", scale=0,
                                                       min_width=240)
                             exc_sketch_btn = gr.Button("Draft alternative from history", scale=0, min_width=260)
+                            exc_explain_btn = gr.Button("Explain this difference", scale=0, min_width=240)
                         exc_act_msg = H()
                         with gr.Row():
                             exc_form_btn = gr.Button("Prepare a journal entry from this line by hand", scale=0,
@@ -2434,6 +2499,37 @@ def build_app(services: Services) -> gr.Blocks:
                                                     datatype=linked.ANOMALY_TYPES,
                                                     wrap=True, show_label=False, visible=False,
                                                     column_widths=["9%", "34%", "10%", "17%", "30%"])
+
+                        with gr.Tab("Investigate a difference", id="cl_investigate"):
+                            H('<div class="pla-help">Point at an account (and, if you know it, a date range or the '
+                              "exact amount) and get a plain-English explanation: what the books show, what the bank "
+                              "statement shows, the exact difference, the likely causes ranked by confidence with the "
+                              "entries and statement lines involved, and <b>one recommended next step</b>. It reads "
+                              "the books only; it never estimates a figure. Its conclusion is kept as a <b>review "
+                              "note</b> in the Review Queue (once: running it again on the same facts does not add "
+                              "another). You can also start it from the Posted journal (one account), a statement "
+                              "exception (Bank Reconciliation) or the month-end checklist.</div>")
+                            with gr.Row(elem_classes="pla-actionrow"):
+                                inv_account = gr.Dropdown(label="Account", choices=[], value=None, scale=2)
+                                inv_from = gr.DateTime(label="From (optional)", include_time=False, type="string",
+                                                       scale=1)
+                                inv_to = gr.DateTime(label="To (optional)", include_time=False, type="string",
+                                                     scale=1)
+                                inv_amount = gr.Textbox(label="Amount to explain (optional)",
+                                                        placeholder="e.g. -25.00", scale=1)
+                                inv_btn = gr.Button("Investigate", variant="primary", scale=1)
+                            inv_focus = H()
+                            inv_card = H(ui.empty_state("No investigation yet",
+                                                        "Choose an account and click Investigate.",
+                                                        "Tip: the dates default to the latest reconciled statement "
+                                                        "of the account, or its latest month of activity."))
+                            with gr.Row(visible=False, elem_classes="pla-actionrow") as inv_draft_row:
+                                inv_draft_btn = gr.Button("Draft the recommended entry", variant="primary", scale=0,
+                                                          min_width=300)
+                            inv_msg = H()
+                            inv_line = gr.State(None)
+                            inv_step = gr.State("")
+                            inv_req = gr.State(None)
 
             # ---------------------------------------------------------------- Audit & Controls
             with gr.Tab("Audit & Controls", id="audit") as audit_tab:
@@ -2821,6 +2917,9 @@ def build_app(services: Services) -> gr.Blocks:
         posted_tab.select(account_choices, [client, pj_account], [pj_account])
         for box in (pj_search, pj_from, pj_to, pj_account):
             box.change(journal_view, pj_inputs, pj_outputs, trigger_mode="always_last")
+        pj_account.change(lambda a: gr.Row(visible=bool(a)), [pj_account], [pj_inv_row], queue=False)
+        pj_inv_btn.click(lambda a, f, t: navigation.investigate(a, str(f or "")[:10], str(t or "")[:10])
+                         + f"|{time.time()}" if a else gr.skip(), [pj_account, pj_from, pj_to], [nav_bus])
         pj_table.select(open_entry, [client], [pj_entry, pj_head, pj_lines, pj_detail])
         rev_btn.click(propose_reversal, [client, pj_entry, rev_date, rev_by, rev_reason], [rev_msg, rev_reason]).then(
             journal_view, pj_inputs, pj_outputs).then(refresh_queue, [client, status_filter, kind_filter], queue_outputs)
@@ -2855,7 +2954,27 @@ def build_app(services: Services) -> gr.Blocks:
                              [client, picked_exc, acct_state], [exc_act_msg]).then(
             exception_actions, [client, picked_exc, acct_state], [exc_draft_btn, exc_sketch_btn, nav_sink]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs)
+        exc_explain_btn.click(lambda e, a: navigation.investigate(a, "", "", e["document_id"], e.get("line_ref", ""))
+                              + f"|{time.time()}" if e and a and e.get("document_id") else gr.skip(),
+                              [picked_exc, acct_state], [nav_bus])
         exc_state.change(lambda ex: (gr.Row(visible=bool(ex)), ""), [exc_state], [suggest_row, suggest_msg])
+
+        # investigation
+        inv_run_outputs = [inv_focus, inv_card, inv_draft_row, inv_step, inv_msg]
+        inv_link_outputs = [inv_account, inv_from, inv_to, inv_amount, inv_line, *inv_run_outputs]
+        inv_btn.click(run_investigation, [client, inv_account, inv_from, inv_to, inv_amount, inv_line],
+                      inv_run_outputs).then(refresh_queue, [client, status_filter, kind_filter], queue_outputs)
+        inv_account.input(lambda: (None, ""), None, [inv_line, inv_focus], queue=False)
+        inv_draft_btn.click(investigation_draft, [client, inv_step], [inv_msg]).then(
+            lambda c, a, f, t, m, ln: run_investigation(c, a, f, t, m, ln)[:4],
+            [client, inv_account, inv_from, inv_to, inv_amount, inv_line],
+            [inv_focus, inv_card, inv_draft_row, inv_step]).then(
+            refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs)
+        close_tab.select(lambda c, a: investigate_choices(c, a), [client, inv_account], [inv_account])
+        switch.then(lambda c: (investigate_choices(c), None, None, "", None, "", ui.empty_state(
+            "No investigation yet", "Choose an account and click Investigate."), gr.Row(visible=False), "", "",
+                               gr.Row(visible=False)),
+                    [client], [inv_account, inv_from, inv_to, inv_amount, inv_line, *inv_run_outputs, pj_inv_row])
         suggest_btn.click(suggest_all, [client, exc_state, acct_state], [suggest_msg]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)
         picked_exc.change(exception_card, [picked_exc], [exc_card])
@@ -2925,9 +3044,10 @@ def build_app(services: Services) -> gr.Blocks:
         nav_outputs = [tabs, je_tabs, au_tabs, cl_tabs, status_filter, kind_filter, pid, pj_search, pj_account,
                        pj_entry, pj_head, pj_lines, pj_detail, doc_pick, doc_actions, doc_pick_msg, doc_card,
                        recon_doc, recon_acct, agent_filter, nav_msg, *recon_clear]
-        nav_outputs.append(nav_ts)
-        assert len(nav_outputs) == N_NAV + 16
+        nav_outputs += [nav_ts, inv_req]
+        assert len(nav_outputs) == N_NAV + 17
         nav_bus.change(navigate, [client, nav_bus, reviewer], nav_outputs).then(
+            investigation_from_link, [client, inv_req], inv_link_outputs).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs)
         switch.then(lambda: ("", "", None), None, [nav_msg, agent_filter, nav_sink])
         # A navigation message belongs to the screen it opened: a tab chosen by hand clears it.

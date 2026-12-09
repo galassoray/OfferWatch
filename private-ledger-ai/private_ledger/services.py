@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from private_ledger.agents import (alternatives, anomaly_reviewer, close_pack, document_batch, document_summarizer,
-                                   exception_drafter, hands_off, journal_drafter, month_end, period_close,
+                                   exception_drafter, hands_off, investigator, journal_drafter, month_end, period_close,
                                    reconciliation_matcher, runctx, statement_processor, transaction_assembler)
 from private_ledger.agents import proposals as agent_proposals
 from private_ledger.config import Settings
@@ -148,6 +148,14 @@ class Services:
         """Run the anomaly reviewer. It only queues review notes (and reversals of exact duplicates)."""
         return anomaly_reviewer.run_anomaly_review(self.workspace(client_id), actor=self.actor,
                                                    date_from=date_from, date_to=date_to)
+
+    def investigate(self, client_id: str, account: str, start: str | None = None, end: str | None = None, *,
+                    amount=None, document_id: int | None = None, line_ref: str | None = None, record: bool = True):
+        """Investigate a difference on one account of THIS client (read-only; at most one review note,
+        never raised twice for the same finding)."""
+        return investigator.investigate(self.workspace(client_id), account, start or None, end or None,
+                                        amount=amount, document_id=document_id, line_ref=line_ref,
+                                        actor=self.actor, record=record)
 
     def summarize_document(self, client_id: str, document_id: int):
         """Summarize and classify one document (verified citations and facts; audit note only)."""

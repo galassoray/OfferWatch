@@ -21,8 +21,8 @@ Action (``act:...``)                     What it queues                         
 
 ``available`` says, read-only, whether an action is safe NOW (and why not); screens show an action
 only when it is, and ``perform`` checks again at click time, so a stale button cannot do anything
-unsafe (for example draft a line that was drafted or matched in the meantime, or reverse an entry
-that already has a reversal).
+unsafe (for example draft a line that was drafted or matched in the meantime, draft a line dated
+inside the period lock, or reverse an entry that already has a reversal).
 """
 
 from __future__ import annotations
@@ -102,6 +102,12 @@ def _reversal_state(conn, entry_id: int) -> str | None:
     return None
 
 
+def _locked(conn, line: dict) -> bool:
+    """The statement line is dated inside the period lock (an entry for it would be refused there)."""
+    lock = get_period_lock(conn)
+    return bool(lock and str(line.get("date") or "") and str(line.get("date")) <= lock)
+
+
 def reversal_date(conn, entry_date: str) -> str:
     """The entry's own date, or the first day after the period lock if that date is locked."""
     lock = get_period_lock(conn)
@@ -129,6 +135,9 @@ def available(ws, act: str) -> tuple[bool, str]:
                                "count it twice)")
             if not line.get("chunk_id"):
                 return False, "the line has no cited source in the statement"
+            if _locked(conn, line):
+                return False, (f"the line is dated {line.get('date')}, inside the locked period (locked through "
+                               f"{get_period_lock(conn)}); no entry can be proposed there")
             pid = drafted_for_line(conn, line, a[1])
             if pid:
                 return False, f"an entry for this line is already waiting as proposal #{pid}"
@@ -140,9 +149,9 @@ def available(ws, act: str) -> tuple[bool, str]:
             if name == "process":
                 return True, ""
             missing = [e for e in month_end.open_lines(conn, run) if e.get("category") == "not_in_books"
-                       and e.get("chunk_id") and not drafted_for_line(conn, e, a[1])]
-            return (True, "") if missing else (False, "no line of this statement is missing from the books without "
-                                                     "a drafted entry")
+                       and e.get("chunk_id") and not _locked(conn, e) and not drafted_for_line(conn, e, a[1])]
+            return (True, "") if missing else (False, "no line of this statement after the period lock is missing "
+                                                     "from the books without a drafted entry")
         if name in ("draft_doc", "sketch_doc") and len(a) == 1 and a[0].isdigit():
             row = conn.execute("SELECT status FROM documents WHERE id = ?", (int(a[0]),)).fetchone()
             if row is None:
@@ -189,7 +198,8 @@ def perform(services, client_id: str, act: str, proposer: str = "") -> ActionRes
         conn = ws.connect()
         try:
             run = latest_run_for(conn, int(a[0]), a[1])
-            exceptions = [e for e in month_end.open_lines(conn, run) if not drafted_for_line(conn, e, a[1])]
+            exceptions = [e for e in month_end.open_lines(conn, run) if not _locked(conn, e)
+                          and not drafted_for_line(conn, e, a[1])]
         finally:
             conn.close()
         out = services.suggest_exception_entries(client_id, exceptions, a[1])

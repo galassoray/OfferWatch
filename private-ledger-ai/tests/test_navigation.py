@@ -76,7 +76,8 @@ def test_checklist_items_lead_to_their_screen_and_offer_safe_actions(settings):
     cl = month_end.build_checklist(ws, "2026-03")
     links = {i.key: nav.checklist_links(ws, i, "2026-03") for i in cl.items}
     assert f"#nav:recon:{doc}:1000" in links["recon:1000"][0]
-    assert links["recon:1000"][1] == rf"[Draft entries for 1 missing line\(s\)](#nav:act:draft_missing:{doc}:1000)"
+    assert links["recon:1000"][1] == ("[Explain this difference](#nav:investigate:1000:2026-03-01:2026-03-31) · "
+                                      rf"[Draft entries for 1 missing line\(s\)](#nav:act:draft_missing:{doc}:1000)")
     assert "#nav:queue:pending" in links["queue"][0] and "#nav:screen:lock" in links["lock"][0]
     assert links["anomaly"][1] == "[Run the anomaly review now](#nav:act:anomaly:2026-03)"
     assert links["lock"][1] == "" and links["audit"][1] == ""            # never an action to lock or verify

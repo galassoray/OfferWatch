@@ -383,6 +383,7 @@ are replaced with functions that fail the test if called).
 | Hands-off preparation (run) | inside Prepare the period / Prepare period close | new documents and statements | everything the runs above propose | via the above |
 | Alternative sketcher | beside "needs your judgment" notes | the client's posted history | up to two alternative entries (no model) | no |
 | Transaction assembler | Documents → Assemble one entry from several documents; Prepare everything | 2-4 documents of one transaction | one journal entry citing all of them, or a judgment note | yes |
+| Investigator | Close & Review → Investigate a difference; Posted journal (one account); Reconcile → exception; checklist | one account's posted entries, pending drafts, the latest recorded reconciliation | one review note per finding (fixes only through the one-click actions) | no |
 | Period close (run) | Close & Review → Prepare period close | a date range, new documents and statements | everything the runs above propose, plus checklist notes | via the above |
 
 **Audit & Controls → Agent activity** lists every run: who asked, what, what it read, outcome,
@@ -976,6 +977,42 @@ same result); or lock the period for you.
 **Review notes** (proposal kind `review_note`, schema v6) are findings for a reviewer: **Approve =
 acknowledge**, **Reject = dismiss**, both by name. A note never changes the books; any correction
 is a separate proposal.
+
+### Investigating a difference
+
+**In plain words.** Point at an account (and, if you know them, the dates and the amount) and the
+app explains the difference: what the books show, what the bank statement shows, the exact
+difference and how much of it items in transit and unrecorded statement lines account for, then
+the likely causes **ranked by confidence** with the entries and statement lines involved, and **one
+recommended next step**. Start it from **Close & Review → Investigate a difference**, from the
+**Posted journal** filtered to one account (**Investigate this account**), from a statement
+exception in **Bank Reconciliation** (**Explain this difference**: that line comes first), or from
+the **month-end checklist** (reconciliation, holding-account and negative-cash items).
+
+**It will not:** invent a figure (no AI model is used: every amount is a posted entry, a pending
+proposal or a figure the reconciliation recorded, and each is cited); guess when nothing explains
+an amount (it says so); look outside the current client; or propose an entry dated inside the
+period lock (it explains the item and tells you the choices instead).
+
+**What it recognizes:** a statement line missing from the books; an entry booked on the wrong
+side; the same entry recorded twice (including the case where the statement shows it once and the
+matcher could not choose); an amount recorded through another bank account; a possible duplicate
+charge by the bank; transposed digits (a difference divisible by 9 that a digit swap of a posted
+amount explains); a difference of exactly twice an entry (wrong side); items in transit and old
+items that never cleared; balances left in a holding account (with where similar entries usually
+went); drafts waiting for review that would close the difference; a reconciliation that is out of
+date because entries were posted after it.
+
+**The fix:** each cause says whether a corrective proposal is already waiting (with a link), can be
+queued in one click (the existing actions: draft the entry for a statement line, prepare a
+reversal, process the statement again; each re-checked at click time), or needs a person. **Draft
+the recommended entry** appears only when the recommended step is one specific entry the journal
+drafter can create from a cited statement line after the period lock.
+
+**The note:** the conclusion goes to the Review Queue as one **review note** (source
+`agent:investigator`) when there is something to act on. Investigating the same facts again, or
+opening the same finding from a statement line, reports the existing note instead of adding one; a
+dismissed note can be raised again. Each run is in **Agent activity**.
 
 ### Period lock (close the books)
 

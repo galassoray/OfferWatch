@@ -48,6 +48,7 @@ SCREENS = {
     "period-close": ("close", "cl_period", "Prepare period close"),
     "checklist": ("close", "cl_checklist", "Month-end checklist"),
     "anomaly": ("close", "cl_anomaly", "Anomaly review"),
+    "investigate": ("close", "cl_investigate", "Close & Review → Investigate a difference"),
     "audit": ("audit", "au_trail", "Audit trail"),
     "activity": ("audit", "au_activity", "Agent activity"),
     "backup": ("audit", "au_backup", "Backup"),
@@ -118,6 +119,15 @@ def recon(document_id, account_code) -> str:
     return f"recon:{int(document_id)}:{account_code}"
 
 
+def investigate(account, start: str = "", end: str = "", document_id=None, line_ref=None) -> str:
+    """Open Close & Review → Investigate and explain a difference on ``account`` (optionally one
+    statement line). Read-only; the investigation itself may raise one review note."""
+    t = f"investigate:{account}:{start or ''}:{end or ''}"
+    if document_id and line_ref:
+        t += f":{int(document_id)}:{line_ref}"
+    return t
+
+
 def queue(name: str) -> str:
     return f"queue:{name}"
 
@@ -135,6 +145,9 @@ def parse(raw: str) -> tuple[str, list[str]]:
     kind, _, rest = t.partition(":")
     if kind == "docname":                       # a file name may itself contain ':'
         return kind, [rest] if rest else []
+    if kind == "investigate":                   # account:start:end[:document:line] (a line may contain ':')
+        parts = rest.split(":")
+        return kind, parts[:4] + ([":".join(parts[4:])] if len(parts) > 4 else [])
     return kind, (rest.split(":") if rest else [])
 
 
@@ -291,6 +304,12 @@ def resolve(ws: Workspace, raw: str) -> Destination:
                 return Destination(False, "That statement or cash account is not in this client.")
             return Destination(True, f"Bank Reconciliation: {row['original_name']} against account {args[1]}.",
                                "recon", recon_document=row["id"], recon_account=args[1])
+        if kind == "investigate" and args:
+            row = conn.execute("SELECT code, name FROM accounts WHERE code = ?", (args[0],)).fetchone()
+            if row is None:
+                return Destination(False, f"Account {args[0]} is not in this client's chart of accounts.")
+            return Destination(True, f"Investigating account {row['code']} {row['name']}: the explanation is below.",
+                               "close", "cl_investigate", extra={"investigate": args})
         if kind == "queue" and args and args[0] in QUEUE_FILTERS:
             status, kind_label = QUEUE_FILTERS[args[0]]
             return Destination(True, f"Review Queue: {status.lower()}"
@@ -333,12 +352,17 @@ def checklist_links(ws: Workspace, item, month: str) -> tuple[str, str]:
         missing = [e for e in open_lines if e.get("category") == "not_in_books" and e.get("chunk_id")]
         action = (md(f"act:draft_missing:{run_['document_id']}:{acct}",
                      f"Draft entries for {len(missing)} missing line(s)") if missing else "")
+        if item.status != "done":
+            explain = md(investigate(acct, start, end), "Explain this difference")
+            action = f"{explain} · {action}" if action else explain
         return nav, action
     if key in ("suspense", "cash"):
         codes = [seg.strip().split()[0].rstrip(":") for seg in item.detail.split(";") if seg.strip()]
         codes = [c for c in codes if c and item.status != "done"]
         links = [md(account(c), f"posted journal → account {c}") for c in codes[:4]]
-        return (" · ".join(links) if links else md(screen("journal"), "Posted journal")), ""
+        start, end = month_end.month_bounds(month)
+        explain = " · ".join(md(investigate(c, start, end), f"Explain {c}") for c in codes[:4])
+        return (" · ".join(links) if links else md(screen("journal"), "Posted journal")), explain
     if key == "documents":
         return md(screen("docs"), "Documents (Maintenance: retry indexing)"), ""
     if key == "anomaly":

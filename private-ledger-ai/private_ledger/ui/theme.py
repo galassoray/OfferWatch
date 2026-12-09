@@ -193,6 +193,39 @@ a.pla-act-busy { opacity: .55; pointer-events: none; }
 .pla-help, .pla-help p { font-size: 13.5px; color: var(--pla-text-2) !important; }
 .pla-mono { font-family: Consolas, ui-monospace, monospace; }
 
+/* ---------- account discrepancy investigation ---------- */
+.pla-inv { border: 1px solid var(--pla-border); border-radius: 12px; background: var(--pla-surface); padding: 14px 16px;
+  margin: 8px 0; }
+.pla-inv .k { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--pla-text-3); margin-bottom: 4px; }
+.pla-inv-head .h { font-size: 17px; font-weight: 650; color: var(--pla-text); line-height: 1.35; }
+.pla-inv-note { font-size: 13.5px; color: var(--pla-text-2); margin-top: 4px; }
+.pla-inv-step { border: 2px solid var(--pla-brand); border-radius: 10px; background: var(--pla-brand-soft);
+  padding: 10px 14px; margin: 12px 0; font-size: 15px; }
+.pla-inv-step.manual { border-color: var(--pla-warning-bd); background: var(--pla-warning-bg); }
+.pla-inv-step.none { border-color: var(--pla-border); background: var(--pla-surface-2); }
+.pla-inv-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 6px 0 10px; }
+@media (max-width: 1000px) { .pla-inv-grid { grid-template-columns: 1fr; } }
+.pla-inv-box { border: 1px solid var(--pla-border); border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+.pla-inv-box tr.tot td { font-weight: 650; border-top: 2px solid var(--pla-border-strong); }
+.pla-inv-box tr.bad td { color: var(--pla-danger); }
+.pla-inv-big { font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.pla-inv-dim { font-size: 13px; color: var(--pla-text-2); }
+.pla-inv-none { color: var(--pla-text-2); }
+.pla-inv-causes { margin: 6px 0 10px 0; padding: 0; list-style: none; }
+.pla-inv-cause { border: 1px solid var(--pla-border); border-left-width: 4px; border-radius: 8px; padding: 8px 12px;
+  margin: 6px 0; }
+.pla-inv-cause.high { border-left-color: var(--pla-danger); }
+.pla-inv-cause.medium { border-left-color: var(--pla-warning-bd); }
+.pla-inv-cause.low { border-left-color: var(--pla-border-strong); }
+.pla-inv-cause .t { font-weight: 650; } .pla-inv-cause .why, .pla-inv-cause .refs, .pla-inv-cause .fix { margin-top: 3px; font-size: 14px; }
+.pla-inv-conf { display: inline-block; font-size: 11.5px; font-weight: 700; padding: 1px 8px; border-radius: 999px;
+  margin-right: 4px; border: 1px solid var(--pla-border-strong); color: var(--pla-text-2); }
+.pla-inv-conf.high { color: var(--pla-danger); border-color: var(--pla-danger-bd); background: var(--pla-danger-bg); }
+.pla-inv-conf.medium { color: var(--pla-warning); border-color: var(--pla-warning-bd); background: var(--pla-warning-bg); }
+.pla-inv-focus { font-size: 12px; font-weight: 600; color: var(--pla-brand); margin-left: 6px; }
+.pla-inv-gaps li { color: var(--pla-warning); }
+.pla-inv-sources { font-size: 14px; line-height: 1.8; }
+
 /* ---------- banners (messages next to the control that caused them) ---------- */
 .pla-banner { border: 1px solid; border-left-width: 4px; border-radius: 8px; padding: 10px 14px; margin: 6px 0;
   font-size: 14.5px; line-height: 1.45; }
