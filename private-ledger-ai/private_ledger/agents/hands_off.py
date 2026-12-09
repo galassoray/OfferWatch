@@ -17,7 +17,7 @@ One user-triggered run, composed only of existing propose-only agents:
 6. **Anomaly review** of the books -> review notes.
 7. **Review package**: everything waiting in the Review Queue in a suggested order, with where each
    item came from; the close package (open items, cash position from posted entries, next
-   actions) for the period; as tables, one audited CSV and one audited PDF.
+   actions) for the period; as tables, one audited Excel workbook and one audited PDF.
 
 What it refuses to do:
 * approve, reject, post, record or undo a match, lock a period, or change any posted record (it

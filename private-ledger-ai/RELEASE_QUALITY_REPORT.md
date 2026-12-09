@@ -148,6 +148,39 @@ assertions unchanged:
   before reading the reconciliation CSV table;
 - `test_exports.py` expects "entries 4, 5" instead of "JE #4, #5".
 
+## 7. Excel exports (formatting pass)
+
+Every data export the app offers is now a formatted Excel workbook (`.xlsx`, openpyxl), built by one
+renderer (`reports/workbook.py`) so they all look the same. Figures, calculations, file-name stems,
+audit events and Downloads delivery are unchanged; only the presentation changed.
+
+| Export | Layout |
+|---|---|
+| Bank reconciliation workpaper | Header block with cash account, statement and Reconciled / Not reconciled status; *Reconciliation summary* with adjusted bank and book balances and the unexplained difference in bold; *Proposed matches*, *Statement exceptions*, *Outstanding items*, *Matched earlier*, each with a bold total; *Notes*; *Sign-off* |
+| Trial balance | Grouped by account type with bold subtotals (Total assets, ...), grand total with a double rule, Debit / Credit in the accounting format, period lock in the header, Balanced status, frozen headers |
+| Posted journal | One row per line, real dates, Debit / Credit as numbers, bold totals, frozen headers and filter buttons; *Proposed by* in words ("Bulk upload", "AI agent (...)") |
+| Month-end checklist | Status coloured (Done / Open / Needs attention), "Where to fix it" names the screen (Review Queue, Bank Reconciliation, ...) instead of internal keys |
+| Month-end pack | Tabs: Summary (readiness, next actions, open items, cash position, aging), Review order (+ findings), Decisions (blockers, nice to have), Checklist, Unmatched lines |
+| Period close package | Tabs: Summary, Review order (+ entries dated outside the period), Decisions, Documents (documents and statements), Checklists |
+| Prepared work package (Home → Prepare the period) | Tabs: Summary, Review order, Decisions, Documents |
+
+Common to all: header block on a light band (Client, Period, Prepared by, Generated at, Status) then a
+blank row; navy section bars; accounting number format; real dates; bold totals with a double rule;
+frozen column headers on the main table; widths sized to content (long text wraps; no sheet is wider
+than 180 characters, so normal columns need no sideways scrolling at 100%); gridlines off; landscape
+print fitted to width with repeated headers and *Page x of y*. Generator, audit checkpoint, run id
+and the integrity note sit in *About this file* at the bottom of the first sheet. Text that would
+look like a formula is stored as text.
+
+Unchanged on purpose: the PDFs (accepted), the import templates (CSV and Excel), the client backup
+(ZIP), and the CSV renderers in code (`render_csv`, kept as plain-data forms for tests and
+integrations; the app no longer offers them as downloads).
+
+Tests: `tests/test_workbooks.py` (new: header block on every sheet, section bars, numbers and dates,
+bold totals and subtotals, frozen headers and widths, technical details at the bottom and no
+shorthand, formula safety); `tests/test_downloads.py` now delivers the `.xlsx` files; the package
+tests read workbooks through `conftest.workbook_text`.
+
 ## Remaining limitations
 
 - The WebView2 download path has not been exercised on Windows in this environment (see Verification).

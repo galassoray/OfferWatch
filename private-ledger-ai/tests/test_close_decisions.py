@@ -5,7 +5,7 @@ from types import SimpleNamespace as NS
 
 from pypdf import PdfReader
 
-from conftest import FakeChat, FakeEmbedder
+from conftest import FakeChat, FakeEmbedder, workbook_text
 from test_automation import RouterLLM, counts
 from private_ledger import practice
 from private_ledger.controls import corrections, review_queue
@@ -77,9 +77,9 @@ def test_the_package_sequences_the_close_and_carries_it_to_csv_and_pdf(settings)
     assert waiting["count"] == len(pkg.priority) and waiting["0-7 days"] == len(pkg.priority)
     outstanding = next(a for a in pkg.aging if a["category"].startswith("Outstanding items"))
     assert outstanding["count"] == 1 and outstanding["amount_cents"] == 45000
-    text = pack.export.saved.read_text(encoding="utf-8-sig")
-    for section in ("8. Blockers: decide these before the period closes", "9. Nice to have",
-                    "10. Aging of open items (days outstanding as of 2026-03-31)"):
+    text = workbook_text(pack.export.saved)
+    for section in ("Blockers: decide these before the period closes", "Nice to have",
+                    "Aging of open items (days outstanding as of 2026-03-31)"):
         assert section in text, section
     assert "Posts the reversal of journal entry #2" in text
     pdf = "\n".join(p.extract_text() for p in PdfReader(str(pack.export_pdf.saved)).pages)

@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from conftest import FakeChat, FakeEmbedder
+from conftest import FakeChat, FakeEmbedder, workbook_text
 from private_ledger import practice
 from private_ledger.agents import document_batch, runctx
 from private_ledger.controls import audit, ledger, reconciliation, review_queue
@@ -217,9 +217,10 @@ def test_month_end_pack_prepares_everything_and_only_queues_review_notes(client,
     assert [u["description"] for u in pack.unmatched] == ["Interest earned"]
     assert pack.priority and [p.rank for p in pack.priority] == list(range(1, len(pack.priority) + 1))
     assert {p.proposal_id for p in pack.priority} == {p["id"] for p in review_queue.list_proposals(conn)}
-    text = pack.export.saved.read_text(encoding="utf-8-sig")
-    for section in ("1. Checklist", "2. Statement lines still unmatched", "3. Suggested review order",
-                    "4. Findings raised by this run", "Generated locally by Private Ledger AI", pack.batch_id):
+    assert pack.export.saved.suffix == ".xlsx"
+    text = workbook_text(pack.export.saved)
+    for section in ("Month-end checklist", "Statement lines still unmatched", "Suggested review order",
+                    "Findings raised by this run", "Generated locally by Private Ledger AI", pack.batch_id):
         assert section in text, section
     assert audit.recent(conn, 1)[0]["action"] == "agent.run"
     assert any(e["action"] == "month_end.pack_exported" for e in audit.recent(conn, 5))
@@ -293,9 +294,9 @@ def test_hands_off_prepares_a_complete_package_and_only_enqueues(books, dropped,
     origins = proposal_origins(conn)
     assert all(origins[p]["batch_id"] == r.batch_id for p in r.proposal_ids)
     assert all(p.origin == f"Hands-off preparation {r.batch_id}" for p in r.priority)
-    text = r.export.saved.read_text(encoding="utf-8-sig")
-    assert "1. Documents" in text and "2. Bank statements" in text and "3. Suggested review order" in text
-    assert "4. Open items" in text and "5. Cash position (2026-03-01 to 2026-03-31" in text
+    text = workbook_text(r.export.saved)
+    assert "\nDocuments\n" in text and "Bank statements" in text and "Suggested review order" in text
+    assert "\nOpen items\n" in text and "Cash position (2026-03-01 to 2026-03-31" in text
     assert r.package.cash[0].unexplained_cents == 0 and r.export_pdf.saved.read_bytes().startswith(b"%PDF")
     assert [t for t, d in runs(conn) if d.get("batch")][-1] == "agent:hands-off"
     # Nothing is new any more: a second run uploads nothing and finds nothing to do.
@@ -480,7 +481,7 @@ def test_hands_off_assembles_related_documents_into_one_entry(books, tmp_path, m
     p = review_queue.get_proposal(conn, a.proposal_ids[0])
     assert p["status"] == "pending" and p["source"] == "agent:transaction-assembler"
     assert a.proposal_ids[0] in r.proposal_ids and "1 entry assembled from 2 related documents" in r.message
-    text = r.export.saved.read_text(encoding="utf-8-sig")
+    text = workbook_text(r.export.saved)
     assert "inv_2041.txt + paid_2041.txt,assembled into one entry" in text
     from private_ledger.controls.priority import proposal_origins
     assert proposal_origins(conn)[a.proposal_ids[0]]["batch_id"] == r.batch_id

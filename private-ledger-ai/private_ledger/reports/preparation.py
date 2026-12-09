@@ -1,4 +1,4 @@
-"""Hands-off preparation review package (CSV), audited like every export (see reports/exports.py)."""
+"""Hands-off preparation review package (Excel workbook and PDF; CSV renderer), audited like every export (see reports/exports.py)."""
 
 from __future__ import annotations
 
@@ -51,3 +51,29 @@ def export_pdf(ws: Workspace, res, actor: str, download_dir: Path, generated_at:
                         action="preparation.exported", download_dir=download_dir,
                         details={"batch_id": res.batch_id, "format": "pdf", "proposals": len(res.proposal_ids),
                                  "review_order": len(res.priority)})
+
+
+# ------------------------------------------------------------------ Excel (the formatted export)
+def build_workbook(res, client_name: str, prepared_by: str, generated_at: str, checkpoint: str = ""):
+    """The prepared work package: Summary, Review order, Decisions and Documents tabs."""
+    from private_ledger.reports.close_package import readiness_status, workbook_documents, workbook_sheets
+    from private_ledger.reports.exports import about_rows, utc_label
+    from private_ledger.reports.workbook import Report, Sheet
+    pkg = getattr(res, "package", None)
+    docs = workbook_documents(getattr(res, "assemblies", []), res.documents.outcomes if res.documents else [],
+                              res.statements)
+    status, tone = readiness_status(pkg, res.message)
+    return Report("Prepared work package", client_name, f"{pkg.start} to {pkg.end}" if pkg else "", prepared_by,
+                  utc_label(generated_at), status, tone,
+                  sheets=workbook_sheets(pkg, summary=[res.message], priority=res.priority, with_amount=False,
+                                         extra=[Sheet("Documents", docs)]),
+                  about=about_rows(checkpoint, ("Automated run", res.batch_id)))
+
+
+def export_workbook(ws: Workspace, res, actor: str, download_dir: Path, generated_at: str) -> SavedExport:
+    from private_ledger.reports.exports import save_workbook
+    return save_workbook(ws, f"preparation_{res.batch_id}_{stamp(generated_at)}",
+                         build_workbook(res, ws.name, actor, generated_at, current_checkpoint(ws)), actor=actor,
+                         action="preparation.exported", download_dir=download_dir,
+                         details={"batch_id": res.batch_id, "proposals": len(res.proposal_ids),
+                                  "review_order": len(res.priority)})

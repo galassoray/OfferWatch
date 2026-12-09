@@ -1,8 +1,8 @@
-"""Reconciliation report export (CSV). Read-only: it formats a finished run.
+"""Reconciliation report exports (Excel workbook; CSV renderer). Read-only: they format a finished run.
 
-One table that opens cleanly in Excel. The ``section`` column says what each
-row is: report details, a match, a statement exception, an outstanding
-ledger item, or a statement line matched earlier / awaiting review.
+``export_workbook`` saves the formatted Excel workpaper the app offers. ``render_csv`` is one plain
+table whose ``section`` column says what each row is: report details, a match, a statement exception,
+an outstanding ledger item, or a statement line matched earlier / awaiting review.
 """
 
 from __future__ import annotations
@@ -14,8 +14,9 @@ from pathlib import Path
 
 from private_ledger.agents.reconciliation_matcher import ReconResult
 from private_ledger.controls.reconciliation import parse_signed_cents, proposal_statuses
-from private_ledger.reports.exports import (GENERATOR, INTEGRITY, provenance_rows, SavedExport, current_checkpoint, file_stem, safe_cell,
-                                           save_audited, stamp, utc_label)
+from private_ledger.reports.exports import (GENERATOR, INTEGRITY, XLSX, SavedExport, about_rows, current_checkpoint,
+                                           file_stem, provenance_rows, safe_cell, save_audited, save_workbook, stamp,
+                                           utc_label)
 from private_ledger.workspaces import Workspace
 
 COLUMNS = ["Section", "Date", "Description", "Amount", "Status / reason", "Reference"]
@@ -211,3 +212,95 @@ def export_pdf(ws: Workspace, result: ReconResult, actor: str, download_dir: Pat
     data = render_pdf(result, ws.name, statuses, actor, account_name, current_checkpoint(ws))
     return save_audited(ws, _name(result, "pdf"), data, actor=actor, action="reconciliation.report_saved",
                         details=_details(result, "pdf"), download_dir=download_dir)
+
+
+# ------------------------------------------------------------------ Excel workpaper (the formatted export)
+STATUS_WORDS = {"approved": "Approved", "pending": "Pending review", "rejected": "Rejected"}
+
+
+def build_workbook(result: ReconResult, client_name: str, statuses: dict[int, str], prepared_by: str = "",
+                   account_name: str = "", checkpoint: str = "", generated_at: str = ""):
+    """The reconciliation workpaper as a formatted Excel report (same figures as the CSV and PDF)."""
+    from private_ledger.reports.workbook import Col, Facts, Report, Sheet, Table, Text
+    sm = reconciliation_summary(result)
+    dates = sorted({x.get("date") for x in [*result.proposals, *result.exceptions, *result.already] if x.get("date")})
+    start, end = result.period_start or (dates[0] if dates else ""), result.period_end or (dates[-1] if dates else "")
+    status, tone = {"reconciled": ("Reconciled: adjusted bank and book balances agree", "good"),
+                    "difference": (f"Not reconciled: unexplained difference of {_m(sm['difference'])}; investigate "
+                                   "before sign-off", "attention"),
+                    "no_statement_balance": ("Statement balance not available: compare the adjusted book balance with "
+                                             "the printed statement", "info")}[sm["status"]]
+
+    def amt(c):
+        return c if c is not None else "not available"
+
+    summary = [("Statement closing balance", amt(sm["statement_closing"]), "amount", False),
+               ("Add (deduct): outstanding items (in the books, not yet on the statement)", sm["outstanding_total"],
+                "amount", False),
+               ("Adjusted bank balance", amt(sm["adjusted_bank"]), "amount", True),
+               ("Book balance at period end", amt(sm["book"]), "amount", False),
+               ("Add (deduct): statement items not yet in the books", sm["exceptions_total"], "amount", False),
+               ("Adjusted book balance", amt(sm["adjusted_book"]), "amount", True),
+               ("Unexplained difference", amt(sm["difference"]), "amount", True)]
+    if sm["statement_opening"] is not None:
+        summary.insert(0, ("Statement opening balance", sm["statement_opening"], "amount", False))
+
+    def match_row(p):
+        word = STATUS_WORDS.get(statuses.get(p["proposal_id"], "pending"), "Pending review")
+        if p.get("split"):
+            entries = ", ".join(str(e) for e in p.get("journal_entry_ids") or [p["journal_entry_id"]])
+            return [p["date"], p["description"], p["amount"], f"{word} (split match)", p["proposal_id"], entries]
+        return [p["date"], p["description"], p["amount"], word, p["proposal_id"], p["journal_entry_id"]]
+
+    date_c, amount_c = Col("Date", "date"), Col("Amount", "amount")
+    sheets = [Sheet("Reconciliation", [
+        Facts("Reconciliation summary", summary, value_col=2),
+        Table("Proposed matches", [date_c, Col("Statement description", "wrap", 34), amount_c,
+                                   Col("Review status", "text", 22), Col("Review item #", "int", 10),
+                                   Col("Journal entry #", "int", 12)],
+              [match_row(p) for p in result.proposals], total="Total proposed matches",
+              empty="No new matches were proposed."),
+        Table("Statement exceptions (on the statement, not in the books)",
+              [date_c, Col("Description", "wrap", 34), amount_c, Col("What it means", "wrap", 44),
+               Col("Where in the statement", "text", 24)],
+              [[e.get("date", ""), e.get("description", ""), e.get("amount", ""),
+                e.get("explanation") or e.get("reason", ""),
+                f"{e.get('document', '')}, {e.get('locator', '')}".strip(", ")] for e in result.exceptions],
+              total="Total statement exceptions", empty="None: every statement line is matched or under review."),
+        Table("Outstanding items (in the books, not on the statement)",
+              [date_c, Col("Memo", "wrap", 34), amount_c, Col("Journal entry #", "int", 12)],
+              [[o["date"], o["memo"], o["amount"], o["journal_entry_id"]] for o in result.outstanding],
+              total="Total outstanding items", empty="None."),
+        Table("Matched earlier or awaiting review",
+              [date_c, Col("Description", "wrap", 34), amount_c, Col("Status", "text", 22),
+               Col("Review item #", "int", 10)],
+              [[a.get("date", ""), a.get("description", ""), a.get("amount", ""), a.get("status", ""),
+                a.get("proposal_id") or ""] for a in result.already], total="Total", empty="None."),
+        Text("Notes", [line for line in [
+            f"{sm['matches']} proposed match(es)" + (f" ({sm['split_matches']} split: one statement line to several "
+                                                     "ledger lines or the reverse)" if sm["split_matches"] else "")
+            + f"; {sm['exceptions']} statement exception(s)"
+            + (f" ({sm['unverified']} unverifiable, excluded from the totals)" if sm["unverified"] else "")
+            + f"; {sm['outstanding']} outstanding item(s); {sm['earlier']} line(s) matched earlier.",
+            result.completeness,
+            (f"{sm['undone']} earlier match(es) on this statement were undone through the Review Queue; the history "
+             "is kept." if sm["undone"] else ""),
+            "Matches are proposals until a named reviewer approves them in the Review Queue."] if line]),
+        Table("Sign-off", [Col("", "text"), Col("Name", "text", 30), Col("Signature", "text", 30),
+                           Col("Date", "text", 14)],
+              [["Prepared by", prepared_by, "", ""], ["Reviewed by", "", "", ""]]),
+    ])]
+    return Report("Bank reconciliation workpaper", client_name, f"{start} to {end}" if start else "", prepared_by,
+                  utc_label(generated_at), status, tone,
+                  header_extra=[("Cash account", f"{result.account} {account_name}".strip()),
+                                ("Statement", result.document_name)],
+                  sheets=sheets, about=about_rows(checkpoint, ("Matching run at", utc_label(result.run_at))))
+
+
+def export_workbook(ws: Workspace, result: ReconResult, actor: str, download_dir: Path) -> SavedExport:
+    """Save the Excel workpaper in the client's folder (evidence copy, audited) and return it."""
+    statuses, account_name = _context(ws, result)
+    report = build_workbook(result, ws.name, statuses, actor, account_name, current_checkpoint(ws))
+    return save_workbook(ws, _name(result, XLSX).rsplit(".", 1)[0], report, actor=actor,
+                         action="reconciliation.report_saved", details=_details(result, XLSX),
+                         download_dir=download_dir)

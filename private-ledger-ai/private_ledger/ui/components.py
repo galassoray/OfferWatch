@@ -93,15 +93,7 @@ def money(cents: int | None) -> str:
     return "" if cents is None else f"{cents / 100:,.2f}"
 
 
-def actor_label(actor: str | None) -> str:
-    """One way to name who did something: 'agent:journal-drafter' -> 'AI agent (journal-drafter)'."""
-    actor = (actor or "").strip()
-    kind, sep, name = actor.partition(":")
-    if sep and kind == "agent":
-        return f"AI agent ({name})"
-    if sep and kind == "user":
-        return "Bulk upload" if name == "bulk-upload" else name
-    return actor or "unknown"
+from private_ledger.reports.exports import actor_label  # noqa: E402,F401  (one wording in the app and its exports)
 
 
 # ------------------------------------------------------------------ banners

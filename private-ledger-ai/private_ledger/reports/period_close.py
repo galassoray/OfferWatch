@@ -1,4 +1,4 @@
-"""Period close package (CSV and PDF), audited like every export (see reports/exports.py)."""
+"""Period close package (Excel workbook and PDF; CSV renderer), audited like every export (see reports/exports.py)."""
 
 from __future__ import annotations
 
@@ -67,3 +67,31 @@ def export_pdf(ws: Workspace, res, actor: str, download_dir: Path, generated_at:
                       summary=" ".join(res.warnings), run=res.batch_id)
     return save_audited(ws, f"period_close_{res.start}_{res.end}_{stamp(generated_at)}.pdf", data, actor=actor,
                         action="period_close.exported", download_dir=download_dir, details=_details(res, "pdf"))
+
+
+# ------------------------------------------------------------------ Excel (the formatted export)
+def build_workbook(res, client_name: str, prepared_by: str, generated_at: str, checkpoint: str = ""):
+    """The period close package: Summary, Review order, Decisions, Documents and Checklists tabs."""
+    from private_ledger.reports.close_package import readiness_status, workbook_documents, workbook_sheets
+    from private_ledger.reports.exports import about_rows, utc_label
+    from private_ledger.reports.month_end import _checklist_table
+    from private_ledger.reports.workbook import Report, Sheet
+    prep = res.preparation
+    docs = workbook_documents(prep.assemblies, prep.documents.outcomes if prep.documents else [], prep.statements,
+                              getattr(res, "refreshed", []), res.workpapers)
+    checklists = _checklist_table([(cl.month, i) for cl in res.checklists for i in cl.items], month="",
+                                  title="Month-end checklists")
+    extra = [Sheet("Documents", docs), Sheet("Checklists", [checklists])]
+    status, tone = readiness_status(res.package)
+    return Report("Period close package", client_name, f"{res.start} to {res.end}", prepared_by,
+                  utc_label(generated_at), status, tone,
+                  sheets=workbook_sheets(res.package, summary=[res.message, *res.warnings], priority=res.priority,
+                                         outside=res.outside_period, extra=extra),
+                  about=about_rows(checkpoint, ("Automated run", res.batch_id)))
+
+
+def export_workbook(ws: Workspace, res, actor: str, download_dir: Path, generated_at: str) -> SavedExport:
+    from private_ledger.reports.exports import save_workbook
+    return save_workbook(ws, f"period_close_{res.start}_{res.end}_{stamp(generated_at)}",
+                         build_workbook(res, ws.name, actor, generated_at, current_checkpoint(ws)), actor=actor,
+                         action="period_close.exported", download_dir=download_dir, details=_details(res, "xlsx"))

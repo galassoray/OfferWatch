@@ -1,4 +1,4 @@
-"""Month-end checklist export (CSV), audited like every export (see reports/exports.py)."""
+"""Month-end checklist and pack exports (Excel workbooks; CSV renderers), audited like every export (see reports/exports.py)."""
 
 from __future__ import annotations
 
@@ -72,3 +72,73 @@ def export_pack_pdf(ws: Workspace, pack, actor: str, download_dir: Path, generat
                         action="month_end.pack_exported", download_dir=download_dir,
                         details={"month": pack.month, "batch_id": pack.batch_id, "format": "pdf",
                                  "review_order": len(pack.priority), "notes": len(pack.proposal_ids)})
+
+
+# ------------------------------------------------------------------ Excel (the formatted exports)
+WHERE_LABELS = {"review": "Review Queue", "recon": "Bank Reconciliation", "journal": "Journal Entries",
+                "docs": "Documents", "close": "Close & Review", "audit": "Audit & Controls", "home": "Home"}
+
+
+def _checklist_table(items, month: str | None = None, title: str = "Month-end checklist"):
+    from private_ledger.reports.workbook import Col, Table
+    cols = ([Col("Month", "text", 9)] if month is not None else []) + [
+        Col("Item", "wrap", 30), Col("Status", "status", 16), Col("Where to fix it", "wrap", 18),
+        Col("Detail", "wrap", 50)]
+    rows = [([m] if month is not None else []) + [i.title, STATUS_TEXT.get(i.status, i.status), WHERE_LABELS.get(i.where, i.where), i.detail]
+            for m, i in items]
+    return Table(title, cols, rows, empty="Not built: the run stopped early.", freeze=True)
+
+
+def _counts(cl) -> str:
+    done, open_, att = (len(cl.by_status(s)) for s in ("done", "open", "attention"))
+    return f"{done} done, {open_} open, {att} need{'s' * (att == 1)} attention"
+
+
+def build_workbook(cl: Checklist, client_name: str, prepared_by: str, generated_at: str, checkpoint: str = ""):
+    from private_ledger.reports.exports import about_rows, utc_label
+    from private_ledger.reports.workbook import Report, Sheet
+    att = len(cl.by_status("attention"))
+    return Report("Month-end checklist", client_name, f"{cl.month} (month ending {cl.month_end})", prepared_by,
+                  utc_label(generated_at), _counts(cl), "attention" if att else (
+                      "good" if not cl.by_status("open") else "info"),
+                  sheets=[Sheet("Checklist", [_checklist_table([(None, i) for i in cl.items])])],
+                  about=about_rows(checkpoint))
+
+
+def export_workbook(ws: Workspace, cl: Checklist, actor: str, download_dir: Path, generated_at: str) -> SavedExport:
+    from private_ledger.reports.exports import save_workbook
+    return save_workbook(ws, f"month_end_{cl.month}_{stamp(generated_at)}",
+                         build_workbook(cl, ws.name, actor, generated_at, current_checkpoint(ws)), actor=actor,
+                         action="month_end.exported", download_dir=download_dir,
+                         details={"month": cl.month, "done": len(cl.by_status("done")),
+                                  "open": len(cl.by_status("open")), "attention": len(cl.by_status("attention"))})
+
+
+def build_pack_workbook(pack, client_name: str, prepared_by: str, generated_at: str, checkpoint: str = ""):
+    """The month-end pack: Summary, Review order, Decisions, Checklist and Unmatched lines tabs."""
+    from private_ledger.reports.close_package import readiness_status, workbook_sheets
+    from private_ledger.reports.exports import about_rows, utc_label
+    from private_ledger.reports.workbook import Col, Report, Sheet, Table
+    pkg = getattr(pack, "package", None)
+    unmatched = Table("Statement lines still unmatched", [
+        Col("Account", "text", 9), Col("Date", "date"), Col("Description", "wrap", 30), Col("Amount", "amount"),
+        Col("Diagnosis", "text", 18), Col("Statement", "wrap", 22), Col("Explanation", "wrap", 44)],
+        [[u["account"], u["date"], u["description"], u["amount"], u["category"].replace("_", " ").capitalize(),
+          u["document"], u["explanation"]] for u in pack.unmatched], total="Total unmatched",
+        empty="None: every statement line is matched or under review.", freeze=True)
+    extra = [Sheet("Checklist", [_checklist_table([(None, i) for i in pack.checklist.items])]),
+             Sheet("Unmatched lines", [unmatched])]
+    status, tone = readiness_status(pkg, _counts(pack.checklist))
+    return Report("Month-end preparation pack", client_name, pack.month, prepared_by, utc_label(generated_at),
+                  status, tone, sheets=workbook_sheets(pkg, summary=[pack.message], priority=pack.priority,
+                                                       with_amount=False, findings=pack.findings, extra=extra),
+                  about=about_rows(checkpoint, ("Automated run", pack.batch_id)))
+
+
+def export_pack_workbook(ws: Workspace, pack, actor: str, download_dir: Path, generated_at: str) -> SavedExport:
+    from private_ledger.reports.exports import save_workbook
+    return save_workbook(ws, f"month_end_pack_{pack.month}_{stamp(generated_at)}",
+                         build_pack_workbook(pack, ws.name, actor, generated_at, current_checkpoint(ws)),
+                         actor=actor, action="month_end.pack_exported", download_dir=download_dir,
+                         details={"month": pack.month, "batch_id": pack.batch_id, "unmatched": len(pack.unmatched),
+                                  "review_order": len(pack.priority), "notes": len(pack.proposal_ids)})

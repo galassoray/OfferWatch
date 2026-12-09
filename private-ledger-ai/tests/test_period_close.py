@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from conftest import FakeChat, FakeEmbedder
+from conftest import FakeChat, FakeEmbedder, workbook_text
 from test_automation import INVOICE, PAID, RECEIPT, RouterLLM, forbid_writers, snapshot
 from private_ledger import practice
 from private_ledger.agents import period_close
@@ -54,10 +54,10 @@ def test_period_close_prepares_the_fullest_package_and_never_posts(books, monkey
     origins = proposal_origins(conn)
     assert {origins[p]["batch_id"] for p in new} == {r.batch_id}
     assert {origins[p]["label"] for p in new} == {f"Period close {r.batch_id}"}
-    text = r.export.saved.read_text(encoding="utf-8-sig")
-    for section in ("1. Documents", "2. Bank statements", "3. Month-end checklists", "4. Suggested review order",
-                    "5. Prepared entries dated outside the period", "6. Open items", "7. Cash position",
-                    "8. Suggested next actions", "Workpaper saved"):
+    text = workbook_text(r.export.saved)
+    for section in ("\nDocuments\n", "Bank statements", "Month-end checklists", "Suggested review order",
+                    "Prepared entries dated outside the period", "\nOpen items\n", "Cash position",
+                    "Suggested next actions", "Workpaper saved"):
         assert section in text, section
     assert r.export_pdf.saved.read_bytes().startswith(b"%PDF")
     actions = [row["action"] for row in conn.execute("SELECT action FROM audit_log WHERE seq > ?", (before["seq"],))]

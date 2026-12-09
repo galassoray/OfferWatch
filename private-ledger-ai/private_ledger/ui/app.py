@@ -677,9 +677,9 @@ def build_app(services: Services) -> gr.Blocks:
         if not cid or cl is None:
             return ui.banner("warning", "Build the checklist first"), gr.DownloadButton(visible=False)
         from private_ledger.reports import month_end as month_end_report
-        out = month_end_report.export_csv(ws_of(cid), cl, services.actor, services.settings.upload_tmp_dir / "reports",
+        out = month_end_report.export_workbook(ws_of(cid), cl, services.actor, services.settings.upload_tmp_dir / "reports",
                                           audit.utc_now())
-        return (ui.banner("success", "Checklist ready", "Click Download checklist (CSV) to save it. A copy is kept "
+        return (ui.banner("success", "Checklist ready", "Click Download checklist (Excel) to save it. A copy is kept "
                           "in this client's folder." + audit_note(cid, "month_end.exported")),
                 gr.DownloadButton(value=str(out.download),
                                                                                          visible=True))
@@ -1254,10 +1254,10 @@ def build_app(services: Services) -> gr.Blocks:
             return ui.banner("info", "Nothing to export", "No posted entries for these dates."), \
                 gr.DownloadButton(visible=False)
         progress(0.5, desc="Saving the trial balance…")
-        out = tb_report.export_csv(ws_of(cid), tb, services.actor, services.settings.upload_tmp_dir / "reports",
+        out = tb_report.export_workbook(ws_of(cid), tb, services.actor, services.settings.upload_tmp_dir / "reports",
                                    audit.utc_now())
         return (ui.banner("success", f"Trial balance exported ({tb.basis.lower()})",
-                          "Click Download trial balance (CSV) to save it. A copy is kept in this client's folder."
+                          "Click Download trial balance (Excel) to save it. A copy is kept in this client's folder."
                           + audit_note(cid, "trial_balance.exported")),
                 gr.DownloadButton(value=str(out.download), visible=True))
 
@@ -1330,13 +1330,13 @@ def build_app(services: Services) -> gr.Blocks:
         if not entries:
             return (ui.banner("info", "Nothing to export yet", "Entries appear after a reviewer approves them."),
                     gr.DownloadButton(visible=False))
-        path, seq = journal_report.export_journal(ws_of(cid), entries, services.actor,
+        path, seq = journal_report.export_workbook(ws_of(cid), entries, services.actor,
                                                   services.settings.upload_tmp_dir / "reports")
         lines = sum(len(e["lines"]) for e in entries)
         return (ui.banner("success", f"Posted journal exported: {ui.plural(len(entries), 'entry', 'entries')}, "
                           f"{ui.plural(lines, 'line')}",
                           f"A copy is saved in this client's folder. Recorded in the audit trail as event #{seq}."),
-                gr.DownloadButton(value=str(path), visible=True, label="Download posted journal (CSV)"))
+                gr.DownloadButton(value=str(path), visible=True, label="Download posted journal (Excel)"))
 
     # ================================================================ reconciliation
     def recon_choices(cid):
@@ -1435,9 +1435,9 @@ def build_app(services: Services) -> gr.Blocks:
         if n_m:
             details.append("Approve or reject the proposed matches on the Review Queue tab.")
         dl_dir = services.settings.upload_tmp_dir / "reports"
-        path = recon_report.export_report(ws_of(cid), r, services.actor, dl_dir)
+        path = recon_report.export_workbook(ws_of(cid), r, services.actor, dl_dir).download
         pdf = recon_report.export_pdf(ws_of(cid), r, services.actor, dl_dir)
-        details.append("Workpaper ready as PDF and CSV (the buttons below save them). A copy of each is kept in this "
+        details.append("Workpaper ready as PDF and Excel (the buttons below save them). A copy of each is kept in this "
                        f"client's folder and recorded in the audit trail.{audit_note(cid, 'reconciliation.report_saved')}")
         msg = steps_html + card + ui.banner("info", "Notes", items=details)
         _, documents = navigation.context(ws_of(cid))
@@ -1455,7 +1455,7 @@ def build_app(services: Services) -> gr.Blocks:
         s3 = table(outs, "Outstanding ledger items", n_o, "No posted cash entries in this period are missing from the statement.")
         return (msg, s1[0], s1[1], s2[0] + s2[2], s2[1], s3[0] + s3[2], s3[1], s1[2],
                 gr.Dataframe(value=prev, visible=bool(prev)),
-                gr.DownloadButton(value=str(path), visible=True, label="Download workpaper (CSV)"),
+                gr.DownloadButton(value=str(path), visible=True, label="Download workpaper (Excel)"),
                 [{**e, "document_id": e.get("document_id") or int(document_id)} for e in r.exceptions], account,
                 gr.Column(visible=False), gr.Accordion(visible=bool(prev)),
                 gr.DownloadButton(value=str(pdf.download), visible=True, label="Download workpaper (PDF)"))
@@ -2079,7 +2079,7 @@ def build_app(services: Services) -> gr.Blocks:
                                    "payment); processes every other new document; processes every new statement end "
                                    "to end, and statements again when entries were approved since; reviews the "
                                    "period's books for anomalies; builds the checklists; saves the workpapers and the "
-                                   "close package (CSV and PDF). It never approves, posts, matches, locks the period or "
+                                   "close package (Excel and PDF). It never approves, posts, matches, locks the period or "
                                    "changes posted data; never guesses the cash account when there are several; "
                                    "drafts nothing from a statement it could not read in full. Up to 25 documents and "
                                    "5 statements per run, one at a time; <b>Stop</b> ends it after the current step."))
@@ -2097,7 +2097,7 @@ def build_app(services: Services) -> gr.Blocks:
                             hands_btn = gr.Button("Prepare the period", variant="primary", scale=0, min_width=240)
                             hands_stop = gr.Button("Stop after the current step", variant="stop", scale=0,
                                                    min_width=240)
-                            hands_dl = gr.DownloadButton("Download close package (CSV)", visible=False, scale=0)
+                            hands_dl = gr.DownloadButton("Download close package (Excel)", visible=False, scale=0)
                             hands_pdf = gr.DownloadButton("Download close package (PDF)", visible=False, scale=0)
                         hands_saved = H()
                         hands_msg = H()
@@ -2364,7 +2364,7 @@ def build_app(services: Services) -> gr.Blocks:
                                                                scale=0, min_width=380, size="sm")
                             pj_entry = gr.State(None)
                             with gr.Row():
-                                pj_export_btn = gr.Button("Export the full posted journal (CSV)", scale=0,
+                                pj_export_btn = gr.Button("Export the full posted journal (Excel)", scale=0,
                                                           min_width=320)
                                 pj_download = gr.DownloadButton(visible=False, scale=0, min_width=320)
                             pj_msg = H()
@@ -2458,7 +2458,7 @@ def build_app(services: Services) -> gr.Blocks:
                                                  "Next: choose a statement and a cash account, then click Run "
                                                  "matching or Process end to end."))
                     with gr.Row():
-                        recon_dl = gr.DownloadButton("Download workpaper (CSV)", visible=False, scale=0,
+                        recon_dl = gr.DownloadButton("Download workpaper (Excel)", visible=False, scale=0,
                                                      min_width=300)
                         recon_pdf = gr.DownloadButton("Download workpaper (PDF)", visible=False, scale=0,
                                                       min_width=300)
@@ -2546,7 +2546,7 @@ def build_app(services: Services) -> gr.Blocks:
                               "processes the other new documents; processes each new statement end to end; reviews "
                               "the period's books for anomalies; builds the checklist for each month and raises a "
                               "note for each item needing attention; saves the reconciliation workpaper (PDF) for "
-                              "each statement; then the close package, as one audited CSV and PDF. It lists "
+                              "each statement; then the close package, as one audited Excel workbook and a PDF. It lists "
                               "prepared entries dated outside the period so you can check them. It never approves, "
                               "posts, matches, locks the period or changes posted data, never guesses the cash "
                               "account when there are several, and drafts nothing from a statement it could not "
@@ -2565,7 +2565,7 @@ def build_app(services: Services) -> gr.Blocks:
                                 pc_btn = gr.Button("Prepare period close", variant="primary", scale=0, min_width=260)
                                 pc_stop = gr.Button("Stop after the current step", variant="stop", scale=0,
                                                     min_width=240)
-                                pc_csv = gr.DownloadButton("Download close package (CSV)", visible=False, scale=0)
+                                pc_csv = gr.DownloadButton("Download close package (Excel)", visible=False, scale=0)
                                 pc_pdf = gr.DownloadButton("Download close package (PDF)", visible=False, scale=0)
                             pc_saved = H()
                             pc_msg = H()
@@ -2585,7 +2585,7 @@ def build_app(services: Services) -> gr.Blocks:
                             with gr.Row(equal_height=True):
                                 me_month = gr.Textbox(label="Month (YYYY-MM)", value=ui.last_month(), scale=1)
                                 me_btn = gr.Button("Build checklist", variant="primary", scale=1)
-                                me_export = gr.Button("Export CSV", scale=1)
+                                me_export = gr.Button("Export to Excel", scale=1)
                                 me_notes_btn = gr.Button("Raise review notes for items needing attention", scale=2)
                             me_summary = H()
                             me_table = gr.Dataframe(headers=["Status", "Item", "Detail", "Where to fix it", "One click"],
@@ -2593,7 +2593,7 @@ def build_app(services: Services) -> gr.Blocks:
                                                     interactive=False, wrap=True, show_label=False, visible=False,
                                                     column_widths=["11%", "20%", "33%", "20%", "16%"])
                             me_msg = H()
-                            me_dl = gr.DownloadButton("Download checklist (CSV)", visible=False)
+                            me_dl = gr.DownloadButton("Download checklist (Excel)", visible=False)
                             me_saved = H()
                             me_state = gr.State(None)
                             H(ui.section("Prepare the whole month-end pack") +
@@ -2601,12 +2601,12 @@ def build_app(services: Services) -> gr.Blocks:
                               "become review notes), the checklist, a review note for each item that needs attention, "
                               "the statement lines still unmatched, a <b>suggested order</b> for everything waiting "
                               "in the Review Queue, the <b>cash position</b> from posted entries and the <b>next "
-                              "actions</b>, as one audited CSV and a PDF close package. It only prepares: nothing is "
+                              "actions</b>, as one audited Excel workbook and a PDF close package. It only prepares: nothing is "
                               "approved, posted or locked.</div>")
                             with gr.Row(elem_classes="pla-actionrow"):
                                 pack_btn = gr.Button("Prepare month-end pack", variant="primary", scale=0,
                                                      min_width=260)
-                                pack_dl = gr.DownloadButton("Download month-end pack (CSV)", visible=False, scale=0,
+                                pack_dl = gr.DownloadButton("Download month-end pack (Excel)", visible=False, scale=0,
                                                             min_width=300)
                                 pack_pdf = gr.DownloadButton("Download close package (PDF)", visible=False, scale=0,
                                                              min_width=300)
@@ -2795,9 +2795,9 @@ def build_app(services: Services) -> gr.Blocks:
                                                     datatype=linked.TB_TYPES,
                                                     column_widths=["14%", "40%", "14%", "16%", "16%"])
                             with gr.Row():
-                                tb_export_btn = gr.Button("Export CSV (saved and recorded in the audit trail)",
+                                tb_export_btn = gr.Button("Export to Excel (saved and recorded in the audit trail)",
                                                           scale=0, min_width=360)
-                                tb_dl = gr.DownloadButton("Download trial balance (CSV)", visible=False, scale=0,
+                                tb_dl = gr.DownloadButton("Download trial balance (Excel)", visible=False, scale=0,
                                                           min_width=280)
                             tb_msg = H()
                             tb_saved = H()

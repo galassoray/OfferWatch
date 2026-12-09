@@ -1,7 +1,8 @@
 """Trial balance (read-only): balances as of a date, or the activity of a period.
 
 ``build`` is pure: it formats rows the caller read with ``controls.ledger.trial_balance`` and states
-how the period lock affects the figures. ``export_csv`` saves the result (audited, with checksum).
+how the period lock affects the figures. ``export_workbook`` saves the formatted Excel result
+(audited, with checksum); ``render_csv`` remains as the plain-data form.
 
 * **As of a date** (no start date): cumulative balances of every posted entry dated on or before the
   end date. This is the usual trial balance.
@@ -93,3 +94,47 @@ def export_csv(ws: Workspace, tb: TrialBalance, actor: str, download_dir: Path, 
                             "lock_date": tb.lock_date, "final": tb.final, "accounts": len(tb.lines),
                             "total_debit_cents": tb.total_debit, "total_credit_cents": tb.total_credit,
                             "balanced": tb.balanced})
+
+
+# ------------------------------------------------------------------ Excel (the formatted export)
+TYPE_ORDER = [("asset", "Assets"), ("liability", "Liabilities"), ("equity", "Equity"), ("revenue", "Revenue"),
+              ("expense", "Expenses")]
+
+
+def build_workbook(tb: TrialBalance, client_name: str, prepared_by: str, generated_at: str, checkpoint: str = ""):
+    """The trial balance grouped by account type, with a bold subtotal per type and a grand total."""
+    from private_ledger.reports.exports import about_rows, utc_label
+    from private_ledger.reports.workbook import Col, Report, Sheet, Table
+    known = {k for k, _ in TYPE_ORDER}
+    groups = TYPE_ORDER + [(t, t.title()) for t in sorted({ln["type"] for ln in tb.lines} - known)]
+    rows, bold = [], set()
+    for key, label in groups:
+        lines = [ln for ln in tb.lines if ln["type"] == key]
+        if not lines:
+            continue
+        for ln in lines:
+            rows.append([ln["code"], ln["name"], label, ln["debit_cents"] or None, ln["credit_cents"] or None])
+        bold.add(len(rows))
+        rows.append(["", f"Total {label.lower()}", "", sum(ln["debit_cents"] for ln in lines),
+                     sum(ln["credit_cents"] for ln in lines)])
+    table = Table("Trial balance", [Col("Account code", "text", 12), Col("Account name", "text", 34),
+                                    Col("Type", "text", 12), Col("Debit", "amount"), Col("Credit", "amount")],
+                  rows, total="Total", empty="No posted entries for these dates.", freeze=True, bold_rows=bold,
+                  note="" if tb.balanced else "Debits and credits do not agree: investigate before relying on it.")
+    status = ("Balanced: total debits equal total credits" if tb.balanced
+              else "Not balanced: investigate before relying on it")
+    return Report("Trial balance", client_name, tb.basis, prepared_by, utc_label(generated_at), status,
+                  "good" if tb.balanced else "attention", header_extra=[("Period lock", tb.lock_status)],
+                  sheets=[Sheet("Trial balance", [table])], about=about_rows(checkpoint))
+
+
+def export_workbook(ws: Workspace, tb: TrialBalance, actor: str, download_dir: Path,
+                    generated_at: str) -> SavedExport:
+    from private_ledger.reports.exports import save_workbook
+    stem = f"trial_balance_{(tb.date_to or 'all').replace('-', '')}_{stamp(generated_at)}"
+    return save_workbook(ws, stem, build_workbook(tb, ws.name, actor, generated_at, current_checkpoint(ws)),
+                         actor=actor, action="trial_balance.exported", download_dir=download_dir, details={
+                             "basis": tb.basis, "date_from": tb.date_from, "date_to": tb.date_to,
+                             "lock_date": tb.lock_date, "final": tb.final, "accounts": len(tb.lines),
+                             "total_debit_cents": tb.total_debit, "total_credit_cents": tb.total_credit,
+                             "balanced": tb.balanced})

@@ -16,7 +16,7 @@ This first vertical slice lets you:
 6. run the **reconciliation-matcher agent** to match a bank statement against the posted
    lines of a cash account, including **split matches** (one deposit = two checks, or two
    card swipes = one entry), with exceptions and outstanding items listed and a
-   **reconciliation workpaper in CSV and PDF**. A recorded match can be **undone** through
+   **reconciliation workpaper in Excel and PDF**. A recorded match can be **undone** through
    the review queue, with its history kept;
 7. enter journal entries **without JSON**: a voucher-style form with a live balance check, a
    plain-English quick-entry box, or a **bulk upload from CSV or Excel**;
@@ -33,7 +33,7 @@ This first vertical slice lets you:
      "needs your judgment" notes, checklists, workpapers, cash position and a prioritized review
      list in one run; see *Preparing the close*;
 10. **reverse** any posted entry in one action, **import a chart of accounts** from CSV or
-    Excel, and view a **trial balance** as of any date or for any period (CSV export);
+    Excel, and view a **trial balance** as of any date or for any period (Excel export);
 11. view a **hash-chained audit trail** and verify it, including against **independent
     checkpoints** that detect a rewrite of the whole history.
 
@@ -468,7 +468,7 @@ are replaced with functions that fail the test if called).
 | Document summarizer | Documents → Summarize and classify | one document | nothing (verified audit note) | yes |
 | Month-end checklist | Close & Review → Month-end checklist | queue, reconciliations, balances, documents, lock | optional review notes | no |
 | Document batch (run) | Documents → Process documents automatically | up to 25 documents | summaries; journal entries via the drafter | via the above |
-| Month-end pack (run) | Close & Review → Prepare month-end pack | the month's books, queue, reconciliations | review notes via the above; a CSV pack | no |
+| Month-end pack (run) | Close & Review → Prepare month-end pack | the month's books, queue, reconciliations | review notes via the above; an Excel workbook and a PDF | no |
 | Hands-off preparation (run) | inside Prepare the period / Prepare period close | new documents and statements | everything the runs above propose | via the above |
 | Alternative sketcher | beside "needs your judgment" notes | the client's posted history | up to two alternative entries (no model) | no |
 | Transaction assembler | Documents → Assemble one entry from several documents; Prepare everything | 2-4 documents of one transaction | one journal entry citing all of them, or a judgment note | yes |
@@ -494,10 +494,10 @@ report files); every item still waits for a named reviewer, and approval re-chec
   to another account, ambiguous, unreadable) and shows *Step N of 5* while it works.
 - **Close & Review → Prepare month-end pack**: anomaly review for the month, the checklist with a
   review note for each item needing attention, the statement lines still unmatched, a
-  **suggested review order** for the whole queue, and one audited CSV pack.
+  **suggested review order** for the whole queue, and one audited Excel workbook.
 - **Hands-off preparation** (the core of **Home → Prepare the period**): upload the files you drop (optional), process every
   new document first, then every new bank statement end to end, then an anomaly review; finally
-  the suggested review order and one audited CSV review package. Documents go first so that the
+  the suggested review order and one audited Excel review package. Documents go first so that the
   statement run sees their drafts and does not draft the same transaction again. Up to 25
   documents and 5 statements per run.
 
@@ -640,7 +640,7 @@ documents and statements, and click **Prepare period close**. In order, it:
 4. saves the reconciliation workpaper (PDF) for each statement processed;
 5. builds the close package and lists the prepared entries dated outside the period, so you can
    check they belong to it;
-6. saves one audited CSV and one audited PDF.
+6. saves one audited Excel workbook and one audited PDF.
 
 It refuses to approve, post, match, lock or unlock the period or change posted data; to prepare a
 fully locked period; to guess the cash account when there are several; and everything its parts
@@ -717,7 +717,7 @@ can at worst produce a wrong *proposal*, which a human must still approve.
 4. drafts an entry for each line that is **missing from the books**, but only if it read the whole
    statement and proved it complete (a CSV export, or a PDF whose opening balance plus lines equals
    the closing balance);
-5. shows each step and what to do next, and saves the workpaper (PDF and CSV).
+5. shows each step and what to do next, and saves the workpaper (PDF and Excel).
 
 **It will not:** approve, post or record anything; draft an entry for a line that points at an
 existing entry (that would count it twice); draft anything from a statement it could not prove it
@@ -920,7 +920,7 @@ when.
 - **Opening an entry** (click it) shows its lines, who proposed it, the rationale, and the
   approval.
 - **Read-only:** there is no edit or delete path. Corrections are reversing entries (below).
-- **Export:** **Export the full posted journal (CSV)** writes one row per line (entry, date,
+- **Export:** **Export the full posted journal (Excel)** writes one row per line (entry, date,
   memo, line, account, account name, debit, credit, line memo, approved by and at, proposal,
   proposed by). The file is saved in the client's folder and recorded as `ledger.exported`
   with its SHA-256, counts and totals.
@@ -960,13 +960,35 @@ balances **as of** the end date (the usual trial balance), or give both dates fo
 month*, *this quarter*, *year to date* and *last year*. Columns: account code, name, type,
 debit balance, credit balance, then a total row; the banner states whether debits equal
 credits. The period lock is shown: *Final* when every date shown is inside the locked
-period, otherwise that open dates can still change. **Export CSV** saves the file and records
+period, otherwise that open dates can still change. **Export to Excel** saves the file and records
 `trial_balance.exported`.
 
-### Exports (CSV and PDF)
+### Exports (Excel and PDF)
+
+Data exports are real Excel workbooks (`.xlsx`), formatted the same way by one renderer
+(`reports/workbook.py`):
+- a **header block** at the top of every sheet: the document title, then *Client*, *Period*,
+  *Prepared by*, *Generated at* and *Status* (green, amber or blue by meaning) on a light band,
+  then one blank row;
+- **sections** with a bold white-on-navy title bar, a bold column-header row, light row banding,
+  and a **bold total row** (single rule above, double rule below); subtotals in bold (trial balance by
+  account type);
+- **real numbers and dates**: amounts in the accounting format (thousands separators, two decimals,
+  negatives in parentheses, aligned), dates as Excel dates;
+- **readable widths** (long text wraps), the column headers of the main table **frozen**, filter
+  buttons on the posted journal, gridlines off, landscape printing fitted to the page width with the
+  headers repeated on every page and *Page x of y*;
+- the technical details (generator, audit checkpoint, automated run, integrity note) in a small
+  **About this file** section at the bottom of the first sheet;
+- close packages have tabs: *Summary* (readiness, next actions, open items, cash position, aging),
+  *Review order* (plus findings or entries dated outside the period), *Decisions* (blockers and nice
+  to have), then *Checklist(s)*, *Unmatched lines* or *Documents*.
+
+File names are unchanged apart from the extension (`trial_balance_<date>_<time>.xlsx`, ...).
+Import templates stay CSV / Excel as before; the client backup stays a ZIP.
 
 Every export follows one set of rules (`reports/exports.py`):
-- every CSV starts with the same identification block (*Client*, *Generated at (UTC)*, *Generated by:
+- the CSV renderers (kept for tests and integrations) start with the same identification block (*Client*, *Generated at (UTC)*, *Generated by:
   Generated locally by Private Ledger AI*, *Audit checkpoint*, *Integrity*), then a blank row, then the
   table; the PDF workpaper prints the same on its first lines, in its footer and under the sign-off.
   Dates are `YYYY-MM-DD` and times `YYYY-MM-DD HH:MM:SS UTC` everywhere. A file cannot contain its own
@@ -976,7 +998,9 @@ Every export follows one set of rules (`reports/exports.py`):
   that file;
 - one audit event per file with your name, what it contains and the **SHA-256 of the saved
   bytes**, followed by an audit checkpoint (below);
-- CSVs open cleanly in Excel: UTF-8 with BOM, CRLF line ends, proper quoting, amounts as plain
+- text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is stored as text in the
+  workbooks, so Excel never runs it;
+- the CSV renderers open cleanly in Excel: UTF-8 with BOM, CRLF line ends, proper quoting, amounts as plain
   numbers; any text starting with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed
   with an apostrophe so a spreadsheet shows it instead of running it (numbers such as
   `-25.00` are kept).
@@ -984,8 +1008,8 @@ Every export follows one set of rules (`reports/exports.py`):
 ### Reconciliation report (workpapers)
 
 **In plain words.** Every reconciliation saves a workpaper in the client's folder and offers it as
-**PDF** (one or two pages, with a prepared/reviewed sign-off block, ready to file) and **CSV** (every
-line, opens in Excel). Each saved file's checksum is recorded in the audit trail, so you can later
+**PDF** (one or two pages, with a prepared/reviewed sign-off block, ready to file) and **Excel** (every
+line, formatted). Each saved file's checksum is recorded in the audit trail, so you can later
 prove the file is unchanged. The workpaper lists proposed matches as *proposals* until they are
 approved: it never presents unapproved work as final.
 
@@ -1022,15 +1046,17 @@ instead**.
 **Download workpaper (PDF)** gives a one- to two-page workpaper: the summary above, a status
 bar, proposed matches (split ones labelled with every journal entry), exceptions,
 outstanding items, notes and a prepared/reviewed sign-off block. Long sections are cut to
-keep it to two pages and the cut is stated; the CSV has every line. It uses the built-in PDF
+keep it to two pages and the cut is stated; the Excel workpaper has every line. It uses the built-in PDF
 font, so it looks the same on every PC.
 
-**Download workpaper (CSV)** gives the full workpaper, with columns *Section, Date,
-Description, Amount, Status / reason, Reference*:
-- a *Reconciliation summary* block: client, statement, period, cash account, the balances
-  above, status, counts, completeness, prepared by, run time;
-- *Proposed match*, *Statement exception*, *Outstanding ledger item* and *Matched earlier /
-  awaiting review* rows, each section closed by a **Total** row.
+**Download workpaper (Excel)** gives the full workpaper: the header block (client, period,
+prepared by, generated at, cash account, statement, status), then sections:
+- *Reconciliation summary*: statement balances, outstanding items, adjusted bank balance, book
+  balance, statement items not in the books, adjusted book balance, unexplained difference;
+- *Proposed matches*, *Statement exceptions*, *Outstanding items* and *Matched earlier or awaiting
+  review*, each with its columns (date, description, amount, review status, review item and
+  journal entry numbers) and a bold **Total** row;
+- *Notes* (counts, completeness) and a *Sign-off* block; the audit details at the bottom.
 
 Both files are saved in the client's folder (`clients/<id>/reports/`) and each is recorded as
 `reconciliation.report_saved` with its format and SHA-256. The summary also counts split
@@ -1054,7 +1080,7 @@ same result); or lock the period for you.
   that would fail now, each cash account's reconciliation and its open exceptions, review notes,
   pending reversals, uncategorized/suspense balances, negative cash, unreadable documents, the
   anomaly review, the audit trail and the period lock, each *done*, *open* or *needs attention*
-  with where to fix it. **Export CSV** (audited) for the working papers; **Raise review notes**
+  with where to fix it. **Export to Excel** (audited) for the working papers; **Raise review notes**
   for the items needing attention.
 - **Anomaly review**: fixed rules over posted entries and documents (duplicate entries, postings
   into a period that had been closed, negative cash at a month end, suspense postings, large
@@ -1324,9 +1350,10 @@ summary arithmetic, and that the real web server starts with telemetry off. Over
   no per-period open/close history beyond the audit trail.
 - **Chart of accounts**: accounts cannot be merged or renumbered (by design, to protect
   posted history); there is no parent/sub-account hierarchy.
-- **Reports**: the reconciliation workpaper is CSV and PDF; the trial balance and journal are
-  CSV (no Excel workbook). The PDF uses the built-in Latin-1 font, so characters outside it
-  (e.g. some accented or non-Latin names) print as "?" in the PDF; the CSV keeps them.
+- **Reports**: data exports are Excel workbooks with static values (no live formulas: totals are
+  computed by the app, so they match the audited figures). The PDF uses the built-in Latin-1 font, so
+  characters outside it (e.g. some accented or non-Latin names) print as "?" in the PDF; the Excel
+  file keeps them.
 - **Audit checkpoints** live in the same data folder as the clients. They stop a rewrite of one
   database; someone who rewrites the client database, the client list and every report
   consistently is not detected. Keep exported reports (they print the checkpoint) and backups

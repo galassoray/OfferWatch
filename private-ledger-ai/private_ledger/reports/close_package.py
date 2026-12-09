@@ -17,6 +17,7 @@ Rendered on screen, as sections of the CSV packs, and as a PDF; every file is sa
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 
 from fpdf.enums import XPos, YPos
@@ -596,3 +597,164 @@ def _items(pdf, title: str, rows: list[dict], extra: list[str], limit: int) -> N
         pdf.set_font("Helvetica", "B", 8.5)
         pdf.multi_cell(0, 4.2, latin1(f"Also to resolve: {x}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.ln(2)
+
+
+# ------------------------------------------------------------------ Excel workbook sections
+def workbook_summary(pkg: ClosePackage) -> list:
+    """Summary tab: readiness, next actions, open items and the cash position (formatted Excel)."""
+    from private_ledger.reports.workbook import Col, Facts, Table
+    o, r = pkg.open_items, pkg.readiness
+    blocks = []
+    if r is not None:
+        blocks.append(Facts("Close readiness", [("Status", r.label, "text", True), ("Why", r.summary, "text", False)],
+                            value_col=1))
+    blocks.append(Table("Suggested next actions", [Col("Action", "wrap", 100)],
+                        [[f"{n}. {a}"] for n, a in enumerate(pkg.next_actions, 1)], empty="Nothing to do."))
+    blocks.append(Table("Open items", [Col("Item", "wrap", 34), Col("Count", "int", 8), Col("Detail", "wrap", 70)], [
+        ["Waiting for review", sum(o.waiting.values()),
+         ", ".join(f"{n} {k.replace('_', ' ')}" for k, n in sorted(o.waiting.items())) or "none"],
+        ["Fix or reject first", len(o.blocked), "; ".join(f"#{b['proposal_id']} {b['what']}" for b in o.blocked[:10])],
+        ["High-severity findings", len(o.high_notes), "; ".join(f"#{h['proposal_id']} {h['title']}"
+                                                                 for h in o.high_notes[:10])],
+        ["Reversals waiting", len(o.pending_reversals), "; ".join(f"#{x['proposal_id']} {x['what']}"
+                                                                  for x in o.pending_reversals[:10])],
+        ["Statement lines not in the books", len(o.unmatched), "; ".join(
+            f"{u['date']} {u['description']} {u['amount']}" + (f" (entry drafted: #{u['drafted']})" if u.get("drafted")
+                                                               else "") for u in o.unmatched[:10])],
+        ["Cash accounts not reconciled", len(o.unreconciled), ", ".join(o.unreconciled)]]))
+    measures = [("Opening", lambda c: c.opening_cents), ("Money in", lambda c: c.in_cents),
+                ("Money out", lambda c: c.out_cents),
+                ("Closing (books)", lambda c: c.closing_cents),
+                ("Statement closing", lambda c: c.statement_closing_cents),
+                ("Books minus statement", lambda c: c.difference_cents),
+                ("Outstanding (in the books, not on the statement)",
+                 lambda c: c.outstanding_cents if c.statement_closing_cents is not None else None),
+                ("Statement lines not in the books",
+                 lambda c: c.unrecorded_cents if c.statement_closing_cents is not None else None),
+                ("Unexplained difference", lambda c: "re-run the reconciliation" if c.stale else c.unexplained_cents),
+                ("Proposals waiting (not in any balance)", lambda c: f"{c.pending_count} waiting"),
+                ("Their effect if approved", lambda c: c.pending_net_cents if c.pending_count else None)]
+    cols = [Col("Measure", "wrap", 34)] + [Col(f"{c.account} {c.name}", "amount", 18) for c in pkg.cash]
+    rows = [[label] + [fn(c) for c in pkg.cash] for label, fn in measures] if pkg.cash else []
+    blocks.append(Table(f"Cash position ({pkg.start} to {pkg.end}, posted entries only)", cols, rows,
+                        empty="No cash account.", bold_rows={3, 8},
+                        note="Unexplained difference = what remains after outstanding items and statement lines not "
+                             "yet in the books; 0.00 means reconciled. Proposals waiting for review are not in any "
+                             "balance."))
+    return blocks
+
+
+def workbook_decisions(pkg: ClosePackage) -> list:
+    """Review-order tab: blockers and nice-to-have items, with what approving each will do."""
+    from private_ledger.reports.workbook import Col, Table
+
+    def cols():
+        return [Col("Review item #", "int", 9), Col("Order", "int", 7), Col("Type", "wrap", 13),
+                Col("What", "wrap", 32), Col("Amount", "amount"), Col("Why", "wrap", 28),
+                Col("What approving it will do", "wrap", 34)]
+
+    def rows(items):
+        return [[b["proposal_id"], b["rank"], b["kind"].replace("_", " "), b["what"], b["amount"], b["why"],
+                 b["impact"]] for b in items]
+
+    blockers = rows(pkg.blockers) + [["", "", "also to resolve", x, "", "blocks the close", ""]
+                                     for x in pkg.other_blockers]
+    return [Table("Blockers: decide these before the period closes", cols(), blockers,
+                  empty="No proposal blocks the close."),
+            Table("Nice to have: informational, the period can close without them", cols(), rows(pkg.nice))]
+
+
+def workbook_aging(pkg: ClosePackage):
+    from private_ledger.reports.workbook import Col, Table
+    return Table(f"Aging of open items (days outstanding as of {pkg.as_of})",
+                 [Col("Open item", "wrap", 34), *[Col(b, "int", 10) for b, _, _ in BUCKETS], Col("Count", "int", 8),
+                  Col("Amount", "amount")],
+                 [[a["category"], *[a[b] for b, _, _ in BUCKETS], a["count"], a["amount_cents"]] for a in pkg.aging],
+                 empty="Nothing is open.")
+
+
+_RUN_ID = re.compile(r"\s+[0-9a-f]{8,}$")   # the run id is in "About this file"
+
+
+def workbook_review_order(priority: list, with_amount: bool = True):
+    from private_ledger.reports.workbook import Col, Table
+    cols = [Col("Order", "int", 7), Col("Review item #", "int", 9), Col("Group", "wrap", 15), Col("Type", "wrap", 13),
+            Col("What", "wrap", 34)]
+    if with_amount:
+        cols += [Col("Amount", "amount"), Col("High priority", "text", 9)]
+    cols += [Col("Prepared by", "wrap", 15), Col("Why here", "wrap", 30)]
+    rows = []
+    for p in priority:
+        row = [p.rank, p.proposal_id, p.group_name, p.kind.replace("_", " "), p.what]
+        if with_amount:
+            row += [getattr(p, "amount_cents", 0) or None, "yes" if p.high else ""]
+        rows.append(row + [_RUN_ID.sub("", p.origin or ""), p.reason])
+    return Table("Suggested review order (the Review Queue, in this order)", cols, rows, empty="Nothing is waiting.",
+                 freeze=True)
+
+
+def workbook_findings(findings: list):
+    from private_ledger.reports.workbook import Col, Table
+    return Table("Findings raised by this run (review notes)",
+                 [Col("Severity", "status", 9), Col("Review note #", "int", 12), Col("Finding", "wrap", 60)],
+                 [[f.severity.capitalize(), f.proposal_id or "already raised", f.title] for f in findings], empty="None.")
+
+
+def workbook_outside(outside: list):
+    from private_ledger.reports.workbook import Col, Table
+    return Table("Prepared entries dated outside the period (check they belong here)",
+                 [Col("Review item #", "int", 9), Col("Date", "date"), Col("Memo", "wrap", 60)],
+                 [[o["proposal_id"], o["date"], o["memo"]] for o in outside], empty="None.")
+
+
+def workbook_documents(assemblies: list, outcomes: list, statements: list, refreshed=(), workpapers=()) -> list:
+    """Documents tab: what each new document and bank statement became (review items are proposals)."""
+    from private_ledger.reports.workbook import Col, Table
+
+    def ids(values):
+        return ", ".join(f"#{v}" for v in values)
+
+    docs = [[" + ".join(a.names) or " + ".join(f"#{d}" for d in a.document_ids),
+             "assembled into one entry" if a.status == "proposed" else f"assembly {a.status}", "related documents",
+             ids(a.proposal_ids), a.message[:300]] for a in assemblies]
+    docs += [[o.name, o.status_text, o.doc_type.replace("_", " "),
+              ", ".join([f"#{p}" for p in o.proposal_ids] + ([f"note #{o.note_proposal_id}"] if o.note_proposal_id
+                                                             else [])), o.message[:300]] for o in outcomes]
+    stmts = [[s.name, s.status, ids(s.proposal_ids), s.message[:300]] for s in statements]
+    stmts += [[name, "processed again (entries approved since)", ids(pr.proposal_ids), pr.message[:300]]
+              for _, name, pr in refreshed]
+    stmts += [[w.saved.name, "Workpaper saved in the client's folder", "", "Reconciliation workpaper for the review "
+               "file (its checksum is in the audit trail)."] for w in workpapers]
+    return [Table("Documents", [Col("Document", "wrap", 28), Col("Result", "wrap", 22), Col("Type", "text", 16),
+                                Col("Review items", "wrap", 14), Col("Notes", "wrap", 44)], docs,
+                  empty="No new documents."),
+            Table("Bank statements", [Col("Statement", "wrap", 28), Col("Result", "wrap", 22),
+                                      Col("Review items", "wrap", 16), Col("Notes", "wrap", 44)], stmts,
+                  empty="No new statements.")]
+
+
+def workbook_sheets(pkg: ClosePackage | None, *, summary: list[str], priority: list, with_amount: bool = True,
+                    findings: list | None = None, outside: list | None = None, extra: list | None = None) -> list:
+    """The standard tabs of every close / preparation workbook: Summary, Review order, Decisions, then
+    the export's own tabs (``extra``)."""
+    from private_ledger.reports.workbook import Sheet, Text
+    first = [Text("Summary", [line for line in summary if line])]
+    if pkg is not None:
+        first += workbook_summary(pkg) + [workbook_aging(pkg)]
+    review = [workbook_review_order(priority, with_amount)]
+    if findings is not None:
+        review.append(workbook_findings(findings))
+    if outside is not None:
+        review.append(workbook_outside(outside))
+    sheets = [Sheet("Summary", first), Sheet("Review order", review)]
+    if pkg is not None:
+        sheets.append(Sheet("Decisions", workbook_decisions(pkg)))
+    return sheets + list(extra or [])
+
+
+def readiness_status(pkg: ClosePackage | None, fallback: str = "") -> tuple[str, str]:
+    """The header Status line of a close workbook and its tone."""
+    r = pkg.readiness if pkg is not None else None
+    if r is None:
+        return fallback, "info"
+    return r.label, {"ready": "good", "review": "info"}.get(r.level, "attention")

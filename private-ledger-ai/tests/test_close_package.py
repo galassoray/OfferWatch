@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from conftest import FakeChat, FakeEmbedder
+from conftest import FakeChat, FakeEmbedder, workbook_text
 from test_automation import RouterLLM, counts, forbid_writers
 from private_ledger import practice
 from private_ledger.controls import audit, chart, review_queue
@@ -53,16 +53,16 @@ def test_month_end_pack_carries_the_close_package_and_changes_nothing(processed,
     assert pkg.next_actions[0].startswith("Step 1. Review Queue: approve or reject the 1 entry with strong "
                                           f"citations (proposal #{first.entry_proposal_ids[0]})")
     assert pkg.next_actions[-1].startswith(f"Step {len(pkg.next_actions)}. Then download this package again")
-    text = pack.export.saved.read_text(encoding="utf-8-sig")
-    for section in ("5. Open items", "6. Cash position (2026-03-01 to 2026-03-31, posted entries only)",
-                    "7. Suggested next actions"):
+    text = workbook_text(pack.export.saved)
+    for section in ("\nOpen items\n", "Cash position (2026-03-01 to 2026-03-31, posted entries only)",
+                    "Suggested next actions"):
         assert section in text
     assert "Interest earned 1.25 (entry drafted: #" in text
     pdf = pack.export_pdf.saved.read_bytes()
     assert pdf.startswith(b"%PDF") and pack.export_pdf.saved.suffix == ".pdf"
     events = [json.loads(r["details"]) for r in conn.execute(
         "SELECT details FROM audit_log WHERE action = 'month_end.pack_exported' ORDER BY seq")]
-    assert [e.get("format", "csv") for e in events] == ["csv", "pdf"]
+    assert [e.get("format", "csv") for e in events] == ["xlsx", "pdf"]
     assert events[1]["sha256"] and audit.verify_chain(conn).ok
 
 

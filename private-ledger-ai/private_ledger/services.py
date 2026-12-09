@@ -204,7 +204,7 @@ class Services:
             process_documents=lambda ids: self.process_documents(client_id, ids, progress=progress),
             process_statement=lambda d, a: self.process_statement(client_id, d, a, progress=progress),
             review_anomalies=lambda: self.review_anomalies(client_id, *(period or (None, None))),
-            export=(lambda res: preparation.export_csv(ws, res, self.actor, dl, audit.utc_now())) if exports else None,
+            export=(lambda res: preparation.export_workbook(ws, res, self.actor, dl, audit.utc_now())) if exports else None,
             export_pdf=(lambda res: preparation.export_pdf(ws, res, self.actor, dl, audit.utc_now()))
             if exports else None,
             actor=self.actor, should_stop=lambda: runctx.stop_requested(client_id), progress=progress,
@@ -214,7 +214,7 @@ class Services:
     def prepare_period_close(self, client_id: str, start: str, end: str, files: list | None = None,
                              account: str | None = None, assemble: bool = True, progress=None):
         """Prepare period close for ``start``..``end``: hands-off preparation for the range, a checklist
-        per month, reconciliation workpapers, the close package, one audited CSV and PDF. Only
+        per month, reconciliation workpapers, the close package, one audited Excel workbook and PDF. Only
         proposals and audited reports."""
         from private_ledger.reports import period_close as period_report
         from private_ledger.reports import reconciliation as recon_report
@@ -228,14 +228,14 @@ class Services:
                                                                 exports=False),
             checklist_notes=lambda cl: self.month_end_notes(client_id, cl),
             workpaper=lambda recon: recon_report.export_pdf(ws, recon, self.actor, dl),
-            export=lambda r: period_report.export_csv(ws, r, self.actor, dl, audit.utc_now()),
+            export=lambda r: period_report.export_workbook(ws, r, self.actor, dl, audit.utc_now()),
             export_pdf=lambda r: period_report.export_pdf(ws, r, self.actor, dl, audit.utc_now()),
             actor=self.actor, should_stop=lambda: runctx.stop_requested(client_id), progress=progress,
             reprocess=lambda d, a: self.process_statement(client_id, d, a, progress=progress))
 
     def prepare_month_end_pack(self, client_id: str, month: str, raise_checklist_notes: bool = True, progress=None):
         """Anomaly notes, checklist (and notes for items needing attention), unmatched lines, review
-        order, and one audited CSV. Only review notes are queued."""
+        order, and one audited Excel workbook and PDF. Only review notes are queued."""
         from private_ledger.reports import month_end as month_end_report
 
         ws = self.workspace(client_id)
@@ -243,7 +243,7 @@ class Services:
         return close_pack.prepare_pack(
             ws, month, review_anomalies=lambda f, t: self.review_anomalies(client_id, f, t),
             checklist_notes=(lambda cl: self.month_end_notes(client_id, cl)) if raise_checklist_notes else None,
-            export=lambda pack: month_end_report.export_pack(ws, pack, self.actor, dl, audit.utc_now()),
+            export=lambda pack: month_end_report.export_pack_workbook(ws, pack, self.actor, dl, audit.utc_now()),
             export_pdf=lambda pack: month_end_report.export_pack_pdf(ws, pack, self.actor, dl, audit.utc_now()),
             actor=self.actor, progress=progress)
 

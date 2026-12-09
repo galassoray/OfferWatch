@@ -18,7 +18,7 @@ One user-triggered run, composed only of existing propose-only pieces:
 5. **Close package** for the range (``reports.close_package``): open items, cash position from
    posted entries, suggested next actions, the suggested review order; plus the prepared entries
    dated outside the range (to check they belong to this period).
-6. **One audited CSV and one audited PDF** with all of the above.
+6. **One audited Excel workbook and one audited PDF** with all of the above.
 
 What it refuses to do:
 * approve, reject, post, record or undo a match, acknowledge a note, lock or unlock the period, or

@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from conftest import FakeChat, FakeEmbedder
+from conftest import FakeChat, FakeEmbedder, workbook_text
 from test_automation import RouterLLM, counts, forbid_writers, snapshot
 from private_ledger import practice
 from private_ledger.controls import review_queue
@@ -72,8 +72,8 @@ def test_one_click_twice_matches_what_was_approved_and_reaches_ready(practice_bo
     new = set(after["proposals"]) - set(before["proposals"])
     assert new == set(second.proposal_ids)
     assert all(review_queue.get_proposal(conn, p)["status"] == "pending" for p in new)
-    text = second.export.saved.read_text(encoding="utf-8-sig")
-    assert "processed again (entries approved since)" in text and "Close readiness," in text
+    text = workbook_text(second.export.saved)
+    assert "processed again (entries approved since)" in text and "Close readiness\n" in text
     monkeypatch.undo()
     review_queue.approve_batch(conn, [p["id"] for p in review_queue.list_proposals(conn)], "RG")
     r = level(ws)

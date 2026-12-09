@@ -94,3 +94,21 @@ def make_pdf(path: Path, pages: list[str]) -> Path:
     out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
     path.write_bytes(bytes(out))
     return path
+
+
+def workbook_text(path) -> str:
+    """An Excel export flattened for assertions: one line per row, its non-empty cells joined by commas,
+    each sheet introduced by '== <sheet name>'. Amounts read back as numbers (e.g. 1.25), dates as ISO."""
+    from datetime import date, datetime
+
+    from openpyxl import load_workbook
+    wb = load_workbook(path)
+    out = []
+    for ws in wb:
+        out.append(f"== {ws.title}")
+        for row in ws.iter_rows(values_only=True):
+            cells = [v.date().isoformat() if isinstance(v, datetime) else v.isoformat() if isinstance(v, date)
+                     else str(v) for v in row if v is not None and v != ""]
+            if cells:
+                out.append(",".join(cells))
+    return "\n".join(out)

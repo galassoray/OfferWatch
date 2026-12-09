@@ -10,7 +10,7 @@ Composes existing propose-only pieces, in this order:
    it never approves);
 6. the **close package** (``reports.close_package``): open items, the cash position from posted
    entries, and suggested next actions;
-7. one **CSV pack** and one **PDF** with all of the above, saved and audited like every export.
+7. one **Excel workbook** and one **PDF** with all of the above, saved and audited like every export.
 
 It cannot approve, post, match, lock the period or change anything: it receives the anomaly
 review, the note raiser and the exporter as functions, which only enqueue or save a report.
@@ -42,7 +42,7 @@ class PackResult:
     checklist_note_ids: list[int] = field(default_factory=list)
     unmatched: list[dict] = field(default_factory=list)
     priority: list[PriorityItem] = field(default_factory=list)
-    export: object = None                                 # reports.exports.SavedExport (CSV)
+    export: object = None                                 # reports.exports.SavedExport (Excel workbook)
     export_pdf: object = None                             # the same pack as a PDF
     package: object = None                                # reports.close_package.ClosePackage
     message: str = ""
@@ -64,7 +64,7 @@ def prepare_pack(ws: Workspace, month: str, *, review_anomalies: Callable, check
                  export: Callable | None, actor: str, progress: Callable[[float, str], None] | None = None,
                  export_pdf: Callable | None = None) -> PackResult:
     """``review_anomalies(date_from, date_to) -> AnomalyResult``; ``checklist_notes(checklist) -> ids``;
-    ``export(pack) -> SavedExport`` (CSV); ``export_pdf(pack) -> SavedExport``."""
+    ``export(pack) -> SavedExport`` (Excel); ``export_pdf(pack) -> SavedExport``."""
     from private_ledger.reports import close_package
 
     progress = progress or (lambda f, d: None)
