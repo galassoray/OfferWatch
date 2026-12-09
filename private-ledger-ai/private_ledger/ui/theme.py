@@ -487,6 +487,97 @@ svg.pla-logo-lg { width: 56px; height: 56px; flex: none; }
 @keyframes pla-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .pla-spinner { animation: none; } }
 .progress-text, .eta-bar { font-variant-numeric: tabular-nums; }
+
+/* ---------- wayfinding: grouped main tabs ----------
+   The main tabs keep their order and names; four light groups (Daily work, Review & reconcile, Close,
+   Controls) get a small label above their first tab and a thin divider. Gradio measures a hidden copy of
+   the tab buttons to decide which fit, so the copy gets the same extra width. The labels' alternative
+   text is empty, so a tab's accessible name stays its own label. */
+#pla-main > .tab-wrapper > .tab-container[role="tablist"] { padding-top: 17px; overflow: visible !important; }
+#pla-main > .tab-wrapper { overflow: visible !important; }
+#pla-main > .tab-wrapper > .tab-container > button[data-tab-id] { position: relative; overflow: visible !important; }
+#pla-main > .tab-wrapper > .tab-container > button[data-tab-id]::before {
+  position: absolute; top: -15px; left: 14px; font-size: 10.5px; font-weight: 650; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--pla-text-3); white-space: nowrap; pointer-events: none; }
+#pla-main > .tab-wrapper > .tab-container > button[data-tab-id="home"]::before { content: "Daily work"; content: "Daily work" / ""; }
+#pla-main > .tab-wrapper > .tab-container > button[data-tab-id="review"]::before { content: "Review & reconcile"; content: "Review & reconcile" / ""; }
+#pla-main > .tab-wrapper > .tab-container > button[data-tab-id="close"]::before { content: "Close"; content: "Close" / ""; }
+#pla-main > .tab-wrapper > .tab-container > button[data-tab-id="audit"]::before { content: "Controls"; content: "Controls" / ""; }
+#pla-main > .tab-wrapper > .tab-container > button[data-tab-id="review"],
+#pla-main > .tab-wrapper > .tab-container > button[data-tab-id="close"],
+#pla-main > .tab-wrapper > .tab-container > button[data-tab-id="audit"],
+#pla-main > .tab-wrapper > .tab-container.visually-hidden > button:nth-of-type(5),
+#pla-main > .tab-wrapper > .tab-container.visually-hidden > button:nth-of-type(7),
+#pla-main > .tab-wrapper > .tab-container.visually-hidden > button:nth-of-type(8) {
+  margin-left: 9px !important; border-left: 1px solid var(--pla-border) !important; border-radius: 0; }
+@media (max-width: 1180px) {
+  #pla-main > .tab-wrapper > .tab-container > button[data-tab-id]::before { left: 9px; font-size: 10px; }
+  #pla-main > .tab-wrapper > .tab-container > button[data-tab-id="review"],
+  #pla-main > .tab-wrapper > .tab-container > button[data-tab-id="close"],
+  #pla-main > .tab-wrapper > .tab-container > button[data-tab-id="audit"],
+  #pla-main > .tab-wrapper > .tab-container.visually-hidden > button:nth-of-type(5),
+  #pla-main > .tab-wrapper > .tab-container.visually-hidden > button:nth-of-type(7),
+  #pla-main > .tab-wrapper > .tab-container.visually-hidden > button:nth-of-type(8) { margin-left: 5px !important; }
+}
+
+/* ---------- wayfinding: the monthly workflow strip (You are here + Next) ---------- */
+.pla-flow, .pla-flow li, .pla-flow a, .pla-nextcard { text-align: left; }
+.pla-flow { border: 1px solid var(--pla-border); border-radius: 10px; background: var(--pla-surface); padding: 12px 8px 6px; margin: 2px 0 12px; }
+.pla-flow-title { font-size: 12px; font-weight: 650; letter-spacing: .05em; text-transform: uppercase; color: var(--pla-text-3); padding: 2px 8px 4px; }
+.pla-flow ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.pla-flow-step { flex: 1 1 0; min-width: 160px; position: relative; margin: 0 !important; }
+.pla-flow-step + .pla-flow-step::before { content: "›"; content: "›" / ""; position: absolute; left: -11px; top: 9px;
+  color: var(--pla-text-3); font-size: 18px; line-height: 1; }
+.pla-flow .pla-flow-step a { display: flex; gap: 9px; align-items: flex-start; padding: 6px 8px; border-radius: 8px;
+  color: var(--pla-text) !important; text-decoration: none !important; font-weight: 400; }
+.pla-flow .pla-flow-step a::after { content: none !important; }
+.pla-flow .pla-flow-step a:hover { background: var(--pla-surface-2); }
+.pla-flow-step .num { flex: none; width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center;
+  justify-content: center; font-size: 12px; font-weight: 700; border: 1.5px solid var(--pla-border-strong); color: var(--pla-text-2);
+  background: var(--pla-surface); margin-top: 1px; }
+.pla-flow-step.done .num { border-color: var(--pla-success); color: var(--pla-success); background: var(--pla-success-bg); }
+.pla-flow-step.attn .num { border-color: var(--pla-warning); color: var(--pla-warning); background: var(--pla-warning-bg); }
+.pla-flow-step .txt { display: flex; flex-direction: column; min-width: 0; }
+.pla-flow-step .lab { font-weight: 650; font-size: 13.5px; color: var(--pla-text); }
+.pla-flow-step .st { font-size: 12.5px; color: var(--pla-text-2); line-height: 1.3; }
+.pla-flow-step.attn .st { color: var(--pla-warning); font-weight: 550; }
+.pla-flow .pla-flow-step.here a { background: var(--pla-brand-soft); box-shadow: inset 0 0 0 1.5px var(--pla-brand); }
+.pla-flow-step .here-tag { position: absolute; top: -8px; right: 8px; padding: 1px 7px; border-radius: 999px; font-size: 9.5px;
+  font-weight: 700; letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; line-height: 1.45;
+  background: var(--pla-brand); color: var(--pla-brand-ink); }
+.pla-flow-next { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 6px 4px 2px; padding: 6px 4px 2px;
+  border-top: 1px dashed var(--pla-border); font-size: 13.5px; color: var(--pla-text); }
+.pla-flow-next .lbl { font-size: 11px; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; color: var(--pla-brand); }
+a.pla-go { font-weight: 650; text-decoration: none !important; white-space: nowrap; }
+a.pla-go::after { content: none !important; }
+a.pla-go:hover { text-decoration: underline !important; }
+.dark .pla-flow-next .lbl { color: var(--pla-link); }
+.dark .pla-flow-step .here-tag { background: var(--pla-link); color: var(--pla-bg); }
+.dark .pla-flow .pla-flow-step.here a { box-shadow: inset 0 0 0 1.5px var(--pla-link); }
+
+/* ---------- Home: next action, key figures that open where they are acted on, shortcuts ---------- */
+.pla-nextcard { border: 1px solid var(--pla-brand); background: var(--pla-brand-soft); border-radius: 10px; padding: 12px 16px; }
+.pla-nextcard .eb { font-size: 11px; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; color: var(--pla-brand); }
+.pla-nextcard .t { font-size: 17px; font-weight: 650; color: var(--pla-text); margin-top: 2px; }
+.pla-nextcard .d { font-size: 14px; color: var(--pla-text-2); margin-top: 2px; }
+.dark .pla-nextcard { border-color: var(--pla-link); } .dark .pla-nextcard .eb { color: var(--pla-link); }
+.pla-kpis.six { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.pla-kpis.six .pla-kpi .v { font-size: 21px; }
+@media (max-width: 1180px) { .pla-kpis.six { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+a.pla-kpi-link { display: block; text-align: left; text-decoration: none !important; color: var(--pla-text) !important; font-weight: 400;
+  transition: border-color .12s, box-shadow .12s; }
+a.pla-kpi-link::after { content: none !important; }
+a.pla-kpi-link:hover { border-color: var(--pla-link); box-shadow: 0 1px 4px rgba(0, 0, 0, .08); }
+a.pla-kpi-link .s::after { content: " →"; content: " →" / ""; color: var(--pla-link); }
+.pla-shortcuts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 12px; }
+.pla-shortcuts .lbl { font-size: 12px; font-weight: 650; letter-spacing: .05em; text-transform: uppercase; color: var(--pla-text-3); margin-right: 4px; }
+a.pla-chip { display: inline-block; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--pla-border-strong);
+  background: var(--pla-surface); color: var(--pla-text) !important; text-decoration: none !important; font-size: 13px; font-weight: 550; }
+a.pla-chip::after { content: none !important; }
+a.pla-chip:hover { border-color: var(--pla-link); color: var(--pla-link) !important; }
+.pla-flow a:focus-visible, a.pla-kpi-link:focus-visible, a.pla-chip:focus-visible, a.pla-go:focus-visible {
+  outline: 2px solid var(--pla-focus) !important; outline-offset: 2px; }
+.pla-flow-hint { font-size: 13.5px; color: var(--pla-text-2); margin: -4px 0 10px 4px; }
 """
 )
 

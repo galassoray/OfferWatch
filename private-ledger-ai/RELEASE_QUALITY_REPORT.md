@@ -181,6 +181,33 @@ bold totals and subtotals, frozen headers and widths, technical details at the b
 shorthand, formula safety); `tests/test_downloads.py` now delivers the `.xlsx` files; the package
 tests read workbooks through `conftest.workbook_text`.
 
+## 8. Navigation and wayfinding
+
+The tab model is kept (same nine tabs, names and order); wayfinding is added on top of it.
+
+- **Tab groups**: four small labels above the tab bar (Daily work, Review & reconcile, Close, Controls)
+  with thin dividers; pure CSS on the existing tabs, accessible names unchanged.
+- **Home as command center**: one next-action card with one button (routed through the existing `#nav:`
+  router, so it opens the exact filtered view), six clickable key figures (review, bank reconciliation,
+  documents, close readiness, period lock, audit trail), the monthly workflow with status per step,
+  **Go straight to** shortcuts, then Prepare the period (collapsed), What needs attention and Recent
+  activity.
+- **Workflow strip** on Documents, Journal Entries, Review Queue, Bank Reconciliation and Close & Review:
+  You are here, status per step, and a Next line with one link.
+- New `#nav:` screens: `screen:draft` (Journal Entries → Draft with AI) and `screen:bulk` (Bulk upload).
+- Read-only: `ui/queries.workflow`, `flow_next` and `primary_action` only read the books, the queue and
+  the latest close package. No business logic, agent or export changed.
+
+Moved entry point: **Prepare the period** on Home is now a collapsed section below the workflow strip
+(one click to open; Close & Review → Prepare period close is unchanged). Everything else is where it was.
+
+Tests: `tests/test_wayfinding.py` (workflow states through a practice close, every wayfinding target
+resolves to a real screen, the strip's markup and escaping, tab names/order and grouping CSS, the strips
+are wired and refreshed, a new client is sent to Documents first). Browser walkthrough: new user
+(practice client) and returning user, following only the Next pointers from Home through Review Queue,
+Bank Reconciliation and Close; every main tab and sub-tab reachable; light and dark; 1024 px and 1360 px;
+keyboard focus order: tabs, then the strip's steps and Next link, then the screen's own controls.
+
 ## Remaining limitations
 
 - The WebView2 download path has not been exercised on Windows in this environment (see Verification).

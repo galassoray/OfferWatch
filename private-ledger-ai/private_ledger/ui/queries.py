@@ -11,7 +11,7 @@ from private_ledger.controls.reconciliation import recorded_matches, pending_unm
 from private_ledger.controls.review_notes import note_context, validate_review_note
 from private_ledger.controls.validation import validate_journal_entry
 from private_ledger.ingest.pipeline import list_documents
-from private_ledger.ui.components import actor_label, describe_event, fmt_ts, money
+from private_ledger.ui.components import actor_label, describe_event, fmt_ts, money, plural
 from private_ledger.workspaces import Workspace
 
 STATUS_FILTERS = {"High priority": "pending", "Pending": "pending", "Approved": "approved", "Rejected": "rejected",
@@ -601,6 +601,11 @@ class Attention:
     links: list = field(default_factory=list)            # navigation target for each line (or None)
     run_id: str = ""
     period: tuple[str, str] = ("", "")
+    unmatched: int = 0                                   # statement lines not in the books (the period)
+    cash_issues: int = 0                                 # accounts to process again / with a difference
+    unreconciled: int = 0                                # accounts with postings but no statement reconciled
+    reconciled: int = 0                                  # accounts whose latest statement reconciles
+    recon_target: str = ""                               # where the latest reconciliation opens
 
 
 def attention(ws: Workspace) -> Attention:
@@ -643,12 +648,19 @@ def attention(ws: Workspace) -> Attention:
     finally:
         conn.close()
     latest = json.loads(row["details"]) if row else {}
+    run_details = latest
     # The period of the latest automated run, so Home always describes what that run prepared.
     period = latest.get("period") if isinstance(latest.get("period"), list) and len(latest["period"]) == 2 else None
     start, end = period or close_package.default_period(ws)
     a.period = (start, end)
     pkg = close_package.build_package(ws, start, end, items)
     a.readiness = pkg.readiness
+    a.unmatched, a.unreconciled = len(pkg.open_items.unmatched), len(pkg.open_items.unreconciled)
+    a.cash_issues = sum(1 for c in pkg.cash if c.stale or c.unexplained_cents)
+    a.reconciled = sum(1 for c in pkg.cash if c.statement_closing_cents is not None and not c.stale
+                       and not c.unexplained_cents)
+    latest = next((c for c in pkg.cash if c.document_id), None)
+    a.recon_target = nav.recon(latest.document_id, latest.account) if latest else nav.screen("recon")
     if pkg.open_items.unmatched:
         u = pkg.open_items.unmatched[0]
         add(f"{len(pkg.open_items.unmatched)} statement line(s) not in the books ({start} to {end})",
@@ -664,8 +676,229 @@ def attention(ws: Workspace) -> Attention:
     for g in pkg.coverage:
         add(g[0].upper() + g[1:], nav.screen("recon"))
     if row:
-        d = latest
+        d = run_details
         if d.get("batch_kind", row["target"].partition(":")[2]) == row["target"].partition(":")[2]:
             a.last_run = f"{fmt_ts(row['ts'])} · {(d.get('message') or '')[:300]}"
             a.run_id = str(d.get("batch_id") or "")
     return a
+
+
+# ------------------------------------------------------------------ where the client is in the monthly workflow
+FLOW = [("docs", "Documents"), ("journal", "Journal entries"), ("review", "Review Queue"),
+        ("recon", "Bank reconciliation"), ("close", "Close")]
+
+
+@dataclass
+class FlowStep:
+    key: str
+    number: int
+    label: str
+    target: str            # a navigation target (navigation.py)
+    status: str            # one short line: what is there now
+    state: str             # done | attn | todo
+
+
+@dataclass
+class Flow:
+    """Where a client stands in the monthly workflow Documents -> Journal entries -> Review Queue ->
+    Bank reconciliation -> Close, read from the books, the queue and the latest close package
+    (read-only; recomputed every time it is shown)."""
+    docs_total: int = 0
+    docs_waiting: int = 0
+    posted: int = 0
+    pending: int = 0
+    pending_entries: int = 0
+    pending_matches: int = 0
+    pending_notes: int = 0
+    high: int = 0
+    first_high: int | None = None
+    unmatched: int = 0
+    cash_issues: int = 0
+    unreconciled: int = 0
+    reconciled: int = 0
+    recon_target: str = "screen:recon"
+    readiness: object = None
+    period: tuple[str, str] = ("", "")
+    lock_date: str | None = None
+    audit_ok: bool = True
+    steps: list[FlowStep] = field(default_factory=list)
+
+    @property
+    def locked(self) -> bool:
+        """The whole period of the close package is inside the period lock."""
+        return bool(self.lock_date and self.period[1] and self.period[1] <= self.lock_date)
+
+
+def workflow(ws: Workspace, d: Dashboard | None = None, att: Attention | None = None) -> Flow:
+    from private_ledger import navigation as nav
+    d = d or dashboard(ws)
+    att = att or attention(ws)
+    f = Flow(docs_total=d.docs_total, docs_waiting=d.docs_waiting, posted=d.posted_entries, pending=d.pending,
+             high=att.high, first_high=att.first_high, unmatched=att.unmatched, cash_issues=att.cash_issues,
+             unreconciled=att.unreconciled, reconciled=att.reconciled,
+             recon_target=att.recon_target or nav.screen("recon"), readiness=att.readiness, period=att.period,
+             lock_date=d.lock_date, audit_ok=d.audit_ok)
+    conn = ws.connect()
+    try:
+        for r in conn.execute("SELECT kind, COUNT(*) n FROM proposals WHERE status = 'pending' GROUP BY kind"):
+            if r["kind"] in BANK_KINDS:
+                f.pending_matches += r["n"]
+            elif r["kind"] == "review_note":
+                f.pending_notes += r["n"]
+            else:
+                f.pending_entries += r["n"]
+    finally:
+        conn.close()
+
+    def step(key, status, state, target):
+        n, label = next((i, lab) for i, (k, lab) in enumerate(FLOW, 1) if k == key)
+        f.steps.append(FlowStep(key, n, label, target, status, state))
+
+    if not f.docs_total:
+        step("docs", "Nothing uploaded yet", "todo", nav.screen("docs"))
+    elif f.docs_waiting:
+        step("docs", f"{f.docs_waiting} not searchable yet", "attn", nav.screen("docs"))
+    else:
+        step("docs", plural(f.docs_total, "document"), "done", nav.screen("docs"))
+    if f.pending_entries:
+        step("journal", f"{plural(f.pending_entries, 'entry', 'entries')} drafted, to review", "attn",
+             nav.queue("entries"))
+    else:
+        step("journal", f"{f.posted} posted" if f.posted else "None posted yet", "done" if f.posted else "todo",
+             nav.screen("journal"))
+    if f.pending:
+        step("review", f"{f.pending} waiting" + (f", {f.high} high priority" if f.high else ""), "attn",
+             nav.queue("high") if f.high else nav.queue("pending"))
+    else:
+        step("review", "Nothing waiting", "done", nav.queue("pending"))
+    if f.unmatched or f.cash_issues:
+        text = (f"{plural(f.unmatched, 'statement line')} not in the books" if f.unmatched
+                else "Process the statement again")
+        step("recon", text, "attn", f.recon_target)
+    elif f.pending_matches:
+        step("recon", f"{plural(f.pending_matches, 'match', 'matches')} to approve", "attn", nav.queue("matches"))
+    elif f.reconciled and not f.unreconciled:
+        step("recon", "Reconciled", "done", f.recon_target)
+    elif f.unreconciled:
+        step("recon", f"{plural(f.unreconciled, 'account')} not reconciled", "todo", nav.screen("recon"))
+    else:
+        step("recon", "No statement reconciled yet", "todo", nav.screen("recon"))
+    if f.locked:
+        step("close", f"Locked through {f.lock_date}", "done", nav.screen("lock"))
+    elif f.readiness is not None:
+        r = f.readiness
+        step("close", r.label, {"ready": "done", "review": "todo"}.get(r.level, "attn"), nav.screen("period-close"))
+    else:
+        step("close", "Not prepared yet", "todo", nav.screen("period-close"))
+    return f
+
+
+def flow_next(f: Flow, current: str) -> tuple[str, str, str] | None:
+    """What typically comes next from screen ``current`` (a FLOW key): (sentence, target, link text), or
+    None when there is nothing to suggest."""
+    from private_ledger import navigation as nav
+    close_link = (nav.screen("lock"), "Open Period lock") if f.readiness is not None and \
+        f.readiness.level == "ready" and not f.locked else (nav.screen("period-close"), "Open Prepare period close")
+    if current in ("review", "recon", "journal") and not f.docs_total and not f.posted and not f.pending:
+        return ("Nothing to work on yet: start by uploading this client's documents and bank statements.",
+                nav.screen("docs"), "Open Documents")
+    if current == "docs":
+        if not f.docs_total:
+            return ("Upload the period's documents and bank statements below. Then draft entries from them: "
+                    "Journal Entries → Draft with AI, or process several at once below.", nav.screen("draft"),
+                    "Open Draft with AI")
+        if f.pending_entries:
+            return (f"{plural(f.pending_entries, 'drafted entry', 'drafted entries')} from documents "
+                    "wait in the Review Queue.", nav.queue("entries"), "Review drafted entries")
+        return ("Draft entries from these documents (Journal Entries → Draft with AI) or process a bank "
+                "statement on Bank Reconciliation.", nav.screen("draft"), "Open Draft with AI")
+    if current == "journal":
+        if f.pending_entries:
+            return (f"Entries you draft or upload wait in the Review Queue: "
+                    f"{plural(f.pending_entries, 'entry', 'entries')} waiting now.", nav.queue("entries"),
+                    "Review entries")
+        return ("Once entries are posted, reconcile the bank statement against them.", f.recon_target,
+                "Open Bank Reconciliation")
+    if current == "review":
+        if f.pending and f.high:
+            return (f"Start with the {plural(f.high, 'high-priority item')}. After approving entries, process the "
+                    "bank statement again so they get matched.", nav.queue("high"), "Show high priority first")
+        if f.pending:
+            return ("After approving entries, process the bank statement again so they get matched.",
+                    f.recon_target, "Open Bank Reconciliation")
+        if f.unmatched or f.cash_issues or not f.reconciled:
+            return ("Queue is clear. Next: bring the bank reconciliation up to date.", f.recon_target,
+                    "Open Bank Reconciliation")
+        return ("Queue is clear and the bank is reconciled. Next: the close.", *close_link)
+    if current == "recon":
+        if f.pending_matches:
+            return (f"Approve or reject the {plural(f.pending_matches, 'proposed match', 'proposed matches')} in the "
+                    "Review Queue; nothing is matched until you do.", nav.queue("matches"), "Review proposed matches")
+        if f.pending_entries:
+            return (f"{plural(f.pending_entries, 'drafted entry', 'drafted entries')} wait in the Review Queue. "
+                    + ("Approve them, then process the statement again to match them." if f.reconciled or
+                       f.unmatched or f.cash_issues else
+                       "Approve them first: matching only sees posted entries."), nav.queue("entries"),
+                    "Review drafted entries")
+        if f.unmatched or f.cash_issues:
+            return ("Explain the open statement lines (Process end to end drafts entries for lines missing from "
+                    "the books), then approve the drafts in the Review Queue.", nav.queue("pending"),
+                    "Open Review Queue")
+        if f.reconciled:
+            return ("The bank is reconciled. Next: prepare the close.", *close_link)
+        return ("Choose a bank statement and a cash account above, then click Run matching.", "", "")
+    if current == "close":
+        if f.pending:
+            return (f"{plural(f.pending, 'item')} still wait in the Review Queue"
+                    + (f", {f.high} of them high priority" if f.high else "") + ".",
+                    nav.queue("high") if f.high else nav.queue("pending"), "Open Review Queue")
+        if f.readiness is not None and f.readiness.level == "ready" and not f.locked:
+            return ("Everything is decided. When you are satisfied, lock the period yourself.", nav.screen("lock"),
+                    "Open Period lock")
+        if f.locked:
+            return (f"The books are locked through {f.lock_date}.", nav.screen("trial-balance"),
+                    "Open Trial balance")
+        return None
+    return None
+
+
+def primary_action(d: Dashboard, f: Flow) -> tuple[str, str, str, str]:
+    """Home: the one most useful next action (title, why, button label, target). The target is a
+    navigation target, or "review_high" / "review" (open the first item of the queue)."""
+    from private_ledger import navigation as nav
+    if not d.audit_ok:
+        return ("Investigate the audit trail first", "Its verification failed; restore from a backup if needed.",
+                "Open Audit trail", nav.screen("audit"))
+    if not d.docs_total:
+        return ("Upload this client's documents", "Bank statements, invoices and exports make drafting and "
+                "reconciliation possible.", "Upload documents", nav.screen("docs"))
+    if f.high:
+        return (f"Review {plural(f.high, 'high-priority item')} first",
+                f"Out of {f.pending} waiting: items that would fail their checks, high-severity findings, "
+                "corrections, entries holding up a reconciliation and large amounts. They open in the suggested "
+                "order.", f"Review {plural(f.high, 'high-priority item')}", "review_high")
+    if f.pending:
+        return (f"{plural(f.pending, 'item')} waiting for your review",
+                "Nothing reaches the ledger until a named reviewer approves it.", "Open Review Queue", "review")
+    if d.docs_waiting:
+        return ("Some documents are not searchable yet", "Start Ollama, then retry indexing on the Documents tab.",
+                "Open Documents", nav.screen("docs"))
+    if not d.posted_entries:
+        return ("Record the first journal entry", "Use the voucher form, the AI drafter, or a bulk upload.",
+                "Enter an entry", nav.screen("voucher"))
+    if f.unmatched or f.cash_issues:
+        return ("Bring the bank reconciliation up to date",
+                (f"{plural(f.unmatched, 'statement line')} {'is' if f.unmatched == 1 else 'are'} not in the books."
+                 if f.unmatched else "Entries were posted after the statement was processed: process it again."),
+                "Open the reconciliation", f.recon_target)
+    if not f.reconciled:
+        return ("Reconcile the bank account", "Match a statement against posted cash entries, or process it end to "
+                "end.", "Open Bank Reconciliation", nav.screen("recon"))
+    if f.readiness is not None and f.readiness.level == "ready" and not f.locked:
+        return ("Ready to close", f"Everything for {f.period[0]} to {f.period[1]} is decided and reconciled. Lock "
+                "the period when you are satisfied.", "Open Period lock", nav.screen("lock"))
+    if f.locked:
+        return (f"Books locked through {f.lock_date}", "Prepare the next period when its documents arrive.",
+                "Open Prepare period close", nav.screen("period-close"))
+    return ("Prepare the period close", "Checklists, workpapers, the cash position and a close readiness status in "
+            "one run; nothing is approved for you.", "Open Prepare period close", nav.screen("period-close"))

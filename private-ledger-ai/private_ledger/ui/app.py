@@ -10,6 +10,7 @@ review queue, the period-lock control or the agents' submit functions.
 from __future__ import annotations
 
 import json
+import logging
 import time
 import os
 import re
@@ -40,6 +41,8 @@ from private_ledger.ui import queries as q
 from private_ledger.ui.review_view import proposal_summary_md
 from private_ledger.ui.theme import CSS, HEAD_JS, TOGGLE_JS, build_theme
 from private_ledger.workspaces import WorkspaceError
+
+log = logging.getLogger(__name__)
 
 MATCH_HEADERS = ["Proposal #", "Statement date", "Description", "Amount", "Matched to journal entry"]
 MAX_FILES_PER_UPLOAD = 20
@@ -121,56 +124,100 @@ def build_app(services: Services) -> gr.Blocks:
         return f" Recorded in the audit trail as event #{seq}." if seq else ""
 
     # ================================================================ home
+    HOME_HINT = ('<div class="pla-flow-hint">The usual month runs left to right. <b>Prepare the period</b> (below) '
+                 "does the preparation for steps 1 to 4 for a whole period in one run: entries, bank matches, review "
+                 "notes, workpapers and the close package. You still decide every item in the Review Queue.</div>")
+
+    # The practice path's own next click (q.practice_step), so the button always matches the card.
+    PRACTICE_BUTTON = {1: ("Open Review Queue", "review"), 2: ("Open Bank Reconciliation", "screen:recon"),
+                       3: ("Open Review Queue", "review"), 4: ("Open Bank Reconciliation", "screen:recon"),
+                       5: ("Open Trial balance", "screen:trial-balance")}
+
+    def shortcuts(f) -> str:
+        links = ([("High-priority items", navigation.queue("high"))] if f.high else []) + [
+            ("Everything waiting for review", navigation.queue("pending")),
+            ("Latest reconciliation", f.recon_target),
+            ("Prepare period close", navigation.screen("period-close")),
+            ("Month-end checklist", navigation.screen("checklist")),
+            ("Posted journal", navigation.screen("journal")),
+            ("Trial balance", navigation.screen("trial-balance")),
+            ("Audit trail", navigation.screen("audit"))]
+        return ui.shortcuts_html(links)
+
+    def home_cards(d, f) -> str:
+        r = f.readiness
+        period = f"{f.period[0]} to {f.period[1]}" if f.period[0] else "no period yet"
+        if f.unmatched or f.cash_issues:
+            recon = (f"{f.unmatched} open" if f.unmatched else "Out of date",
+                     "statement lines not in the books" if f.unmatched else "process the statement again", "attn")
+        elif f.pending_matches:
+            recon = (f"{f.pending_matches} to approve", "proposed matches in the Review Queue", "attn")
+        elif f.reconciled:
+            recon = ("Reconciled", period, "good")
+        else:
+            recon = ("Not run", "no statement reconciled yet", "")
+        detail = " · ".join(x for x in [f"{f.high} high priority" if f.high else "",
+                                         ui.plural(f.pending_entries, "entry", "entries") if f.pending_entries else "",
+                                         ui.plural(f.pending_matches, "match", "matches") if f.pending_matches else "",
+                                         ui.plural(f.pending_notes, "note") if f.pending_notes else ""] if x)
+        cards = [
+            ui.kpi("Waiting for review", str(d.pending), detail or "nothing waiting", "attn" if d.pending else "good",
+                   navigation.queue("high") if f.high else navigation.queue("pending"),
+                   "Open the Review Queue"),
+            ui.kpi("Bank reconciliation", recon[0], recon[1], recon[2], f.recon_target,
+                   "Open the latest reconciliation"),
+            ui.kpi("Documents", str(d.docs_total),
+                   f"{d.docs_waiting} not searchable yet" if d.docs_waiting else
+                   ("all searchable" if d.docs_total else "none uploaded"), "attn" if d.docs_waiting else "",
+                   navigation.screen("docs"), "Open Documents"),
+            ui.kpi("Close readiness", r.label.split(" (")[0] if r is not None and not f.locked else
+                   ("Locked" if f.locked else "Not prepared"),
+                   (f"{r.label.split(' (', 1)[1].rstrip(')')} · " if r is not None and " (" in r.label and
+                    not f.locked else "") + period,
+                   "good" if (f.locked or (r is not None and r.level == "ready")) else
+                   ("attn" if r is not None and r.level in ("blocked", "needs_documents") else ""),
+                   navigation.screen("period-close"), "Open Prepare period close"),
+            ui.kpi("Period lock", "Locked" if d.lock_date else "Open",
+                   f"through {d.lock_date}" if d.lock_date else "no lock set", "",
+                   navigation.screen("lock"), "Open Period lock"),
+            ui.kpi("Audit trail", "Verified" if d.audit_ok else "BROKEN",
+                   f"{d.audit_events} events, hash chain intact" if d.audit_ok else d.audit_problem,
+                   "good" if d.audit_ok else "bad", navigation.screen("audit"), "Open the audit trail"),
+        ]
+        return ui.kpi_grid(cards).replace('class="pla-kpis"', 'class="pla-kpis six"', 1)
+
     @guarded("loading the overview")
     def home(cid):
-        """Returns: title, kpis, next html, next button, next target, activity, welcome col, dash col."""
+        """Returns: title, kpis, next html, next button, next target, activity, welcome col, dash col, flow."""
         if not cid:
             has_clients = bool(client_choices())
             title = ui.page_title("Welcome to Private Ledger AI",
                                   "Private, local bookkeeping assistance. AI proposes; you approve.")
             choose = ui.empty_state("Choose a client to begin",
                                     "Pick a client in the Client workspace list above to see its overview.",
-                                    "Or click + New client to add another.") if has_clients else ""
+                                    "Next: open the Client workspace list at the top and choose a client, or click "
+                                    "+ New client.") if has_clients else ""
             return (title, choose, "", gr.Button(visible=False), "home", "",
-                    gr.Column(visible=not has_clients), gr.Column(visible=has_clients))
-        d = q.dashboard(ws_of(cid))
+                    gr.Column(visible=not has_clients), gr.Column(visible=has_clients), "")
+        ws = ws_of(cid)
+        d = q.dashboard(ws)
         if d.audit_ok:   # also compare with the independent checkpoints (see controls.checkpoints)
-            conn = ws_of(cid).connect()
+            conn = ws.connect()
             try:
                 cps = checkpoints.check(conn, services.workspaces.checkpoints(cid))
             finally:
                 conn.close()
             if not cps.ok:
                 d.audit_ok, d.audit_problem = False, "history rewritten: " + cps.problems[0]
-        last = d.last_activity
-        cards = [
-            ui.kpi("Waiting for review", str(d.pending),
-                   f"{ui.plural(d.pending_journal, 'journal entry', 'journal entries')} · "
-                   f"{ui.plural(d.pending_matches, 'bank match', 'bank matches')}", "attn" if d.pending else ""),
-            ui.kpi("Searchable documents", str(d.docs_indexed),
-                   f"{d.docs_waiting} waiting for the AI" if d.docs_waiting else f"of {d.docs_total} uploaded"),
-            ui.kpi("Period lock", "Locked" if d.lock_date else "Open",
-                   f"through {d.lock_date}" if d.lock_date else "no lock set"),
-            ui.kpi("Audit trail", "Verified" if d.audit_ok else "BROKEN",
-                   f"{d.audit_events} events, hash chain intact" if d.audit_ok else d.audit_problem,
-                   "good" if d.audit_ok else "bad"),
-            ui.kpi("Last activity", ui.fmt_ts(last[0])[:10] if last else "—",
-                   f"{ui.fmt_ts(last[0])[11:]} · {ui.actor_label(last[1])}" if last else "nothing yet"),
-        ]
-        nxt = q.next_step(d)
-        att = q.attention(ws_of(cid))
-        if d.pending and att.high and d.audit_ok:
-            nxt = (f"{ui.plural(att.high, 'high-priority item')} to review first",
-                   f"Out of {d.pending} waiting: items that would fail their checks, high-severity findings, "
-                   "corrections, entries needing care, entries holding up a reconciliation and large amounts. "
-                   "They open in the suggested order.", f"Review {ui.plural(att.high, 'high-priority item')}",
-                   "review_high")
-        next_html = ui.banner("warning" if d.pending else "info", nxt[0], nxt[1])
-        if not d.audit_ok:
-            next_html = ui.banner("danger", "The audit trail failed verification",
-                                  f"{d.audit_problem}. Stop and investigate before approving anything.")
-        if d.practice:
-            step, what, click = q.practice_step(ws_of(cid))
+        att = q.attention(ws)
+        f = q.workflow(ws, d, att)
+        title_, why, label, target = q.primary_action(d, f)
+        eyebrow = ""
+        path = ""
+        if d.practice and d.audit_ok:
+            step, what, click = q.practice_step(ws)
+            eyebrow, title_, why = f"Practice client · step {step} of 5", what, f"Next click: {click}"
+            label, target = PRACTICE_BUTTON.get(step, (label, target))
             path = ui.tip("The whole practice path (5 steps)",
                           "1. Approve the 7 sample journal entries in the Review Queue (nothing is posted until you "
                           "do). 2. On Bank Reconciliation, process practice_bank_statement.csv against 1000 - "
@@ -178,17 +225,44 @@ def build_app(services: Services) -> gr.Blocks:
                           "and the interest line (if the local AI is running it also drafts an entry for it). "
                           "3. Approve those proposals. 4. Process the statement again: if the AI drafted an entry in "
                           "step 2, this run matches it (approve that match and process once more); the statement now "
-                          "reconciles; download the PDF workpaper. 5. Look at the trial balance and export a backup. Everything you do is "
-                          "recorded in the audit trail. This client holds sample data only and is separate from your "
-                          "real clients.")
-            next_html = (ui.banner("success" if step == 5 else "info",
-                                   f"Try this first (step {step} of 5): {what}", f"Next click: {click}") + path
-                         + next_html)
-        title = ui.page_title(d.client_name, "Overview of this client workspace")
-        return (title, ui.kpi_grid(cards), next_html, gr.Button(value=nxt[2], visible=True), nxt[3],
-                ui.attention_card(att.high, att.lines, att.last_run, att.readiness, att.period, att.links, att.run_id)
+                          "reconciles; download the PDF workpaper. 5. Look at the trial balance and export a backup. "
+                          "Everything you do is recorded in the audit trail. This client holds sample data only and "
+                          "is separate from your real clients.")
+        next_html = ui.next_action_html(title_, why, eyebrow) + path
+        if not d.audit_ok:
+            next_html = ui.banner("danger", "The audit trail failed verification",
+                                  f"{d.audit_problem}. Stop and investigate before approving anything.")
+        flow = (ui.workflow_html(f.steps, None, None, "This client's monthly workflow") + HOME_HINT + shortcuts(f))
+        page = ui.page_title(d.client_name, "Where this client stands, and the next thing to do")
+        return (page, home_cards(d, f), next_html, gr.Button(value=label, visible=True), target,
+                ui.attention_card(att.high, att.lines, att.last_run, att.readiness, att.period, att.links,
+                                  att.run_id)
                 + ui.section("Recent activity") + ui.activity_list(d.recent), gr.Column(visible=False),
-                gr.Column(visible=True))
+                gr.Column(visible=True), flow)
+
+    FLOW_KEYS = ("docs", "journal", "review", "recon", "close")
+
+    def flow_strip(cid, key: str) -> str:
+        """The workflow strip at the top of a workflow screen: where the client stands, You are here, Next."""
+        if not cid:
+            return ""
+        try:
+            f = q.workflow(ws_of(cid))
+        except Exception:                      # wayfinding must never break the screen it sits on
+            log.exception("workflow strip")
+            return ""
+        return ui.workflow_html(f.steps, key, q.flow_next(f, key))
+
+    def flow_all(cid):
+        """All five strips at once (client switch): one reading of the books for all of them."""
+        if not cid:
+            return ("",) * len(FLOW_KEYS)
+        try:
+            f = q.workflow(ws_of(cid))
+        except Exception:
+            log.exception("workflow strip")
+            return ("",) * len(FLOW_KEYS)
+        return tuple(ui.workflow_html(f.steps, k, q.flow_next(f, k)) for k in FLOW_KEYS)
 
     @guarded("creating the client")
     def create_client(name):
@@ -2056,13 +2130,14 @@ def build_app(services: Services) -> gr.Blocks:
                             read_btn = gr.Button("Read the one-page summary", variant="secondary")
                     first_msg = H()
                 with gr.Column(visible=False) as dash_col:
-                    home_kpis = H()
-                    with gr.Row(elem_classes="pla-nextrow"):
+                    with gr.Row(elem_classes="pla-nextrow", equal_height=True):
                         next_html = H()
                         next_btn = gr.Button("Next step", variant="primary", visible=False, scale=0, min_width=280)
                     next_target = gr.State("home")
-                    activity = H()
-                    with gr.Accordion("Prepare the period (one click)", open=True) as hands_acc:
+                    home_kpis = H()
+                    home_flow = H()
+                    with gr.Accordion("Prepare the period: steps 1 to 4 for a whole period, in one run",
+                                      open=False, elem_id="pla-prepare") as hands_acc:
                         H('<div class="pla-help">Choose the period, drop its documents and bank statements (or use '
                           "what is already uploaded), and click <b>Prepare the period</b>. You get the fullest package "
                           "that can be prepared safely: entries (one entry for related documents such as an invoice "
@@ -2113,12 +2188,14 @@ def build_app(services: Services) -> gr.Blocks:
                         hands_wp = gr.File(label="Reconciliation workpapers (PDF)", file_count="multiple",
                                            interactive=False, visible=False)
                         hands_wp_saved = H()
+                    activity = H()
                     H(LINKS_TIP)
 
             # ---------------------------------------------------------------- Documents
             with gr.Tab("Documents", id="docs") as docs_tab:
                 docs_gate = H(NO_CLIENT)
                 with gr.Column(visible=False) as docs_body:
+                    flow_docs = H(elem_classes="pla-flowbox")
                     H(ui.page_title("Documents", "Statements, invoices and exports for this client. Originals "
                                           "are kept read-only and fingerprinted; text is indexed on this computer."))
                     files = gr.File(label="Drop files here, or click to choose (" + ", ".join(sorted(SUPPORTED)) + ")",
@@ -2217,6 +2294,7 @@ def build_app(services: Services) -> gr.Blocks:
             with gr.Tab("Journal Entries", id="journal") as journal_tab:
                 je_gate = H(NO_CLIENT)
                 with gr.Column(visible=False) as je_body:
+                    flow_journal = H(elem_classes="pla-flowbox")
                     H(ui.page_title("Journal Entries", "Every entry becomes a proposal in the Review Queue. "
                                           "Nothing is posted until a named reviewer approves it."))
                     je_lock = H()
@@ -2374,6 +2452,7 @@ def build_app(services: Services) -> gr.Blocks:
             with gr.Tab("Review Queue", id="review") as review_tab:
                 rq_gate = H(NO_CLIENT)
                 with gr.Column(visible=False) as rq_body:
+                    flow_review = H(elem_classes="pla-flowbox")
                     H(ui.page_title("Review Queue", "The only way anything reaches the ledger. Each decision "
                                           "is recorded with the reviewer's name; approvals are re-validated."))
                     rq_lock = H()
@@ -2433,6 +2512,7 @@ def build_app(services: Services) -> gr.Blocks:
             with gr.Tab("Bank Reconciliation", id="recon") as recon_tab:
                 rc_gate = H(NO_CLIENT)
                 with gr.Column(visible=False) as rc_body:
+                    flow_recon = H(elem_classes="pla-flowbox")
                     H(ui.page_title(
                         "Bank Reconciliation",
                         "Compares a bank statement with posted cash entries (exact amount and direction, within "
@@ -2528,6 +2608,7 @@ def build_app(services: Services) -> gr.Blocks:
             with gr.Tab("Close & Review", id="close") as close_tab:
                 cl_gate = H(NO_CLIENT)
                 with gr.Column(visible=False) as cl_body:
+                    flow_close = H(elem_classes="pla-flowbox")
                     H(ui.page_title("Close & Review", "The period close, the month-end checklist and an automatic review of the books. "
                                     "These agents only list items or raise review notes in the Review Queue; nothing "
                                     "in the books changes until a named reviewer acts."))
@@ -2909,7 +2990,8 @@ def build_app(services: Services) -> gr.Blocks:
         first_name.submit(create_client, [first_name], [client, first_name, first_msg, new_client_row])
 
         refresh_queue = lambda c, st, k: queue_view(c, st, k)  # noqa: E731
-        home_outputs = [home_title, home_kpis, next_html, next_btn, next_target, activity, welcome_col, dash_col]
+        home_outputs = [home_title, home_kpis, next_html, next_btn, next_target, activity, welcome_col, dash_col,
+                        home_flow]
         gate_outputs = [docs_gate, ask_gate, je_gate, rq_gate, rc_gate, au_gate, cl_gate,
                         docs_body, ask_body, je_body, rq_body, rc_body, au_body, cl_body]
         queue_outputs = [workload, queue_table, queue_empty, review_tab, batch_select, batch_acc, batch_run]
@@ -2971,16 +3053,21 @@ def build_app(services: Services) -> gr.Blocks:
         tb_outputs = [tb_status, tb_table, tb_dl, tb_msg]
         switch.then(tb_view, [client, tb_from, tb_to], tb_outputs)
         def go_next(cid, target):
+            """Home's primary button: the high-priority queue or the queue with its first item open, or any
+            navigation target (handed to the one router, like every "#nav:" link)."""
             if target == "review_high" and cid:
                 high = [p for p in q.priority_items(ws_of(cid)) if p.high]
                 return (gr.Tabs(selected="review"), "High priority", "All types",
-                        high[0].proposal_id if high else gr.skip())
-            if target != "review" or not cid:
-                return gr.Tabs(selected=target), gr.skip(), gr.skip(), gr.skip()
-            pending = q.queue_rows(ws_of(cid), "Pending", "All types")
-            return gr.Tabs(selected="review"), "Pending", "All types", (pending[0][0] if pending else gr.skip())
+                        high[0].proposal_id if high else gr.skip(), gr.skip())
+            if target == "review" and cid:
+                pending = q.queue_rows(ws_of(cid), "Pending", "All types")
+                return (gr.Tabs(selected="review"), "Pending", "All types",
+                        (pending[0][0] if pending else gr.skip()), gr.skip())
+            if ":" in str(target):
+                return gr.skip(), gr.skip(), gr.skip(), gr.skip(), f"{target}|{time.time()}"
+            return gr.Tabs(selected=target), gr.skip(), gr.skip(), gr.skip(), gr.skip()
 
-        next_btn.click(go_next, [client, next_target], [tabs, status_filter, kind_filter, pid])
+        next_btn.click(go_next, [client, next_target], [tabs, status_filter, kind_filter, pid, nav_bus])
         home_tab.select(home, [client], home_outputs)
 
         # documents
@@ -3085,7 +3172,8 @@ def build_app(services: Services) -> gr.Blocks:
                 load_proposal, [client, pid], [summary, detail_json, decision_col]).then(
                 refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(
                 lambda: "", None, [note]).then(
-                next_pending, [client, pid, decision_msg, auto_next, status_filter], [pid])
+                next_pending, [client, pid, decision_msg, auto_next, status_filter], [pid]).then(
+                lambda c: flow_strip(c, "review"), [client], [flow_review])
         def select_all_shown(c, k):
             if not c:
                 return []
@@ -3098,7 +3186,7 @@ def build_app(services: Services) -> gr.Blocks:
         batch_approve_btn.click(approve_selected, [client, batch_select, reviewer, batch_note], [batch_msg]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(
             load_proposal, [client, pid], [summary, detail_json, decision_col]).then(
-            lambda: "", None, [batch_note])
+            lambda: "", None, [batch_note]).then(lambda c: flow_strip(c, "review"), [client], [flow_review])
 
         # posted journal
         pj_inputs = [client, pj_search, pj_from, pj_to, pj_account]
@@ -3131,9 +3219,11 @@ def build_app(services: Services) -> gr.Blocks:
             lambda c: q.match_rows(ws_of(c)) if c else [], [client], [rm_table]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)
         recon_all_btn.click(process_recon, [client, recon_doc, recon_acct], recon_clear).then(
-            refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs)
+            refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs).then(
+            lambda c: flow_strip(c, "recon"), [client], [flow_recon])
         recon_btn.click(run_recon, [client, recon_doc, recon_acct], recon_clear).then(
-            refresh_queue, [client, status_filter, kind_filter], queue_outputs)
+            refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(
+            lambda c: flow_strip(c, "recon"), [client], [flow_recon])
         e_table.select(pick_exception, [exc_state], [picked_exc, exc_panel]).then(
             exception_actions, [client, picked_exc, acct_state], [exc_draft_btn, exc_sketch_btn, exc_act_msg])
         exc_draft_btn.click(lambda c, e, a, pr=gr.Progress(): exception_act(c, e, a, "draft_line", pr),
@@ -3238,6 +3328,15 @@ def build_app(services: Services) -> gr.Blocks:
                        recon_doc, recon_acct, agent_filter, nav_msg, *recon_clear]
         nav_outputs += [nav_ts, inv_req]
         assert len(nav_outputs) == N_NAV + 17
+        # wayfinding: the workflow strip at the top of each workflow screen (where the client stands, You are
+        # here, what comes next), refreshed on a client switch and whenever its screen is opened
+        flow_boxes = {"docs": flow_docs, "journal": flow_journal, "review": flow_review, "recon": flow_recon,
+                      "close": flow_close}
+        switch.then(flow_all, [client], [flow_boxes[k] for k in FLOW_KEYS])
+        for key, tab_ in (("docs", docs_tab), ("journal", journal_tab), ("review", review_tab),
+                          ("recon", recon_tab), ("close", close_tab)):
+            tab_.select(lambda c, k=key: flow_strip(c, k), [client], [flow_boxes[key]])
+
         nav_bus.change(navigate, [client, nav_bus, reviewer], nav_outputs).then(
             investigation_from_link, [client, inv_req], inv_link_outputs).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs)

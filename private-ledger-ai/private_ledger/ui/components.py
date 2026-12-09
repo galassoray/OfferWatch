@@ -204,9 +204,14 @@ ICON_SVG = _icon_svg()
 
 
 # ------------------------------------------------------------------ dashboard
-def kpi(label: str, value: str, sub: str = "", tone: str = "") -> str:
-    return (f'<div class="pla-kpi {tone}"><div class="k">{esc(label)}</div><div class="v">{esc(value)}</div>'
-            f'<div class="s">{esc(sub)}</div></div>')
+def kpi(label: str, value: str, sub: str = "", tone: str = "", target: str = "", title: str = "") -> str:
+    """A key figure. With ``target`` (a navigation target) the whole card is a link to where it is acted on."""
+    body = (f'<div class="k">{esc(label)}</div><div class="v">{esc(value)}</div><div class="s">{esc(sub)}</div>')
+    if target:
+        from private_ledger.navigation import href
+        t = f' title="{esc(title)}"' if title else ""
+        return f'<a class="pla-kpi pla-kpi-link {tone}" href="{href(target)}"{t}>{body}</a>'
+    return f'<div class="pla-kpi {tone}">{body}</div>'
 
 
 def kpi_grid(cards: list[str]) -> str:
@@ -653,3 +658,45 @@ def saved_html(title: str, path, token: str) -> str:
             f'folder</span><div class="body"><code class="pla-path">{esc(path)}</code><div class="pla-fileacts">'
             + nav.a(f"file:open:{token}", "Open") + " " + nav.a(f"file:show:{token}", "Show in folder")
             + "</div></div></div>")
+
+
+# ------------------------------------------------------------------ wayfinding: the monthly workflow
+STATE_WORD = {"done": "done", "attn": "needs attention", "todo": "to do"}
+
+
+def workflow_html(steps, current: str | None = None, next_hint=None, title: str = "") -> str:
+    """The monthly workflow as one slim strip: Documents -> Journal entries -> Review Queue -> Bank
+    reconciliation -> Close. Each step is a link (navigation target) with what is there now; the
+    current screen is marked "You are here"; ``next_hint`` (sentence, target, link text) says what
+    typically comes next. ``steps``: ui.queries.FlowStep. All text is escaped."""
+    from private_ledger.navigation import href
+    items = []
+    for s in steps:
+        here = s.key == current
+        cls = f"pla-flow-step {s.state}" + (" here" if here else "")
+        aria = ' aria-current="step"' if here else ""
+        tag = '<span class="here-tag">You are here</span>' if here else ""
+        items.append(f'<li class="{cls}"><a href="{href(s.target)}"{aria} title="{esc(s.label)}: '
+                     f'{esc(STATE_WORD.get(s.state, s.state))}"><span class="num">{s.number}</span>'
+                     f'<span class="txt"><span class="lab">{esc(s.label)}{tag}</span>'
+                     f'<span class="st">{esc(s.status)}</span></span></a></li>')
+    head = f'<div class="pla-flow-title">{esc(title)}</div>' if title else ""
+    nxt = ""
+    if next_hint:
+        text, target, link = next_hint
+        go = f' <a class="pla-go" href="{href(target)}">{esc(link)} →</a>' if target and link else ""
+        nxt = f'<div class="pla-flow-next"><span class="lbl">Next</span><span>{esc(text)}</span>{go}</div>'
+    return (f'<nav class="pla-flow" aria-label="Monthly workflow">{head}<ol>{"".join(items)}</ol>{nxt}</nav>')
+
+
+def shortcuts_html(links: list[tuple[str, str]], title: str = "Go straight to") -> str:
+    """A row of shortcut chips: (label, navigation target)."""
+    from private_ledger.navigation import href
+    chips = "".join(f'<a class="pla-chip" href="{href(t)}">{esc(label)}</a>' for label, t in links)
+    return f'<div class="pla-shortcuts"><span class="lbl">{esc(title)}</span>{chips}</div>'
+
+
+def next_action_html(title: str, why: str, step: str = "") -> str:
+    """Home: the one next action, as a card next to its button."""
+    eyebrow = f'<div class="eb">{esc(step)}</div>' if step else '<div class="eb">Next action</div>'
+    return f'<div class="pla-nextcard">{eyebrow}<div class="t">{esc(title)}</div><div class="d">{esc(why)}</div></div>'

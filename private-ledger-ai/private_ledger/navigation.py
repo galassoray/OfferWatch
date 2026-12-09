@@ -43,6 +43,8 @@ SCREENS = {
     "docs": ("docs", "", "Documents"),
     "journal": ("journal", "je_posted", "Posted journal"),
     "voucher": ("journal", "je_form", "Enter an entry"),
+    "draft": ("journal", "je_ai", "Draft with AI"),
+    "bulk": ("journal", "je_bulk", "Bulk upload"),
     "review": ("review", "", "Review Queue"),
     "recon": ("recon", "", "Bank Reconciliation"),
     "period-close": ("close", "cl_period", "Prepare period close"),

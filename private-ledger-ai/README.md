@@ -513,6 +513,35 @@ as `↳ name (part of run id)`. **Stop** asks the run to end after the current d
 what was already queued stays queued and the summary says it stopped early. A run works on one
 item at a time; start the next run when the first has finished.
 
+### Finding your way: Home, the workflow strip and the tab groups
+
+**The tabs are unchanged** (same names, same order) and grouped lightly: a small label above the first
+tab of each group and a thin divider between groups: **Daily work** (Home, Documents, Ask, Journal
+Entries), **Review & reconcile** (Review Queue, Bank Reconciliation), **Close** (Close & Review) and
+**Controls** (Audit & Controls, System).
+
+**Home is the command center.** With a client selected it shows, top to bottom:
+- **the next action**: one card and one button (for example *Review 2 high-priority items*,
+  *Bring the bank reconciliation up to date*, *Ready to close: open Period lock*); in the practice client
+  it follows the practice path step by step;
+- **six key figures**, each opening where it is acted on: *Waiting for review* (high-priority queue),
+  *Bank reconciliation* (the latest reconciliation), *Documents*, *Close readiness* (Prepare period
+  close), *Period lock* and *Audit trail*;
+- **the monthly workflow**: Documents → Journal entries → Review Queue → Bank reconciliation → Close,
+  each step with its status, and **Go straight to** shortcuts (high-priority items, everything waiting,
+  latest reconciliation, prepare period close, month-end checklist, posted journal, trial balance,
+  audit trail);
+- **Prepare the period** (collapsed): the preparation for steps 1 to 4 for a whole period in one run;
+- **What needs attention** and **Recent activity**, as before.
+
+**The workflow strip** sits at the top of Documents, Journal Entries, Review Queue, Bank Reconciliation
+and Close & Review. It marks **You are here**, shows each step's status (green: done, amber: needs
+attention), and a **Next** line with one link to what typically comes next: from the Review Queue to the
+reconciliation once the queue is clear; from Bank Reconciliation to the proposed matches it just made
+(filtered); from Close & Review to the remaining review items or to Period lock when everything is
+decided. Every step is a link. The strip only reads; it is refreshed when the screen opens, after
+review decisions and after a matching run.
+
 ### Moving around: links and one-click actions
 
 **Links.** Every reference is a link (underlined, with ↗): proposals, journal entries, accounts,
@@ -546,7 +575,7 @@ entry; an entry already reversed or with a reversal waiting; a document not yet 
 
 ### Preparing the close
 
-**Home → Prepare the period (one click).** Choose From / To (last month by default), drop the
+**Home → Prepare the period** (open the section below the workflow). Choose From / To (last month by default), drop the
 period's documents and bank statements, click **Prepare the period**. It runs everything below (the
 same run as Close & Review → Prepare period close) and ends with a **close readiness** status:
 
