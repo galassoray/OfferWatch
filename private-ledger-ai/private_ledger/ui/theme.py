@@ -89,6 +89,10 @@ def build_theme() -> gr.themes.Base:
         button_cancel_text_color=L["danger"], button_cancel_text_color_dark=D["danger"],
         button_cancel_border_color=L["danger-bd"], button_cancel_border_color_dark=D["danger-bd"],
         button_large_text_weight="600", button_small_text_weight="500",
+        # the spacing scale (4 / 8 / 12 / 16 / 24 / 32) at the theme level too, so Gradio's own blocks agree
+        layout_gap="16px", block_padding="12px 16px", input_padding="9px 12px",
+        button_large_padding="8px 24px", button_medium_padding="8px 16px", button_small_padding="4px 12px",
+        checkbox_label_padding="8px 12px", block_label_padding="4px 8px",
         table_border_color=L["border"], table_border_color_dark=D["border"],
         table_even_background_fill=L["surface"], table_even_background_fill_dark=D["surface"],
         table_odd_background_fill=L["surface-2"], table_odd_background_fill_dark=D["surface-2"],
@@ -578,6 +582,146 @@ a.pla-chip:hover { border-color: var(--pla-link); color: var(--pla-link) !import
 .pla-flow a:focus-visible, a.pla-kpi-link:focus-visible, a.pla-chip:focus-visible, a.pla-go:focus-visible {
   outline: 2px solid var(--pla-focus) !important; outline-offset: 2px; }
 .pla-flow-hint { font-size: 13.5px; color: var(--pla-text-2); margin: -4px 0 10px 4px; }
+
+/* =====================================================================================
+   Spacing & sizing system (v2). The last layer: it wins over every rule above.
+   Spacing scale (every margin, padding and gap):  4 · 8 · 12 · 16 · 24 · 32 px
+   Control heights:  40 px (buttons, inputs, dropdowns, radio and checkbox chips)
+                     32 px (small buttons, shortcut chips)
+                     44 px (main tabs), 40 px (sub-tabs)
+   Rhythm: 16 px between blocks on a screen; 24 px between a screen's major sections;
+           32 px above a page title.
+   ===================================================================================== */
+:root, .dark { --pla-s1: 4px; --pla-s2: 8px; --pla-s3: 12px; --pla-s4: 16px; --pla-s5: 24px; --pla-s6: 32px;
+  --pla-h: 40px; --pla-h-sm: 32px; --pla-h-tab: 44px; --pla-h-subtab: 40px; --pla-radius: 8px; }
+.gradio-container { --layout-gap: var(--pla-s4) !important; }
+
+/* ---------- controls: one height family ---------- */
+.gradio-container button.lg, .gradio-container button.md {
+  min-height: var(--pla-h) !important; padding: var(--pla-s2) var(--pla-s4) !important; border-radius: var(--pla-radius) !important;
+  font-size: 14.5px !important; line-height: 1.3 !important; }
+.gradio-container button.lg.primary { padding-left: var(--pla-s5) !important; padding-right: var(--pla-s5) !important; }
+.gradio-container button.sm { min-height: var(--pla-h-sm) !important; padding: var(--pla-s1) var(--pla-s3) !important;
+  border-radius: var(--pla-radius) !important; font-size: 13.5px !important; }
+.gradio-container textarea, .gradio-container input[type="text"]:not(.border-none), .gradio-container input[type="number"],
+.gradio-container input[type="password"], .gradio-container input[type="email"] {
+  min-height: var(--pla-h); padding: 9px var(--pla-s3) !important; line-height: 1.4 !important; }
+.gradio-container .wrap-inner { min-height: calc(var(--pla-h) - 2px); padding: 0 var(--pla-s2) 0 var(--pla-s3) !important; }
+.gradio-container label:has(> input[type="radio"]), .gradio-container label:has(> input[type="checkbox"]) {
+  min-height: var(--pla-h); padding: var(--pla-s2) var(--pla-s3) !important; gap: var(--pla-s2); align-items: center; }
+.gradio-container .block.padded:not(.gr-accordion) { padding: var(--pla-s3) var(--pla-s4) !important; }
+/* text and cards share the left edge of the inputs and buttons around them (no extra inset) */
+.gradio-container .block.hide-container > .html-container { padding: 0 !important; }
+.gradio-container .form { gap: 0 !important; }
+.gradio-container .block span[data-testid="block-info"] { margin-bottom: var(--pla-s2) !important; }
+
+/* ---------- rows of actions: one gap, aligned to the field baseline ----------
+   A button beside a labelled field keeps its own 40 px height and lines up with the field's input
+   (Gradio's equal-height rows would otherwise stretch it to the field's full height). */
+.gradio-container .row { gap: var(--pla-s3) !important; }
+.gradio-container .row:not(.pla-nextrow) > button { align-self: flex-end !important; height: auto !important; }
+.gradio-container .row:not(.pla-nextrow):has(> .block.padded, > .form) > button { margin-bottom: var(--pla-s3) !important; }
+.pla-actionrow { gap: var(--pla-s3) !important; row-gap: var(--pla-s2) !important; }
+.pla-actionrow > button, .pla-bar button { margin-bottom: 0 !important; }
+.pla-bar { padding: var(--pla-s3) var(--pla-s4) var(--pla-s4) !important; gap: var(--pla-s3) !important; align-items: flex-end !important; }
+
+/* ---------- main tabs: roomier, still all visible at 1024 px ---------- */
+#pla-main > .tab-wrapper { margin: var(--pla-s4) 0 var(--pla-s5) !important; }
+#pla-main > .tab-wrapper, .tabs .tabs > .tab-wrapper { height: auto !important; }
+#pla-main > .tab-wrapper > .tab-container, .tabs .tabs > .tab-wrapper > .tab-container { height: auto !important; align-items: flex-end; }
+#pla-main > .tab-wrapper > .tab-container[role="tablist"] { padding-top: 24px !important; gap: 0; }
+#pla-main > .tab-wrapper > .tab-container > button {
+  min-height: var(--pla-h-tab); padding: 11px 18px !important; font-size: 14.5px !important; letter-spacing: 0 !important; }
+#pla-main > .tab-wrapper > .tab-container > button[data-tab-id]::before {
+  top: -22px; left: 18px; font-size: 10.5px; letter-spacing: .08em; color: var(--pla-text-3); opacity: .9; }
+#pla-main > .tab-wrapper > .tab-container > button[data-tab-id="review"],
+#pla-main > .tab-wrapper > .tab-container > button[data-tab-id="close"],
+#pla-main > .tab-wrapper > .tab-container > button[data-tab-id="audit"],
+#pla-main > .tab-wrapper > .tab-container.visually-hidden > button:nth-of-type(5),
+#pla-main > .tab-wrapper > .tab-container.visually-hidden > button:nth-of-type(7),
+#pla-main > .tab-wrapper > .tab-container.visually-hidden > button:nth-of-type(8) { margin-left: var(--pla-s3) !important; }
+/* sub-tabs (Journal Entries, Close & Review, Audit & Controls): one step quieter */
+.tabs .tabs > .tab-wrapper { margin: var(--pla-s2) 0 var(--pla-s4) !important; }
+.tabs .tabs > .tab-wrapper > .tab-container > button { min-height: var(--pla-h-subtab); padding: 9px 16px !important;
+  font-size: 14px !important; }
+@media (max-width: 1260px) {
+  #pla-main > .tab-wrapper > .tab-container > button { padding: 11px 13px !important; }
+  #pla-main > .tab-wrapper > .tab-container > button[data-tab-id]::before { left: 13px; }
+}
+@media (max-width: 1100px) {
+  #pla-main > .tab-wrapper > .tab-container > button { padding: 11px 10px !important; font-size: 14px !important; }
+  #pla-main > .tab-wrapper > .tab-container > button[data-tab-id]::before { left: 10px; font-size: 10px; }
+  #pla-main > .tab-wrapper > .tab-container > button[data-tab-id="review"],
+  #pla-main > .tab-wrapper > .tab-container > button[data-tab-id="close"],
+  #pla-main > .tab-wrapper > .tab-container > button[data-tab-id="audit"],
+  #pla-main > .tab-wrapper > .tab-container.visually-hidden > button:nth-of-type(5),
+  #pla-main > .tab-wrapper > .tab-container.visually-hidden > button:nth-of-type(7),
+  #pla-main > .tab-wrapper > .tab-container.visually-hidden > button:nth-of-type(8) { margin-left: var(--pla-s2) !important; }
+  .tabs .tabs > .tab-wrapper > .tab-container > button { padding: 9px 12px !important; }
+}
+
+/* ---------- type rhythm: titles, sections, long explanations ---------- */
+.pla-page-title { font-size: 22px; line-height: 1.25; margin: 0 0 var(--pla-s1) !important; }
+.pla-page-sub { font-size: 14.5px; line-height: 1.55; margin: 0 0 var(--pla-s2) !important; max-width: 1000px; }
+.pla-section { font-size: 17px; line-height: 1.3; margin: var(--pla-s5) 0 var(--pla-s2) !important; }
+.pla-help, .pla-help p { font-size: 14px !important; line-height: 1.6 !important; max-width: 1040px; }
+.pla-help { margin: 0 0 var(--pla-s2) !important; }
+.pla-help p { margin: 0 0 var(--pla-s2) !important; }
+.pla-tip { margin: var(--pla-s1) 0 var(--pla-s2) !important; line-height: 1.55; }
+.pla-tip > div { margin: var(--pla-s2) 0 0 var(--pla-s4) !important; line-height: 1.6 !important; }
+
+/* ---------- cards, banners, empty states ---------- */
+.pla-banner { padding: var(--pla-s3) var(--pla-s4) !important; margin: var(--pla-s2) 0 !important; line-height: 1.5; }
+.pla-empty { padding: var(--pla-s5) var(--pla-s4) !important; margin: var(--pla-s2) 0 !important; line-height: 1.5; }
+.pla-empty .t { margin-bottom: var(--pla-s1) !important; } .pla-empty .next { margin-top: var(--pla-s2) !important; }
+.pla-attn, .pla-recon, .pla-inv, .pla-summary, .pla-new, .pla-about, .pla-draft {
+  padding: var(--pla-s4) !important; margin: var(--pla-s2) 0 !important; border-radius: 10px !important; }
+.pla-decision { padding: var(--pla-s3) var(--pla-s4) !important; }
+.pla-workload { gap: var(--pla-s2) !important; margin: 0 0 var(--pla-s2) !important; }
+.pla-count { min-height: var(--pla-h); display: inline-flex; align-items: center; padding: var(--pla-s1) var(--pla-s3) !important; }
+.gr-accordion { padding: var(--pla-s3) var(--pla-s4) !important; }
+.gr-accordion > .label-wrap { min-height: 24px; font-size: 15px; font-weight: 600; padding-right: var(--pla-s2) !important; }
+.gr-accordion > .label-wrap + * { margin-top: var(--pla-s3); }
+.pla-activity li { padding: var(--pla-s2) var(--pla-s4) !important; gap: var(--pla-s3) !important; }
+
+/* ---------- tables: even row padding, framed like the cards around them ---------- */
+.gradio-container .table-wrap { border-radius: 10px !important; }
+.table-wrap td .cell-wrap, .virtual-table-viewport td .cell-wrap, .gradio-container td .cell-wrap {
+  padding: var(--pla-s2) var(--pla-s3) !important; line-height: 1.45 !important; }
+.gradio-container th.header-cell, .gradio-container thead th { padding: 0 !important; }
+.gradio-container th .cell-wrap, .gradio-container th .header-content { padding: var(--pla-s2) var(--pla-s3) !important; }
+.gradio-container .block:has(> .table-container), .gradio-container .block:has(.table-wrap) { margin-top: var(--pla-s1); }
+
+/* ---------- Home: next action + button, six even cards, then the workflow ---------- */
+.pla-nextrow { align-items: stretch !important; gap: var(--pla-s4) !important; margin-top: var(--pla-s2); }
+.pla-nextrow > .block { display: flex; flex-direction: column; }
+.pla-nextrow > .block > .html-container, .pla-nextrow > .block > .html-container > .prose { flex: 1; display: flex;
+  flex-direction: column; height: 100%; }
+.pla-nextcard { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: var(--pla-s4) var(--pla-s5) !important;
+  border-radius: 10px !important; min-height: 96px; box-sizing: border-box; }
+.pla-nextcard .eb { margin-bottom: var(--pla-s1); } .pla-nextcard .t { margin: 0 0 var(--pla-s1) !important; line-height: 1.3; }
+.pla-nextcard .d { line-height: 1.5; margin: 0 !important; }
+.pla-nextrow > button { min-height: 96px !important; height: auto !important; align-self: stretch !important;
+  border-radius: 10px !important; font-size: 16px !important; padding: var(--pla-s3) var(--pla-s5) !important; }
+.pla-kpis, .pla-kpis.six { gap: var(--pla-s3) !important; margin: var(--pla-s2) 0 var(--pla-s2) !important; grid-auto-rows: 1fr; }
+.pla-tip + .pla-kpis { margin-top: var(--pla-s4) !important; }
+.pla-kpi, a.pla-kpi-link.pla-kpi { display: flex !important; flex-direction: column; gap: var(--pla-s1); padding: var(--pla-s4) !important; min-height: 112px;
+  box-sizing: border-box; border-radius: 10px !important; height: 100%; }
+.pla-kpi .k { font-size: 11.5px !important; line-height: 1.3; letter-spacing: .06em; margin: 0 !important; }
+.pla-kpi .v, .pla-kpis.six .pla-kpi .v { font-size: 20px !important; line-height: 1.25 !important; margin: 0 !important; }
+.pla-kpi .s { font-size: 13px !important; line-height: 1.4; margin: auto 0 0 !important; }
+.pla-flow { padding: var(--pla-s4) var(--pla-s3) var(--pla-s2) !important; margin: 0 !important; }
+.pla-flowbox { margin-bottom: var(--pla-s2) !important; }
+.pla-flow + .pla-flow-hint { margin-top: var(--pla-s3) !important; }
+.pla-flow-title { padding: 0 var(--pla-s2) var(--pla-s2) !important; }
+.pla-flow .pla-flow-step a { padding: var(--pla-s2) !important; }
+.pla-flow-next { margin: var(--pla-s2) var(--pla-s1) 0 !important; padding: var(--pla-s2) var(--pla-s1) 0 !important; }
+.pla-flow-hint { margin: 0 0 var(--pla-s3) var(--pla-s1) !important; font-size: 14px; line-height: 1.55; max-width: 1040px; }
+.pla-shortcuts { gap: var(--pla-s2) !important; margin: 0 !important; }
+.pla-shortcuts .lbl { margin-right: var(--pla-s2) !important; }
+a.pla-chip { min-height: var(--pla-h-sm); display: inline-flex !important; align-items: center; padding: 0 var(--pla-s4) !important;
+  border-radius: var(--pla-radius) !important; font-size: 13.5px !important; font-weight: 600 !important; }
+#pla-prepare { margin-top: var(--pla-s2); }
 """
 )
 

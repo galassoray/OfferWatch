@@ -228,13 +228,13 @@ def build_app(services: Services) -> gr.Blocks:
                           "reconciles; download the PDF workpaper. 5. Look at the trial balance and export a backup. "
                           "Everything you do is recorded in the audit trail. This client holds sample data only and "
                           "is separate from your real clients.")
-        next_html = ui.next_action_html(title_, why, eyebrow) + path
+        next_html = ui.next_action_html(title_, why, eyebrow)
         if not d.audit_ok:
             next_html = ui.banner("danger", "The audit trail failed verification",
                                   f"{d.audit_problem}. Stop and investigate before approving anything.")
         flow = (ui.workflow_html(f.steps, None, None, "This client's monthly workflow") + HOME_HINT + shortcuts(f))
         page = ui.page_title(d.client_name, "Where this client stands, and the next thing to do")
-        return (page, home_cards(d, f), next_html, gr.Button(value=label, visible=True), target,
+        return (page, path + home_cards(d, f), next_html, gr.Button(value=label, visible=True), target,
                 ui.attention_card(att.high, att.lines, att.last_run, att.readiness, att.period, att.links,
                                   att.run_id)
                 + ui.section("Recent activity") + ui.activity_list(d.recent), gr.Column(visible=False),
@@ -2877,7 +2877,7 @@ def build_app(services: Services) -> gr.Blocks:
                                                     column_widths=["14%", "40%", "14%", "16%", "16%"])
                             with gr.Row():
                                 tb_export_btn = gr.Button("Export to Excel (saved and recorded in the audit trail)",
-                                                          scale=0, min_width=360)
+                                                          scale=0, min_width=420)
                                 tb_dl = gr.DownloadButton("Download trial balance (Excel)", visible=False, scale=0,
                                                           min_width=280)
                             tb_msg = H()
@@ -3023,6 +3023,8 @@ def build_app(services: Services) -> gr.Blocks:
                                None, gr.Column(visible=False)),
                       None, client_scoped, queue=False)
         switch.then(on_switch, [client], [header_box, client_msg])
+        # the New client form is closed whenever a client is selected; only "+ New client" opens it
+        switch.then(lambda c: gr.Row(visible=False) if c else gr.skip(), [client], [new_client_row])
         # The archive button is offered only with a client selected; a switch closes an open confirmation;
         # an archive/restore message stays when the switch is the archive's own (to "no client").
         switch.then(lambda c: (gr.Button(visible=bool(c)), gr.Column(visible=False), "", None, "",
