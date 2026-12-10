@@ -135,7 +135,7 @@ def recon_next_step(sm: dict, pending_matches: int, state=None) -> tuple[str, st
     reports.reconciliation.ReconState)."""
     if sm["status"] == "difference":
         return (f"Find the unexplained difference of {_m(sm['difference'])} before signing: in the app, Close & Review "
-                "-> Investigate a difference explains it line by line.", "attention")
+                "-> Investigate a Difference explains it line by line.", "attention")
     if state is not None and state.key == "awaiting_review":
         return (f"{state.label}. Approve or reject them in the Review Queue, then reconcile again; the reviewer "
                 "signs once it reads Reconciled.", "info")

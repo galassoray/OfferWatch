@@ -39,14 +39,14 @@ def explain(result) -> tuple[str, str] | None:
         return (f"the AI's draft used amounts that are not in the document ({_short(message)})",
                 "Open the document and find the amount actually paid or billed (the total line). If it supports an "
                 "entry, approve an alternative drafted beside this note or enter it on the voucher form (Journal "
-                "Entries → Enter an entry); if it is not a transaction, dismiss this note.")
+                "Entries → Enter an Entry); if it is not a transaction, dismiss this note.")
     if "period_locked" in codes:
         return ("the transaction is dated in a locked period",
                 "Decide whether it belongs in the next open period (a correcting entry) or whether the period "
                 "lock should be lifted; the app never changes the lock for you.")
     if codes & _ACCOUNT:
         return (f"the draft used an account that is not in the chart or is inactive ({_short(message)})",
-                "Choose the right account; add it in Audit & Controls → Chart of accounts if it is missing.")
+                "Choose the right account; add it in Audit & Controls → Chart of Accounts if it is missing.")
     if "statement_line_mismatch" in codes or "statement_line_not_cited" in codes:
         return (f"the draft did not record the statement line on the cash account with the same amount "
                 f"({_short(message)})", "Check the statement line and record it by hand if it belongs in the books.")

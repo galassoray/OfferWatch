@@ -88,7 +88,7 @@ def test_close_package_card_and_attention_carry_links_and_safe_fixes(books):
     from private_ledger.reports import close_package
     pkg = close_package.build_package(ws, "2026-03-01", "2026-03-31", q.priority_items(ws))
     html = ui.close_package_html(pkg, *nav.context(ws))
-    assert 'href="#nav:act:draft_line:' in html and "Draft entry for this line" in html
+    assert 'href="#nav:act:draft_line:' in html and "Draft Entry for This Line" in html
     assert 'href="#nav:account:1000"' in html and f'href="#nav:recon:{doc}:1000"' in html
     a = q.attention(ws)
     card = ui.attention_card(a.high, a.lines, a.last_run, a.readiness, a.period, a.links, a.run_id)

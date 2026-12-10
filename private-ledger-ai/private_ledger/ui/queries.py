@@ -105,7 +105,7 @@ def next_step(d: Dashboard) -> tuple[str, str, str, str]:
                 "Open Audit & Controls", "audit")
     if d.docs_total == 0:
         return ("Upload this client's documents", "Bank statements, invoices and exports make search, drafting "
-                "and reconciliation possible.", "Upload documents", "docs")
+                "and reconciliation possible.", "Upload Documents", "docs")
     if d.pending:
         return (f"{d.pending} proposal{'s' if d.pending != 1 else ''} waiting for your review",
                 "Nothing reaches the ledger until a named reviewer approves it.", "Open Review Queue", "review")
@@ -149,9 +149,9 @@ def practice_step(ws: Workspace) -> tuple[int, str, str]:
     finally:
         conn.close()
     recon = ("Open Bank Reconciliation, choose practice_bank_statement.csv and 1000 - Operating cash, and click "
-             "Process end to end.")
-    approve = ("Open Review Queue, type your initials in Reviewer, open Approve several proposals at once, click "
-               "Select all shown, then Approve selected.")
+             "Process End to End.")
+    approve = ("Open Review Queue, type your initials in Reviewer, open Approve Several Proposals at Once, click "
+               "Select All Shown, then Approve Selected.")
     if sample_pending:
         return 1, f"Approve the {sample_pending} sample journal entries", approve
     if not last_run:
@@ -163,10 +163,10 @@ def practice_step(ws: Workspace) -> tuple[int, str, str]:
         return 3, f"Approve the {pending} proposal{'s' if pending != 1 else ''} the reconciliation made", approve
     if not last_pdf or (last_approval and last_pdf < last_approval):
         return 4, "Reconcile again and download the workpaper", recon + (
-            " Then click Download workpaper (PDF). If it proposes a match for an entry you just approved, approve it "
+            " Then click Download Workpaper (PDF). If it proposes a match for an entry you just approved, approve it "
             "and process once more.")
-    return 5, "Practice path complete", ("Try Audit & Controls → Trial balance, then Backup → Export client backup. "
-                                         "When ready, click + New client to create your real client.")
+    return 5, "Practice path complete", ("Try Audit & Controls → Trial Balance, then Backup → Export Client Backup. "
+                                         "When ready, click + New Client to create your real client.")
 
 
 def queue_counts(ws: Workspace) -> dict:
@@ -684,8 +684,8 @@ def attention(ws: Workspace) -> Attention:
 
 
 # ------------------------------------------------------------------ where the client is in the monthly workflow
-FLOW = [("docs", "Documents"), ("journal", "Journal entries"), ("review", "Review Queue"),
-        ("recon", "Bank reconciliation"), ("close", "Close")]
+FLOW = [("docs", "Documents"), ("journal", "Journal Entries"), ("review", "Review Queue"),
+        ("recon", "Bank Reconciliation"), ("close", "Close")]
 
 
 @dataclass
@@ -700,7 +700,7 @@ class FlowStep:
 
 @dataclass
 class Flow:
-    """Where a client stands in the monthly workflow Documents -> Journal entries -> Review Queue ->
+    """Where a client stands in the monthly workflow Documents -> Journal Entries -> Review Queue ->
     Bank reconciliation -> Close, read from the books, the queue and the latest close package
     (read-only; recomputed every time it is shown)."""
     docs_total: int = 0
@@ -798,8 +798,8 @@ def flow_next(f: Flow, current: str) -> tuple[str, str, str] | None:
     """What typically comes next from screen ``current`` (a FLOW key): (sentence, target, link text), or
     None when there is nothing to suggest."""
     from private_ledger import navigation as nav
-    close_link = (nav.screen("lock"), "Open Period lock") if f.readiness is not None and \
-        f.readiness.level == "ready" and not f.locked else (nav.screen("period-close"), "Open Prepare period close")
+    close_link = (nav.screen("lock"), "Open Period Lock") if f.readiness is not None and \
+        f.readiness.level == "ready" and not f.locked else (nav.screen("period-close"), "Open Prepare Period Close")
     if current in ("review", "recon", "journal") and not f.docs_total and not f.posted and not f.pending:
         return ("Nothing to work on yet: start by uploading this client's documents and bank statements.",
                 nav.screen("docs"), "Open Documents")
@@ -810,20 +810,20 @@ def flow_next(f: Flow, current: str) -> tuple[str, str, str] | None:
                     "Open Draft with AI")
         if f.pending_entries:
             return (f"{plural(f.pending_entries, 'drafted entry', 'drafted entries')} from documents "
-                    "wait in the Review Queue.", nav.queue("entries"), "Review drafted entries")
+                    "wait in the Review Queue.", nav.queue("entries"), "Review Drafted Entries")
         return ("Draft entries from these documents (Journal Entries → Draft with AI) or process a bank "
                 "statement on Bank Reconciliation.", nav.screen("draft"), "Open Draft with AI")
     if current == "journal":
         if f.pending_entries:
             return (f"Entries you draft or upload wait in the Review Queue: "
                     f"{plural(f.pending_entries, 'entry', 'entries')} waiting now.", nav.queue("entries"),
-                    "Review entries")
+                    "Review Entries")
         return ("Once entries are posted, reconcile the bank statement against them.", f.recon_target,
                 "Open Bank Reconciliation")
     if current == "review":
         if f.pending and f.high:
             return (f"Start with the {plural(f.high, 'high-priority item')}. After approving entries, process the "
-                    "bank statement again so they get matched.", nav.queue("high"), "Show high priority first")
+                    "bank statement again so they get matched.", nav.queue("high"), "Show High Priority First")
         if f.pending:
             return ("After approving entries, process the bank statement again so they get matched.",
                     f.recon_target, "Open Bank Reconciliation")
@@ -834,20 +834,20 @@ def flow_next(f: Flow, current: str) -> tuple[str, str, str] | None:
     if current == "recon":
         if f.pending_matches:
             return (f"Approve or reject the {plural(f.pending_matches, 'proposed match', 'proposed matches')} in the "
-                    "Review Queue; nothing is matched until you do.", nav.queue("matches"), "Review proposed matches")
+                    "Review Queue; nothing is matched until you do.", nav.queue("matches"), "Review Proposed Matches")
         if f.pending_entries:
             return (f"{plural(f.pending_entries, 'drafted entry', 'drafted entries')} wait in the Review Queue. "
                     + ("Approve them, then process the statement again to match them." if f.reconciled or
                        f.unmatched or f.cash_issues else
                        "Approve them first: matching only sees posted entries."), nav.queue("entries"),
-                    "Review drafted entries")
+                    "Review Drafted Entries")
         if f.unmatched or f.cash_issues:
-            return ("Explain the open statement lines (Process end to end drafts entries for lines missing from "
+            return ("Explain the open statement lines (Process End to End drafts entries for lines missing from "
                     "the books), then approve the drafts in the Review Queue.", nav.queue("pending"),
                     "Open Review Queue")
         if f.reconciled:
             return ("The bank is reconciled. Next: prepare the close.", *close_link)
-        return ("Choose a bank statement and a cash account above, then click Run matching.", "", "")
+        return ("Choose a bank statement and a cash account above, then click Run Matching.", "", "")
     if current == "close":
         if f.pending:
             return (f"{plural(f.pending, 'item')} still wait in the Review Queue"
@@ -855,10 +855,10 @@ def flow_next(f: Flow, current: str) -> tuple[str, str, str] | None:
                     nav.queue("high") if f.high else nav.queue("pending"), "Open Review Queue")
         if f.readiness is not None and f.readiness.level == "ready" and not f.locked:
             return ("Everything is decided. When you are satisfied, lock the period yourself.", nav.screen("lock"),
-                    "Open Period lock")
+                    "Open Period Lock")
         if f.locked:
             return (f"The books are locked through {f.lock_date}.", nav.screen("trial-balance"),
-                    "Open Trial balance")
+                    "Open Trial Balance")
         return None
     return None
 
@@ -869,15 +869,15 @@ def primary_action(d: Dashboard, f: Flow) -> tuple[str, str, str, str]:
     from private_ledger import navigation as nav
     if not d.audit_ok:
         return ("Investigate the audit trail first", "Its verification failed; restore from a backup if needed.",
-                "Open Audit trail", nav.screen("audit"))
+                "Open Audit Trail", nav.screen("audit"))
     if not d.docs_total:
         return ("Upload this client's documents", "Bank statements, invoices and exports make drafting and "
-                "reconciliation possible.", "Upload documents", nav.screen("docs"))
+                "reconciliation possible.", "Upload Documents", nav.screen("docs"))
     if f.high:
         return (f"Review {plural(f.high, 'high-priority item')} first",
                 f"Out of {f.pending} waiting: items that would fail their checks, high-severity findings, "
                 "corrections, entries holding up a reconciliation and large amounts. They open in the suggested "
-                "order.", f"Review {plural(f.high, 'high-priority item')}", "review_high")
+                "order.", f"Review {plural(f.high, 'High-Priority Item')}", "review_high")
     if f.pending:
         return (f"{plural(f.pending, 'item')} waiting for your review",
                 "Nothing reaches the ledger until a named reviewer approves it.", "Open Review Queue", "review")
@@ -886,20 +886,20 @@ def primary_action(d: Dashboard, f: Flow) -> tuple[str, str, str, str]:
                 "Open Documents", nav.screen("docs"))
     if not d.posted_entries:
         return ("Record the first journal entry", "Use the voucher form, the AI drafter, or a bulk upload.",
-                "Enter an entry", nav.screen("voucher"))
+                "Enter an Entry", nav.screen("voucher"))
     if f.unmatched or f.cash_issues:
         return ("Bring the bank reconciliation up to date",
                 (f"{plural(f.unmatched, 'statement line')} {'is' if f.unmatched == 1 else 'are'} not in the books."
                  if f.unmatched else "Entries were posted after the statement was processed: process it again."),
-                "Open the reconciliation", f.recon_target)
+                "Open the Reconciliation", f.recon_target)
     if not f.reconciled:
         return ("Reconcile the bank account", "Match a statement against posted cash entries, or process it end to "
                 "end.", "Open Bank Reconciliation", nav.screen("recon"))
     if f.readiness is not None and f.readiness.level == "ready" and not f.locked:
-        return ("Ready to close", f"Everything for {f.period[0]} to {f.period[1]} is decided and reconciled. Lock "
-                "the period when you are satisfied.", "Open Period lock", nav.screen("lock"))
+        return ("Ready to Close", f"Everything for {f.period[0]} to {f.period[1]} is decided and reconciled. Lock "
+                "the period when you are satisfied.", "Open Period Lock", nav.screen("lock"))
     if f.locked:
         return (f"Books locked through {f.lock_date}", "Prepare the next period when its documents arrive.",
-                "Open Prepare period close", nav.screen("period-close"))
+                "Open Prepare Period Close", nav.screen("period-close"))
     return ("Prepare the period close", "Checklists, workpapers, the cash position and a close readiness status in "
-            "one run; nothing is approved for you.", "Open Prepare period close", nav.screen("period-close"))
+            "one run; nothing is approved for you.", "Open Prepare Period Close", nav.screen("period-close"))

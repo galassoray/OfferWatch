@@ -28,7 +28,7 @@ from private_ledger.ui import queries as q
     (PermissionError("in use"), "another program"),
     (ValueError("odd"), "unexpected problem"),
     (KeyError("payload"), "unexpected problem"),
-    (sqlite3.DatabaseError("file is not a database"), "Run the installation check"),
+    (sqlite3.DatabaseError("file is not a database"), "Run the Installation Check"),
 ])
 def test_errors_are_explained_in_plain_words(exc, words):
     text = errors.explain(exc)

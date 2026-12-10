@@ -172,7 +172,7 @@ def test_invalid_and_decided_summaries(ws):
     good = review_queue.enqueue(conn, source="user:bulk-upload", kind="journal_entry", payload=FEE)
     review_queue.approve(conn, good, "RG", "ok per statement")
     md = proposal_summary_md(_row(conn, good), CHART)
-    assert "**Bulk upload**" in md and "**Decision:** approved by RG" in md and "ok per statement" in md
+    assert "**Bulk Upload**" in md and "**Decision:** approved by RG" in md and "ok per statement" in md
 
 
 def test_bank_match_summary_shows_both_sides(settings, tmp_path):

@@ -14,7 +14,7 @@ One user-triggered run, composed only of existing propose-only agents:
    drafts are already waiting when the statement is reconciled, so the duplicate guard sees them.
 5. **Statements**: each one is processed end to end against the cash account (matches and splits,
    diagnosis, review notes, entries for missing lines only when the statement was read completely).
-6. **Anomaly review** of the books -> review notes.
+6. **Anomaly Review** of the books -> review notes.
 7. **Review package**: everything waiting in the Review Queue in a suggested order, with where each
    item came from; the close package (open items, cash position from posted entries, next
    actions) for the period; as tables, one audited Excel workbook and one audited PDF.

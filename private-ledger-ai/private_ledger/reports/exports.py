@@ -57,7 +57,7 @@ def csv_text(rows) -> str:
 
 GENERATOR = "Generated locally by Private Ledger AI"
 INTEGRITY = ("This file's SHA-256 checksum is recorded in the client's audit trail when the file is saved "
-             "(Audit & Controls -> Audit trail); the audit checkpoint identifies the state of the books it was made from.")
+             "(Audit & Controls -> Audit Trail); the audit checkpoint identifies the state of the books it was made from.")
 
 
 def utc_label(ts: str | None) -> str:

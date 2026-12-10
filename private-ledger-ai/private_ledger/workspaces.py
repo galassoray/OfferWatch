@@ -132,7 +132,7 @@ class WorkspaceManager:
             raise WorkspaceError(f"unknown client {client_id!r}")
         if archived:
             raise WorkspaceError(f"Client {row['display_name']!r} is archived. Restore it from System → Archived "
-                                 "clients to work in it again.")
+                                 "Clients to work in it again.")
         return Workspace(row["id"], row["display_name"], root)
 
     def is_archived(self, client_id: str) -> bool:

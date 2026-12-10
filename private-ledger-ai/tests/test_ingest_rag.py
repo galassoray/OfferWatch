@@ -145,7 +145,7 @@ def test_embedding_model_change_requires_rebuild(settings, tmp_path):
         model_id = "other-embed"
 
     svc2 = Services(settings, embedder=OtherEmbedder(), chat_fn=FakeChat())
-    with pytest.raises(Exception, match="Rebuild the search index"):
+    with pytest.raises(Exception, match="Rebuild the Search Index"):
         list(svc2.ask(ws.id, "rent"))
     results = svc2.rebuild_index(ws.id)
     assert [r.status for r in results] == ["indexed"]

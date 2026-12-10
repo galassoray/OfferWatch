@@ -29,7 +29,7 @@ def test_explain_says_what_is_missing_and_what_to_check_or_stays_silent():
     what, check = judgment.explain(declined("period_locked at entry: closed through 2026-03-31", "period_locked", rejected=1))
     assert "locked period" in what and "never changes the lock" in check
     what, check = judgment.explain(declined("account_unknown at line 2: 9999", "account_unknown", rejected=1))
-    assert "not in the chart" in what and "Chart of accounts" in check
+    assert "not in the chart" in what and "Chart of Accounts" in check
     what, check = judgment.explain(declined("the receipt is illegible"))
     assert what == "the AI found no entry it could support: the receipt is illegible" and "dismiss" in check
 

@@ -503,8 +503,8 @@ svg.pla-logo-lg { width: 56px; height: 56px; flex: none; }
 #pla-main > .tab-wrapper > .tab-container > button[data-tab-id]::before {
   position: absolute; top: -15px; left: 14px; font-size: 10.5px; font-weight: 650; letter-spacing: .06em;
   text-transform: uppercase; color: var(--pla-text-3); white-space: nowrap; pointer-events: none; }
-#pla-main > .tab-wrapper > .tab-container > button[data-tab-id="home"]::before { content: "Daily work"; content: "Daily work" / ""; }
-#pla-main > .tab-wrapper > .tab-container > button[data-tab-id="review"]::before { content: "Review & reconcile"; content: "Review & reconcile" / ""; }
+#pla-main > .tab-wrapper > .tab-container > button[data-tab-id="home"]::before { content: "Daily Work"; content: "Daily Work" / ""; }
+#pla-main > .tab-wrapper > .tab-container > button[data-tab-id="review"]::before { content: "Review & Reconcile"; content: "Review & Reconcile" / ""; }
 #pla-main > .tab-wrapper > .tab-container > button[data-tab-id="close"]::before { content: "Close"; content: "Close" / ""; }
 #pla-main > .tab-wrapper > .tab-container > button[data-tab-id="audit"]::before { content: "Controls"; content: "Controls" / ""; }
 #pla-main > .tab-wrapper > .tab-container > button[data-tab-id="review"],

@@ -204,7 +204,7 @@ def archive_client(manager: WorkspaceManager, client_id: str, confirm_name: str,
     # 6. the readable manifest (best effort: the client list's audit trail is the source of truth)
     try:
         _write_json(dest / MANIFEST, {**facts, "archived_by": actor, "schema_version": db.SCHEMA_VERSION,
-                                      "note": "Restore from System → Archived clients. Do not edit this folder."})
+                                      "note": "Restore from System → Archived Clients. Do not edit this folder."})
     except OSError:
         pass
     return ArchivedClient(ws.id, ws.name, now, actor, dest.name, dest, files, size)

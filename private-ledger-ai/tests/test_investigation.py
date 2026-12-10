@@ -84,7 +84,7 @@ def test_missing_statement_line_is_explained_and_links_to_the_draft_action(books
     for t in ("#nav:account:1000", f"#nav:document:{doc}", f"#nav:recon:{doc}:1000", "#nav:entry:7",
               f"#nav:proposal:{inv.note_id}", "#nav:act:draft_line:"):
         assert t in html, t
-    assert "Draft the recommended entry" in html and "<script" not in html
+    assert "Draft the Recommended Entry" in html and "<script" not in html
     # The draft action itself (re-checked at click time, enqueue only), then the investigation sees it.
     r = actions.perform(svc, ws.id, act)
     assert r.ok and len(r.proposal_ids) == 1
@@ -110,7 +110,7 @@ def test_duplicated_entry_is_identified_and_links_to_the_reversal_action(books):
     assert inv.recommended.target == actions.target("reverse", dup)
     assert inv.unexplained_cents == 0 and inv.difference_cents == 920000 - 967625
     html = ui.investigation_html(inv, *nav.context(ws))
-    assert f"#nav:act:reverse:{dup}" in html and f"Prepare reversal of #{dup}" in html
+    assert f"#nav:act:reverse:{dup}" in html and f"Prepare Reversal of #{dup}" in html
     # Without any statement (an expense account), the books alone still show the duplicate.
     fee = svc.investigate(ws.id, "6100", "2026-03-01", "2026-03-31")
     assert fee.source == "none" and fee.causes[0].key == "duplicate_entry"
@@ -158,7 +158,7 @@ def test_locked_period_is_explained_without_proposing_an_entry_inside_the_lock(b
                    for c in inv.causes)
     assert not inv.recommended.drafts_entry
     html = ui.investigation_html(inv, *nav.context(ws))
-    assert "#nav:act:draft_line" not in html and "Draft the recommended entry" not in html
+    assert "#nav:act:draft_line" not in html and "Draft the Recommended Entry" not in html
     # The one-click actions refuse it too, even if called directly.
     act = actions.target("draft_line", doc, "1000", "row 9")
     ok, why = actions.available(ws, act)

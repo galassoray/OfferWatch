@@ -29,7 +29,7 @@ This first vertical slice lets you:
    - run **automated preparation**: process a batch of documents, build a **month-end pack**, or
      **Prepare everything** (drop documents and a bank statement, get every proposal queued in a
      suggested review order). Automated runs only queue proposals; see *Automated runs*;
-   - **Prepare period close** for a date range: entries assembled from related documents, matches,
+   - **Prepare Period Close** for a date range: entries assembled from related documents, matches,
      "needs your judgment" notes, checklists, workpapers, cash position and a prioritized review
      list in one run; see *Preparing the close*;
 10. **reverse** any posted entry in one action, **import a chart of accounts** from CSV or
@@ -40,15 +40,15 @@ This first vertical slice lets you:
 **Installing:** run `PrivateLedgerAI-Setup-<version>.exe` (see *Install Private Ledger AI* below);
 no Python or command line needed. Developers can still run it from source.
 
-New to it? **Home → Open a practice client (sample data)** creates a separate sample client
+New to it? **Home → Open a Practice Client (Sample Data)** creates a separate sample client
 whose entries wait in the Review Queue for you to approve, then reconcile exactly. Once you have
-clients, the practice client stays one click away: **System → Sample data** (or the button beside
-**+ New client**). Opening it again reuses the one you have; **Start a fresh practice client** begins
+clients, the practice client stays one click away: **System → Sample Data** (or the button beside
+**+ New Client**). Opening it again reuses the one you have; **Start a Fresh Practice Client** begins
 again from the beginning.
 
 **System → About** shows the version, the data folder (with a button to open it), the address and
 the installation check. After an update, a short **What's new** note appears once at the top
-(**Got it** dismisses it; System → *What's new in this version* shows it again).
+(**Got It** dismisses it; System → *What's New in This Version* shows it again).
 
 **Keyboard:** every control shows a visible focus ring; the first **Tab** offers *Skip to the current
 screen*; links in cards and tables open with **Enter**; the archive confirmation receives focus when
@@ -87,14 +87,14 @@ administrator rights are needed.
 `%LOCALAPPDATA%\PrivateLedgerAI` (or the folder in `PLA_DATA_DIR`): clients, archived clients, backups,
 logs. The data folder is created on first start and is **never read, moved, changed or deleted by
 installing, upgrading or uninstalling**. Start menu → Private Ledger AI → **Check the installation**
-runs the read-only check (the same as **System → Run the installation check**).
+runs the read-only check (the same as **System → Run the Installation Check**).
 
 **Saving files.** Every **Download** button (workpapers, close packages, the posted journal, the trial
 balance, checklists, backups, templates) saves the file straight into your **Downloads** folder under a
 readable name with the date it was saved, for example `Acme Plumbing LLC - Bank reconciliation workpaper -
 2026-12-09.pdf`, and
 never overwrites an existing file (a second copy is named `... (2).pdf`). The message under the button
-shows the full path with **Open** and **Show in folder**. If the file cannot be saved (the folder is
+shows the full path with **Open** and **Show in Folder**. If the file cannot be saved (the folder is
 not writable, the disk is full) the message says what to do. A copy of every export is also kept in
 the client's own folder and recorded in the audit trail. When run from source in a browser, the
 browser downloads the files as usual.
@@ -170,7 +170,7 @@ app runs fully offline.
    components, configuration, the data folder (writable; warns if inside OneDrive/Dropbox), free
    space, the port, Ollama and both models, and **every client database** (integrity, schema
    version, audit trail, independent checkpoints, folder present). Every problem comes with a
-   **Fix:** line. The same check is on the **System** tab (**Run the installation check**).
+   **Fix:** line. The same check is on the **System** tab (**Run the Installation Check**).
 
 ### First-run checklist
 
@@ -178,36 +178,36 @@ Do these once, in order. Each step names the exact button you will see.
 
 - [ ] **Start-up window:** `run.bat` prints *Local AI: ready*. If it prints a warning instead,
   it says whether Ollama is not installed, not running, or missing a model, and what to do.
-- [ ] **Header:** the dark bar at the top shows *No client selected* and the **Local AI ready**
+- [ ] **Header:** the dark bar at the top shows *No Client Selected* and the **Local AI ready**
   and **Offline** pills.
-- [ ] **System → Run the installation check:** expect *Everything is ready* (or warnings with a
+- [ ] **System → Run the Installation Check:** expect *Everything is ready* (or warnings with a
   fix each).
 - [ ] **Try the practice client first (recommended):** on Home click **Open a practice client
   (sample data)**. Its Home page lists the steps: approve the 7 sample entries in the Review
   Queue, then on Bank Reconciliation choose `practice_bank_statement.csv` and **1000 -
-  Operating cash** and click **Process end to end**. Expect *5 match proposal(s) and 1 journal
+  Operating cash** and click **Process End to End**. Expect *5 match proposal(s) and 1 journal
   proposal(s) queued*, and a reconciliation that agrees (*Unexplained difference 0.00*).
-- [ ] **Create your real client:** click **+ New client**, type the name and click **Create
+- [ ] **Create your real client:** click **+ New Client**, type the name and click **Create
   workspace** (on a fresh install you can also use the box on Home and **Create client
   workspace**). The header now shows the client's name and **No period lock**.
 - [ ] **Documents:** drop a bank statement (PDF or CSV) on the upload area and click **Upload
-  and index**. The list shows status **Ready**. Click the row, then **Summarize and classify**
+  and index**. The list shows status **Ready**. Click the row, then **Summarize and Classify**
   to check the app read it correctly.
-- [ ] **Journal Entries → Enter an entry:** in **Quick entry**, type
+- [ ] **Journal Entries → Enter an Entry:** in **Quick entry**, type
   `Dr 6100 25.00, Cr 1000 25.00, memo: Test fee, date: 4/28/2026` and click **Fill
-  voucher**. Enter your initials in **Proposed by**, then click **Add to review queue**.
+  voucher**. Enter your initials in **Proposed by**, then click **Add to Review Queue**.
 - [ ] **Review Queue:** type your initials in **Reviewer** at the top, open the proposal, and
   click **Approve**. Expect *Proposal #… approved and posted as journal entry #…*.
 - [ ] **Bank Reconciliation:** choose the statement and the cash account and click **Run
-  matching** (or **Process end to end**). **Download workpaper (PDF)** gives the signed-off
+  matching** (or **Process End to End**). **Download Workpaper (PDF)** gives the signed-off
   workpaper.
 - [ ] **Audit & Controls:** expect the green *Audit trail verified* message.
-- [ ] **Back up:** **Audit & Controls → Backup → Export client backup** (see *Backup and
+- [ ] **Back up:** **Audit & Controls → Backup → Export Client Backup** (see *Backup and
   recovery*). Do this regularly and keep the file off this computer.
 
 ### Common problems
 
-Start with **`verify.bat`** (or **System → Run the installation check**): it checks everything
+Start with **`verify.bat`** (or **System → Run the Installation Check**): it checks everything
 read-only and prints a **Fix:** line for each problem. Below, each entry quotes what the app shows,
 then what to do.
 
@@ -217,7 +217,7 @@ then what to do.
   Command Prompt, and run `ollama pull llama3.1:8b` and `ollama pull nomic-embed-text` (or re-run
   `setup.bat` and answer **Y** when it offers the download).
 - If it says *"Ollama is installed but NOT RUNNING"*, or the header shows **Local AI not running** →
-  start **Ollama** from the Start menu (it appears in the system tray), then **System → Check again**.
+  start **Ollama** from the Start menu (it appears in the system tray), then **System → Check Again**.
   Documents uploaded meanwhile say *"stored and parsed, but not yet searchable: Cannot reach Ollama
   at http://127.0.0.1:11434…"*: once Ollama runs, click **Documents → Maintenance → Index documents
   waiting for the AI**.
@@ -256,7 +256,7 @@ exports all keep working; Ask, the AI drafter, summaries and PDF statement readi
   OneDrive, Dropbox or Google Drive can lock or half-copy database files. Close the app, move the data
   folder to a local folder (for example `C:\PrivateLedgerData`), and point the app at it once with
   `setx PLA_DATA_DIR "C:\PrivateLedgerData"` (then open a new window and `run.bat`). Keep backups with
-  **Export client backup** instead of syncing the live folder.
+  **Export Client Backup** instead of syncing the live folder.
 - If you see *"Private Ledger AI cannot save files in its data folder …"* or *"Data folder: … cannot be
   written"* → choose a folder you can write to (as above), or ask IT to allow writing there.
 - If an action says *"A file could not be opened (another program, such as Excel or antivirus, may
@@ -268,7 +268,7 @@ exports all keep working; Ask, the AI drafter, summaries and PDF statement readi
 - If the drafter says *"The AI did not propose an entry"* and *"Weak evidence - declined. The amounts
   the AI drafted do not appear in the documents it cited, so nothing was queued."* → this is the safe
   outcome, not an error. Upload the document that shows the amounts, or describe the transaction more
-  precisely (date, amount, payee), or enter it on **Enter an entry**.
+  precisely (date, amount, payee), or enter it on **Enter an Entry**.
 - If it says *"Already recorded. The books already hold this entry (posted or waiting for review)"*
   → the entry is already posted or waiting in the Review Queue; nothing to do.
 - If it says *"No document of this client mentions this."* → upload the supporting document first, or
@@ -283,12 +283,12 @@ exports all keep working; Ask, the AI drafter, summaries and PDF statement readi
 - If, after a restore, **Ask** says *"I could not find anything relevant in this client's indexed
   documents"*, or the drafter says *"No document of this client mentions this"*, for documents you
   know are there, or you see *"This client's index was built with … Use Documents → Maintenance →
-  Rebuild the search index."* → click **Documents → Maintenance → Rebuild the search index**. The
+  Rebuild the search index."* → click **Documents → Maintenance → Rebuild the Search Index**. The
   database itself is always restored intact; only the search index may need rebuilding.
 
 **Other messages**
 - *"Books are locked through …"* → the period is closed (shown in the header). Use a later date, or
-  change it on **Audit & Controls → Period lock** (moving it earlier needs a reason).
+  change it on **Audit & Controls → Period Lock** (moving it earlier needs a reason).
 - *"This file was already uploaded"* (bulk upload) → that exact file was processed before, so nothing
   was queued twice. Save corrected rows as a new file.
 - *"Something went wrong while …"* followed by *"Details were saved to …"* → nothing was half-saved;
@@ -305,7 +305,7 @@ name the exact file, and **System → Error logs and getting help** shows the fo
 file. Logs contain technical details only; review them before sending, as an error message can quote
 a document name.
 
-**If you need help, send the latest log file together with the result of System → Run the installation check (or verify.bat).**
+**If you need help, send the latest log file together with the result of System → Run the Installation Check (or verify.bat).**
 
 ### macOS / Linux
 
@@ -460,22 +460,22 @@ are replaced with functions that fail the test if called).
 
 | Agent | Where | Reads | Proposes | Model? |
 |---|---|---|---|---|
-| Journal drafter | Journal Entries → Draft with AI; Documents → Draft entries from this document; Reconcile → exception | documents, chart, books (read-only) | journal entries | yes |
-| Reconciliation matcher | Bank Reconciliation → Run matching | one statement, cash lines | one-to-one and split matches | PDF extraction only |
-| Exception drafter | Reconcile → Draft entries for all missing lines | diagnosed exceptions | one journal entry per line missing from the books | via the drafter |
-| Statement processor | Reconcile → Process end to end | one statement | matches, then entries for missing lines | via the above |
-| Anomaly reviewer | Close & Review → Anomaly review | posted entries, lock history, documents | review notes; reversal of an exact duplicate | no |
-| Document summarizer | Documents → Summarize and classify | one document | nothing (verified audit note) | yes |
-| Month-end checklist | Close & Review → Month-end checklist | queue, reconciliations, balances, documents, lock | optional review notes | no |
-| Document batch (run) | Documents → Process documents automatically | up to 25 documents | summaries; journal entries via the drafter | via the above |
-| Month-end pack (run) | Close & Review → Prepare month-end pack | the month's books, queue, reconciliations | review notes via the above; an Excel workbook and a PDF | no |
+| Journal drafter | Journal Entries → Draft with AI; Documents → Draft Entries from This Document; Reconcile → exception | documents, chart, books (read-only) | journal entries | yes |
+| Reconciliation matcher | Bank Reconciliation → Run Matching | one statement, cash lines | one-to-one and split matches | PDF extraction only |
+| Exception drafter | Reconcile → Draft Entries for All Missing Lines | diagnosed exceptions | one journal entry per line missing from the books | via the drafter |
+| Statement processor | Reconcile → Process End to End | one statement | matches, then entries for missing lines | via the above |
+| Anomaly reviewer | Close & Review → Anomaly Review | posted entries, lock history, documents | review notes; reversal of an exact duplicate | no |
+| Document summarizer | Documents → Summarize and Classify | one document | nothing (verified audit note) | yes |
+| Month-end checklist | Close & Review → Month-End Checklist | queue, reconciliations, balances, documents, lock | optional review notes | no |
+| Document batch (run) | Documents → Process Documents Automatically | up to 25 documents | summaries; journal entries via the drafter | via the above |
+| Month-end pack (run) | Close & Review → Prepare Month-End Pack | the month's books, queue, reconciliations | review notes via the above; an Excel workbook and a PDF | no |
 | Hands-off preparation (run) | inside Prepare the period / Prepare period close | new documents and statements | everything the runs above propose | via the above |
 | Alternative sketcher | beside "needs your judgment" notes | the client's posted history | up to two alternative entries (no model) | no |
-| Transaction assembler | Documents → Assemble one entry from several documents; Prepare everything | 2-4 documents of one transaction | one journal entry citing all of them, or a judgment note | yes |
-| Investigator | Close & Review → Investigate a difference; Posted journal (one account); Reconcile → exception; checklist | one account's posted entries, pending drafts, the latest recorded reconciliation | one review note per finding (fixes only through the one-click actions) | no |
-| Period close (run) | Close & Review → Prepare period close | a date range, new documents and statements | everything the runs above propose, plus checklist notes | via the above |
+| Transaction assembler | Documents → Assemble One Entry from Several Documents; Prepare everything | 2-4 documents of one transaction | one journal entry citing all of them, or a judgment note | yes |
+| Investigator | Close & Review → Investigate a Difference; Posted journal (one account); Reconcile → exception; checklist | one account's posted entries, pending drafts, the latest recorded reconciliation | one review note per finding (fixes only through the one-click actions) | no |
+| Period close (run) | Close & Review → Prepare Period Close | a date range, new documents and statements | everything the runs above propose, plus checklist notes | via the above |
 
-**Audit & Controls → Agent activity** lists every run: who asked, what, what it read, outcome,
+**Audit & Controls → Agent Activity** lists every run: who asked, what, what it read, outcome,
 proposals, evidence strength or the reason it declined.
 
 ### Automated runs
@@ -484,18 +484,18 @@ proposals, evidence strength or the reason it declined.
 prepared in one click. It only ever **adds proposals to the Review Queue** (and saves audited
 report files); every item still waits for a named reviewer, and approval re-checks it.
 
-- **Documents → Process documents automatically**: for each selected (or each *new*) document, a
+- **Documents → Process Documents Automatically**: for each selected (or each *new*) document, a
   cited summary and its type, then the journal entries it clearly supports, each passing the
   accounting rules, the evidence check and the duplicate check. A per-document status says what
   happened: entries proposed, summarized only (nothing to record), declined with the reason, a
   bank statement (left to reconciliation), or failed. Up to 25 documents per run.
-- **Bank Reconciliation → Process end to end** also raises a **review note** for each line it
+- **Bank Reconciliation → Process End to End** also raises a **review note** for each line it
   could not match cleanly (possible duplicate charge, booked backwards, transposed digits, booked
   to another account, ambiguous, unreadable) and shows *Step N of 5* while it works.
-- **Close & Review → Prepare month-end pack**: anomaly review for the month, the checklist with a
+- **Close & Review → Prepare Month-End Pack**: anomaly review for the month, the checklist with a
   review note for each item needing attention, the statement lines still unmatched, a
   **suggested review order** for the whole queue, and one audited Excel workbook.
-- **Hands-off preparation** (the core of **Home → Prepare the period**): upload the files you drop (optional), process every
+- **Hands-off preparation** (the core of **Home → Prepare the Period**): upload the files you drop (optional), process every
   new document first, then every new bank statement end to end, then an anomaly review; finally
   the suggested review order and one audited Excel review package. Documents go first so that the
   statement run sees their drafts and does not draft the same transaction again. Up to 25
@@ -506,9 +506,9 @@ now, 2 high-severity findings, 3 corrections, 4 entries needing care (moderate e
 possible duplicate), 5 entries ready for a quick approval, 6 bank matches, 7 other findings.
 
 **Seeing and controlling runs.** Each run has an id. The Review Queue shows, on every proposal,
-*Prepared by automated run …*; **Approve several proposals at once → Select everything from one
+*Prepared by automated run …*; **Approve Several Proposals at Once → Select everything from one
 automated run** ticks just that run's pending proposals (each is still re-checked when you
-approve). **Agent activity** shows the run itself as `▶ name (run id)` and each agent run inside it
+approve). **Agent Activity** shows the run itself as `▶ name (run id)` and each agent run inside it
 as `↳ name (part of run id)`. **Stop** asks the run to end after the current document or step;
 what was already queued stays queued and the summary says it stopped early. A run works on one
 item at a time; start the next run when the first has finished.
@@ -516,23 +516,23 @@ item at a time; start the next run when the first has finished.
 ### Finding your way: Home, the workflow strip and the tab groups
 
 **The tabs are unchanged** (same names, same order) and grouped lightly: a small label above the first
-tab of each group and a thin divider between groups: **Daily work** (Home, Documents, Ask, Journal
-Entries), **Review & reconcile** (Review Queue, Bank Reconciliation), **Close** (Close & Review) and
+tab of each group and a thin divider between groups: **Daily Work** (Home, Documents, Ask, Journal
+Entries), **Review & Reconcile** (Review Queue, Bank Reconciliation), **Close** (Close & Review) and
 **Controls** (Audit & Controls, System).
 
 **Home is the command center.** With a client selected it shows, top to bottom:
 - **the next action**: one card and one button (for example *Review 2 high-priority items*,
-  *Bring the bank reconciliation up to date*, *Ready to close: open Period lock*); in the practice client
+  *Bring the bank reconciliation up to date*, *Ready to Close: open Period Lock*); in the practice client
   it follows the practice path step by step;
-- **six key figures**, each opening where it is acted on: *Waiting for review* (high-priority queue),
-  *Bank reconciliation* (the latest reconciliation), *Documents*, *Close readiness* (Prepare period
-  close), *Period lock* and *Audit trail*;
-- **the monthly workflow**: Documents → Journal entries → Review Queue → Bank reconciliation → Close,
+- **six key figures**, each opening where it is acted on: *Waiting for Review* (high-priority queue),
+  *Bank Reconciliation* (the latest reconciliation), *Documents*, *Close Readiness* (Prepare period
+  close), *Period Lock* and *Audit Trail*;
+- **the monthly workflow**: Documents → Journal Entries → Review Queue → Bank Reconciliation → Close,
   each step with its status, and **Go straight to** shortcuts (high-priority items, everything waiting,
   latest reconciliation, prepare period close, month-end checklist, posted journal, trial balance,
   audit trail);
-- **Prepare the period** (collapsed): the preparation for steps 1 to 4 for a whole period in one run;
-- **What needs attention** and **Recent activity**, as before.
+- **Prepare the Period** (collapsed): the preparation for steps 1 to 4 for a whole period in one run;
+- **What Needs Attention** and **Recent Activity**, as before.
 
 **The workflow strip** sits at the top of Documents, Journal Entries, Review Queue, Bank Reconciliation
 and Close & Review. It marks **You are here**, shows each step's status (green: done, amber: needs
@@ -552,7 +552,7 @@ Chart of accounts, the trial balance, a proposal, the close package or a finding
 on Documents with its summary, actions and the proposals citing it; a statement opens Bank
 Reconciliation with its latest reconciliation shown (open lines and outstanding items); a run opens
 Agent activity filtered to it. Month-end checklist items link to the exact screen and filter that
-resolves them; "What needs attention" lines, the close package, review orders, judgment notes,
+resolves them; "What Needs Attention" lines, the close package, review orders, judgment notes,
 reconciliation tables, the audit trail and messages ("Proposal #12 added…") link the same way. A
 link left on screen from another client opens nothing and says so.
 
@@ -562,12 +562,12 @@ draft, says which proposal it added, and is checked again when clicked:
 
 | Where | Action | What it queues |
 |---|---|---|
-| Bank Reconciliation (click an exception), close package, judgment notes | **Draft entry for this line** | one entry recording a statement line missing from the books |
-| Same places | **Draft alternative from history** | up to two alternatives from similar posted entries |
+| Bank Reconciliation (click an exception), close package, judgment notes | **Draft Entry for This Line** | one entry recording a statement line missing from the books |
+| Same places | **Draft Alternative from History** | up to two alternatives from similar posted entries |
 | Month-end checklist (reconciliation item) | **Draft entries for N missing line(s)** | one entry per missing line of that statement |
 | Month-end checklist (anomaly item) | **Run the anomaly review now** | review notes for the month |
 | Close package (stale reconciliation) | **Process the statement again** | the matches for entries approved since |
-| Review notes about a document | **Draft entries from this document** / **Draft alternative from history** | entries / alternatives for that document |
+| Review notes about a document | **Draft Entries from This Document** / **Draft Alternative from History** | entries / alternatives for that document |
 | Review notes about duplicate or future-dated entries | **Prepare reversal of journal entry #N** | the reversal (dated after any lock) |
 
 They are hidden when not safe: a line already matched, already drafted or pointing at an existing
@@ -575,24 +575,24 @@ entry; an entry already reversed or with a reversal waiting; a document not yet 
 
 ### Preparing the close
 
-**Home → Prepare the period** (open the section below the workflow). Choose From / To (by default the period of the client's latest reconciled statement, else of its latest
+**Home → Prepare the Period** (open the section below the workflow). Choose From / To (by default the period of the client's latest reconciled statement, else of its latest
 posted entry, else of its latest entry waiting for review, else the current month), drop the
-period's documents and bank statements, click **Prepare the period**. It runs everything below (the
-same run as Close & Review → Prepare period close) and ends with a **close readiness** status:
+period's documents and bank statements, click **Prepare the Period**. It runs everything below (the
+same run as Close & Review → Prepare Period Close) and ends with a **close readiness** status:
 
-- **Nothing to close for this period** (neutral): no entry is posted, or waiting and dated in the
+- **Nothing to Close for This Period** (neutral): no entry is posted, or waiting and dated in the
   period, and no bank statement was processed for it;
-- **Needs documents**: a cash account with postings has no statement, or the latest statement ends
+- **Needs Documents**: a cash account with postings has no statement, or the latest statement ends
   before the period end;
-- **Blocked by N items**: items that would fail their checks, need your judgment or are high
+- **Blocked by N Items**: items that would fail their checks, need your judgment or are high
   severity, or a stale or unexplained reconciliation, or statement lines with no entry;
-- **Ready for review (N items)**: nothing needs research, only decisions;
-- **Ready to close**: nothing waiting, every line matched, cash reconciles: lock the period
+- **Ready for Review (N Items)**: nothing needs research, only decisions;
+- **Ready to Close**: nothing waiting, every line matched, cash reconciles: lock the period
   yourself.
 
 After you approve, click it again: statements whose account received entries since they were last
 processed are processed again, so the newly approved entries get their matches. The button is
-disabled while a run is going. **What needs attention** on Home always describes the period of the
+disabled while a run is going. **What Needs Attention** on Home always describes the period of the
 latest automated run.
 
 **Deeper assembly.** The code works out how related documents fit before the AI is asked: the
@@ -618,7 +618,7 @@ be drafted from the client's own history (no AI): the account structure of a sim
 count), the amount and date from the source; each passes the validator, the evidence check and the
 duplicate guard. Approve at most one. Alternatives are never included in bulk approval.
 
-**Assemble one entry from several documents** (Documents tab, and a step of Prepare everything and
+**Assemble One Entry from Several Documents** (Documents tab, and a step of Prepare everything and
 Prepare period close). An invoice and the receipt for its payment, a bill and the payment
 confirmation, or either with the bank statement: drafting each on its own would record the
 transaction two or three times. The assembler records it once and cites every document. Before
@@ -629,7 +629,7 @@ duplicate check. A partial payment (invoice 1,080.00, receipt 1,000.00) is there
 as a full one: you get a review note instead. Inside Prepare everything, documents whose largest
 amounts (their totals) are equal are assembled first, and are then not drafted again one by one.
 
-**Close package** (month-end pack, Prepare everything, Prepare period close; on screen, in the
+**Close Package** (month-end pack, Prepare everything, Prepare Period Close; on screen, in the
 CSV and as a PDF with sign-off):
 - *Open items*: statement lines not in the books (marked when a drafted entry is waiting),
   reversals waiting, high-severity findings, items that would fail their checks now, cash
@@ -661,8 +661,8 @@ drafted, a statement that was not read in full, and documents that do not add up
 transaction. It stays silent only when no decision is needed (already in the books, the local AI
 was unavailable, a memo with no transaction). A note is never raised twice for the same records.
 
-**Prepare period close** (Close & Review). Choose the period (From / To), drop the period's
-documents and statements, and click **Prepare period close**. In order, it:
+**Prepare Period Close** (Close & Review). Choose the period (From / To), drop the period's
+documents and statements, and click **Prepare Period Close**. In order, it:
 1. checks the period: refuses one that is entirely inside the period lock (warns when it starts
    inside it);
 2. uploads the files, assembles related documents, processes the other new documents, processes
@@ -702,7 +702,7 @@ review: that is accounting judgement).
 **How it checks (details):**
 
 On **Journal Entries → Draft with AI**, describe what to record, or choose a document under
-**Read from** (or click **Draft entries from this document** on Documents, or **Ask the AI drafter
+**Read from** (or click **Draft Entries from This Document** on Documents, or **Ask the AI drafter
 instead** on a reconciliation exception). The agent:
 
 1. reads the **selected client's** documents: a search (same retriever as Ask), one whole
@@ -739,7 +739,7 @@ can at worst produce a wrong *proposal*, which a human must still approve.
 ### Process end to end (bank statements)
 
 **In plain words.** On **Bank Reconciliation**, choose the statement and the cash account and click
-**Process end to end**. In one run it:
+**Process End to End**. In one run it:
 1. checks that the document is a bank statement of this client;
 2. reads every line and proposes matches with your posted cash entries (including one deposit
    that combines several checks, when only one combination adds up);
@@ -757,8 +757,8 @@ read in full; or match entries it drafted in the same run (approve them, then ru
 
 ### The reconciliation-matcher agent
 
-On the **Bank reconciliation** tab, pick a statement document and a cash account, then click
-**Run matching**. The model reads; code matches:
+On the **Bank Reconciliation** tab, pick a statement document and a cash account, then click
+**Run Matching**. The model reads; code matches:
 
 1. **Statement lines.**
    - **CSV statements** are parsed deterministically from the indexed chunks: every row is
@@ -793,10 +793,10 @@ On the **Bank reconciliation** tab, pick a statement document and a cash account
      code: booked on the wrong side, timing difference, booked through another account,
      possible duplicate charge, possible transposed digits, ambiguous, unverifiable, or missing
      from the books (with a hint such as "a bank fee"). Only *missing* lines need a new entry:
-     **Draft entries for all missing lines** drafts one journal proposal for each of them (through
+     **Draft Entries for All Missing Lines** drafts one journal proposal for each of them (through
      the drafter's statement-line mode) and skips the others with the reason, so nothing is
      counted twice. Selecting an exception hands it to the drafter or the voucher;
-   - **Process end to end** does all of this in one run: checks that the document reads like a
+   - **Process End to End** does all of this in one run: checks that the document reads like a
      statement, matches (one-to-one and splits), diagnoses exceptions, drafts entries for missing
      lines **only if the extraction is proven complete** (CSV read in code, or PDF opening + lines
      = closing), and reports each step. Entries it drafts are matched by the next run, after they
@@ -822,20 +822,20 @@ triggers accept every item and both sides total the same; it is immutable afterw
 
 ### Undoing a match
 
-**Bank Reconciliation → Recorded matches: review or undo** lists every recorded match
+**Bank Reconciliation → Recorded Matches: Review or Undo** lists every recorded match
 (one-to-one `M…` and split `S…`) with who approved it and its status. Click one, give a
 reason and your name, and click **Request undo**. This queues a `bank_unmatch` proposal; the
 match stays active until a reviewer approves it. Approval adds an immutable *void* row that
 points at the match (a trigger requires the approved proposal): **the match itself is never
 deleted**, and the list shows *Undone by …*. The freed lines are open again: the next
-**Run matching** proposes them afresh (as a one-to-one split match, because a line keeps its
+**Run Matching** proposes them afresh (as a one-to-one split match, because a line keeps its
 one row in `bank_matches` for good). An unmatch never changes a journal entry. Undoing is a
 human request only; no agent can ask for it.
 
 ### Entering journal entries (no JSON)
 
 All three ways of entering an entry are on the **Journal Entries** tab (sub-tabs *Enter an
-entry*, *Draft with AI*, *Bulk upload*). They build exactly the
+entry*, *Draft with AI*, *Bulk Upload*). They build exactly the
 payload the validator expects, pre-check it with that **pure validator**, and queue it with
 `review_queue.enqueue`, the same call as every other proposal. Invalid input is explained
 and **not queued**. Approval still needs a named reviewer and runs the validator again.
@@ -844,7 +844,7 @@ and **not queued**. Approval still needs a named reviewer and runs the validator
 
 - **Form.** Date picker, memo and "Proposed by", plus up to 12 lines. Each line has an
   account (pick from "code - name", or type a code, which is expanded to "code - name"), a
-  debit *or* a credit, and an optional line memo. **+ Add line** / **− Remove last line**
+  debit *or* a credit, and an optional line memo. **+ Add Line** / **− Remove Last Line**
   change the number of lines.
   - While you type, a large badge shows **Balanced** (green) or **Out of balance by X**
     (red).
@@ -853,7 +853,7 @@ and **not queued**. Approval still needs a named reviewer and runs the validator
   - After a successful submit the form clears, so the same entry is not queued twice by
     accident.
   - The proposal source is `user:<name>`.
-- **Quick entry.** Type the entry in plain words, then click **Fill voucher**. These all
+- **Quick entry.** Type the entry in plain words, then click **Fill Voucher**. These all
   work:
   - `Debit 6100 25.00, Credit 1000 25.00` and `Dr 6100 $25, Cr acct 1000 for 25.00`
   - `Debit 25.00 to 6100, credit 25.00 from 1000`
@@ -869,8 +869,8 @@ and **not queued**. Approval still needs a named reviewer and runs the validator
   - It **only fills the form**, so you review the entry before clicking **Add to review
     queue**.
   - Anything it cannot read is quoted back to you, and the form is left as it was.
-- **Bulk upload (CSV or Excel).** Drop the file on the upload area (or click it to choose),
-  then click **Check and add to review queue**. **CSV template** / **Excel template** show
+- **Bulk Upload (CSV or Excel).** Drop the file on the upload area (or click it to choose),
+  then click **Check and Add to Review Queue**. **CSV Template** / **Excel Template** show
   the exact columns, and
   `samples/bulk_upload_test.csv` / `.xlsx` contain 2 valid and 4 deliberately invalid
   entries for testing.
@@ -892,7 +892,7 @@ and **not queued**. Approval still needs a named reviewer and runs the validator
 Input cleanup is deliberately small: trimming spaces, dropping a leading `$`, converting US
 `M/D/YYYY` dates to `YYYY-MM-DD`, and reducing `6100 - Name` to `6100`. Everything else
 reaches the validator exactly as typed. The original JSON box is still available, collapsed,
-under "Advanced: propose as JSON (for technical users)"; it is not the default path.
+under "Advanced: Propose as JSON (For Technical Users)"; it is not the default path.
 
 ### Reviewing proposals (no JSON)
 
@@ -918,14 +918,14 @@ Open Review Queue** lands here with the first pending proposal already open.
   note field approves. The result appears under the buttons and names the proposal. With
   *After each decision, open the next pending proposal* ticked (the default), the next one
   opens at once.
-- **Revise as a new entry** (journal entries that are pending or rejected) prefills the
+- **Revise as a New Entry** (journal entries that are pending or rejected) prefills the
   voucher from the proposal so you can propose a corrected version. Proposals are immutable,
   so the original stays as recorded; reject it if the revision replaces it.
 
 #### Bulk approval
 
-**Approve several proposals at once** lists the pending proposals, each with its validation
-status as of now. Tick them, or use **Select all shown**, then click **Approve selected**.
+**Approve Several Proposals at Once** lists the pending proposals, each with its validation
+status as of now. Tick them, or use **Select All Shown**, then click **Approve Selected**.
 - **One reviewer:** the batch uses the reviewer name at the top; nothing happens without it.
 - **Each proposal is approved individually** through the same path as a single approval:
   fresh validation against the chart and the period lock, its own transaction, its own audit
@@ -944,7 +944,7 @@ The raw JSON is available in a collapsed "Raw proposal data" panel for auditors.
 
 ### Posted journal
 
-**Journal Entries → Posted journal** lists every posted entry, oldest first: entry number,
+**Journal Entries → Posted Journal** lists every posted entry, oldest first: entry number,
 date, memo, accounts affected (with Dr/Cr), debit and credit totals, and who approved it and
 when.
 - **Finding entries:** search by memo, account or entry number, and filter by date. A
@@ -952,7 +952,7 @@ when.
 - **Opening an entry** (click it) shows its lines, who proposed it, the rationale, and the
   approval.
 - **Read-only:** there is no edit or delete path. Corrections are reversing entries (below).
-- **Export:** **Export the full posted journal (Excel)** writes one row per line (entry, date,
+- **Export:** **Export the Full Posted Journal (Excel)** writes one row per line (entry, date,
   memo, line, account, account name, debit, credit, line memo, approved by and at, proposal,
   proposed by). The file is saved in the client's folder and recorded as `ledger.exported`
   with its SHA-256, counts and totals.
@@ -960,7 +960,7 @@ when.
 ### Reversing an entry
 
 Open a posted entry and use **Reverse this entry**: pick the reversal date (it must be after
-any period lock), enter your name and a reason, and click **Propose reversal**. This queues an
+any period lock), enter your name and a reason, and click **Propose Reversal**. This queues an
 ordinary journal-entry proposal with every debit and credit swapped, memo *Reversal of
 journal entry #N: …*, the reason in its rationale, and a link to the original. The original
 entry is never touched (posted entries are immutable in the database). An entry can be
@@ -971,7 +971,7 @@ first.
 
 ### Chart of accounts import
 
-**Audit & Controls → Chart of accounts** imports a CSV or Excel file with columns `code`,
+**Audit & Controls → Chart of Accounts** imports a CSV or Excel file with columns `code`,
 `name`, `type` (asset, liability, equity, revenue or expense; *income* and *expenses* are
 accepted) and an optional `active` (yes/no). Templates are on the screen.
 - New codes are added; unused accounts may be renamed or retyped.
@@ -986,7 +986,7 @@ accepted) and an optional `active` (yes/no). Templates are on the screen.
 
 ### Trial balance
 
-**Audit & Controls → Trial balance** (read-only, posted entries only). Leave **From** empty for
+**Audit & Controls → Trial Balance** (read-only, posted entries only). Leave **From** empty for
 balances **as of** the end date (the usual trial balance), or give both dates for the
 **activity** of a period; presets cover *as of today*, *end of last month*, *this/last
 month*, *this quarter*, *year to date* and *last year*. Columns: account code, name, type,
@@ -1045,7 +1045,7 @@ line, formatted). Each saved file's checksum is recorded in the audit trail, so 
 prove the file is unchanged. The workpaper lists proposed matches as *proposals* until they are
 approved: it never presents unapproved work as final.
 
-After **Run matching**, the screen opens with a reconciliation summary card: statement,
+After **Run Matching**, the screen opens with a reconciliation summary card: statement,
 period and cash account, then
 
 | | |
@@ -1072,12 +1072,13 @@ The status line is the same on this card, in the PDF workpaper header and in the
   lines not yet in the books are added to the book balance;
 - **Reconciled** (green): balances agree, every statement line is in the books and nothing is waiting.
 
-So a book balance of 0.00 with every statement line still open never reads as reconciled. Opening
-Bank Reconciliation shows the latest run of the selected statement and account (read from the audit
-trail; nothing runs again), in a new session too.
+So a book balance of 0.00 with every statement line still open never reads as reconciled. Choosing a
+client, and opening Bank Reconciliation, shows the latest run of the selected statement and account
+with its summary card and status (read from the audit trail; nothing runs again), also after the app
+was closed and opened again and whichever is done first.
 
-**A line is never drafted twice.** Before any drafting path (Process end to end, *Draft entries for all
-missing lines*, *Draft entry for this line*, the AI drafter for a statement line) drafts a statement
+**A line is never drafted twice.** Before any drafting path (Process End to End, *Draft Entries for All
+Missing Lines*, *Draft Entry for This Line*, the AI drafter for a statement line) drafts a statement
 line, it checks for a pending journal entry that already covers it: same cash account, same amount,
 dated within the 10-day matching window, or the split combinations the matcher accepts (two or three
 pending entries adding up to the line, one entry for two or three lines). If there is one, it says
@@ -1090,17 +1091,17 @@ line are each shown as *possible duplicate* (check carefully), never high priori
   are excluded from the totals and counted separately.
 
 Below the card are three tables: **Proposed matches**, **Statement exceptions** and
-**Outstanding ledger items**. Clicking an exception offers **Prepare a journal entry from this
+**Outstanding Ledger Items**. Clicking an exception offers **Prepare a journal entry from this
 line**, which prefills the voucher (you choose the other account), or **Ask the AI drafter
 instead**.
 
-**Download workpaper (PDF)** gives a one- to two-page workpaper: the summary above, a status
+**Download Workpaper (PDF)** gives a one- to two-page workpaper: the summary above, a status
 bar, proposed matches (split ones labelled with every journal entry), exceptions,
 outstanding items, notes and a prepared/reviewed sign-off block. Long sections are cut to
 keep it to two pages and the cut is stated; the Excel workpaper has every line. It uses the built-in PDF
 font, so it looks the same on every PC.
 
-**Download workpaper (Excel)** gives the full workpaper: the header block (client, period,
+**Download Workpaper (Excel)** gives the full workpaper: the header block (client, period,
 prepared by, generated at, cash account, statement, status), then sections:
 - *Reconciliation summary*: statement balances, outstanding items, adjusted bank balance, book
   balance, statement items not in the books, adjusted book balance, unexplained difference;
@@ -1127,13 +1128,13 @@ same result); or lock the period for you.
 
 **Details:**
 
-- **Month-end checklist** (pick the month, **Build checklist**): the review queue, pending items
+- **Month-End Checklist** (pick the month, **Build Checklist**): the review queue, pending items
   that would fail now, each cash account's reconciliation and its open exceptions, review notes,
   pending reversals, uncategorized/suspense balances, negative cash, unreadable documents, the
   anomaly review, the audit trail and the period lock, each *done*, *open* or *needs attention*
   with where to fix it. **Export to Excel** (audited) for the working papers; **Raise review notes**
   for the items needing attention.
-- **Anomaly review**: fixed rules over posted entries and documents (duplicate entries, postings
+- **Anomaly Review**: fixed rules over posted entries and documents (duplicate entries, postings
   into a period that had been closed, negative cash at a month end, suspense postings, large
   manual entries without a document, round amounts, revenue debited or expenses credited,
   future dates, unreadable or unused documents). Each finding is a **review note** in the
@@ -1150,9 +1151,9 @@ is a separate proposal.
 app explains the difference: what the books show, what the bank statement shows, the exact
 difference and how much of it items in transit and unrecorded statement lines account for, then
 the likely causes **ranked by confidence** with the entries and statement lines involved, and **one
-recommended next step**. Start it from **Close & Review → Investigate a difference**, from the
-**Posted journal** filtered to one account (**Investigate this account**), from a statement
-exception in **Bank Reconciliation** (**Explain this difference**: that line comes first), or from
+recommended next step**. Start it from **Close & Review → Investigate a Difference**, from the
+**Posted Journal** filtered to one account (**Investigate This Account**), from a statement
+exception in **Bank Reconciliation** (**Explain This Difference**: that line comes first), or from
 the **month-end checklist** (reconciliation, holding-account and negative-cash items).
 
 **It will not:** invent a figure (no AI model is used: every amount is a posted entry, a pending
@@ -1178,11 +1179,11 @@ drafter can create from a cited statement line after the period lock.
 **The note:** the conclusion goes to the Review Queue as one **review note** (source
 `agent:investigator`) when there is something to act on. Investigating the same facts again, or
 opening the same finding from a statement line, reports the existing note instead of adding one; a
-dismissed note can be raised again. Each run is in **Agent activity**.
+dismissed note can be raised again. Each run is in **Agent Activity**.
 
 ### Period lock (close the books)
 
-**Audit & Controls → Period lock**. The current lock is also shown in the header (every
+**Audit & Controls → Period Lock**. The current lock is also shown in the header (every
 screen), on Home, on Journal Entries and on the Review Queue. Setting "lock entries dated on or before *date*"
 means no
 journal entry dated on or before that day can be queued as valid, approved or posted. It is
@@ -1228,8 +1229,8 @@ a row to the audit log, as do batch approvals (`proposal.batch_started` /
 reports (`reconciliation.report_saved`), trial-balance exports, chart imports, reversals,
 split matches and undone matches. Each row hashes the previous one, and every action has a
 plain-English description on screen (a test checks that no action lacks one). Opening
-**Audit & Controls** verifies the chain at once, **Verify audit trail integrity** re-runs it,
-and the *Audit trail* card on Home verifies on every visit. Verification recomputes the
+**Audit & Controls** verifies the chain at once, **Verify Audit Trail Integrity** re-runs it,
+and the *Audit Trail* card on Home verifies on every visit. Verification recomputes the
 chain and detects any row edited or removed outside the app.
 
 **Independent checkpoints.** A hash chain cannot, on its own, detect someone with file
@@ -1238,18 +1239,18 @@ recomputes every hash). So at every export and period-lock change, or on **Recor
 now**, the chain head (event number and hash) is copied into the client-list database
 (`registry.sqlite3`, which has its own append-only hash chain), and exported reports print
 the checkpoint they were made at. Verification and the Home card check every checkpoint
-against the client's chain and report *Audit trail REWRITTEN* if one no longer matches or is
+against the client's chain and report *Audit Trail REWRITTEN* if one no longer matches or is
 missing. A rewrite now has to forge two databases and every report already handed out. Chat
 questions and answers are kept in `chat_log`, together with the chunk ids that were shown
 to the model.
 
 ### Archiving a client (never a deletion)
 
-**In plain words.** When a client is finished, **Archive client…** (next to *+ New client*, or System →
-*Archive the selected client…*) takes it out of the client list without deleting anything. Type the
-client's name exactly (capital letters count) to enable **Archive client**; **Cancel** closes the
+**In plain words.** When a client is finished, **Archive Client…** (next to *+ New Client*, or System →
+*Archive the Selected Client…*) takes it out of the client list without deleting anything. Type the
+client's name exactly (capital letters count) to enable **Archive Client**; **Cancel** closes the
 dialog. The client disappears from the list, no client is selected, and the message links to
-**System → Archived clients**, which lists every archived client with its archive date and a
+**System → Archived Clients**, which lists every archived client with its archive date and a
 **Restore** button. Restore puts it back exactly as it was and selects it.
 
 **What happens on disk.** The client's whole folder (database, documents, search index, reports)
@@ -1274,7 +1275,7 @@ is missing. A backup restore refuses an archived client (restore it from the arc
 per client under `clients\<client id>\` (`client.sqlite3`, `documents\`, `vectors\`, `reports\`).
 The program folder (`.venv`, scripts) holds no client data and can be deleted and set up again.
 
-**Export a backup (do this regularly).** **Audit & Controls → Backup → Export client backup** writes
+**Export a backup (do this regularly).** **Audit & Controls → Backup → Export Client Backup** writes
 one ZIP to `<data folder>\backups\<client id>\`: a consistent copy of the database (safe while the
 app runs), the original documents, the search index, the saved reports, and a manifest with every
 file's SHA-256 and the audit-trail head. The export is recorded in the audit trail with the ZIP's
@@ -1305,7 +1306,7 @@ present, copy the `…-backup-…` file to `client.sqlite3`, and use the **previ
 **The client list (`registry.sqlite3`) was lost.** Restore each client from its backup ZIP as above;
 restore adds it back to a new client list.
 
-**What "Audit trail verified" means.** Every event (upload, proposal, approval, posting, match,
+**What "Audit Trail verified" means.** Every event (upload, proposal, approval, posting, match,
 export…) is chained to the previous one by a hash, so an edited, removed or reordered event breaks
 the chain. **Independent checkpoints** (the chain head copied into the client list at every export,
 backup and period-lock change) also catch a rewrite of the *whole* history. Home, Audit & Controls,
@@ -1373,7 +1374,7 @@ summary arithmetic, and that the real web server starts with telemetry off. Over
   current document or step, which can take as long as the local model needs for that item). A run
   cannot be resumed; start it again and it picks up only what is still new. A document is "new"
   until a proposal uses it or a run processed it, so a declined document is not retried by
-  *Process all new documents* (tick it to retry).
+  *Process All New Documents* (tick it to retry).
 - **Assembly**: three patterns only (same amount, amounts that add up, partial payment with a
   shared reference or a balance note). Discounts, netted fees, one payment for several invoices and
   foreign currency become judgment notes. "Already recorded" needs the documents' reference in an
@@ -1381,7 +1382,7 @@ summary arithmetic, and that the real web server starts with telemetry off. Over
 - **Alternatives** follow the client's history only: a new vendor gets no sketch. Two alternatives
   for one item are mutually exclusive; the app keeps them out of bulk approval and warns, but a
   reviewer who approves both one by one would record the item twice.
-- **Close package**: the cash position covers asset accounts named like cash or bank (or used in
+- **Close Package**: the cash position covers asset accounts named like cash or bank (or used in
   a reconciliation); the unexplained difference relies on the latest reconciliation of the period.
 - **High priority** uses fixed thresholds (5,000.00; 14 days), not the client's materiality.
 - **Reconciliation**:
@@ -1399,7 +1400,7 @@ summary arithmetic, and that the real web server starts with telemetry off. Over
   corrections go through the voucher). An optional "proposer cannot approve own entry"
   (segregation of duties) rule is not built. The period lock is one date per client; it has
   no per-period open/close history beyond the audit trail.
-- **Chart of accounts**: accounts cannot be merged or renumbered (by design, to protect
+- **Chart of Accounts**: accounts cannot be merged or renumbered (by design, to protect
   posted history); there is no parent/sub-account hierarchy.
 - **Reports**: data exports are Excel workbooks with static values (no live formulas: totals are
   computed by the app, so they match the audited figures). The PDF uses the built-in Latin-1 font, so

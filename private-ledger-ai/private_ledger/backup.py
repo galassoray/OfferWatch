@@ -169,7 +169,7 @@ def restore_client_backup(manager: WorkspaceManager, zip_path: Path, actor: str 
         raise BackupError("This backup was made by a newer version of the app; install that version to restore it.")
     client_id = manifest["client_id"]
     if manager.is_archived(client_id):
-        raise BackupError("This client is archived. Restore it from System → Archived clients instead (its folder "
+        raise BackupError("This client is archived. Restore it from System → Archived Clients instead (its folder "
                           "is kept in the archive); a backup restore would create a second copy.")
     root = manager.settings.clients_dir / client_id
     if root.exists():

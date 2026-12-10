@@ -209,7 +209,7 @@ def find_anomalies(conn, date_from: str | None = None, date_to: str | None = Non
             out.append(Finding("unused_document", "low", f"Document {d['name']} supports no entry yet",
                                f"No proposal cites '{d['name']}'. It may hold transactions not yet recorded.",
                                document_ids=[d["id"]],
-                               suggested_action="Use Draft entries from this document, or ignore if it is reference only."))
+                               suggested_action="Use Draft Entries from This Document, or ignore if it is reference only."))
     out.sort(key=lambda f: (SEVERITY_ORDER[f.severity], f.rule, f.entry_ids, f.document_ids))
     return out
 

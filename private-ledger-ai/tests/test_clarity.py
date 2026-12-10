@@ -17,27 +17,27 @@ def test_practice_path_names_the_exact_next_click_at_every_step(settings, tmp_pa
     assert q.is_practice(ws) and not q.is_practice(svc.workspaces.create("Real Co"))
 
     step, what, click = q.practice_step(ws)
-    assert (step, what) == (1, "Approve the 7 sample journal entries") and "Select all shown" in click
+    assert (step, what) == (1, "Approve the 7 sample journal entries") and "Select All Shown" in click
     review_queue.approve_batch(conn, [p["id"] for p in review_queue.list_proposals(conn)], "RG")
 
     step, what, click = q.practice_step(ws)
-    assert step == 2 and "practice_bank_statement.csv" in click and "Process end to end" in click
+    assert step == 2 and "practice_bank_statement.csv" in click and "Process End to End" in click
     doc = conn.execute("SELECT id FROM documents").fetchone()["id"]
     r = svc.process_statement(ws.id, doc, "1000")
 
     step, what, click = q.practice_step(ws)
     # 5 matches + a "needs your judgment" note for the interest line no entry could be drafted for.
-    assert step == 3 and what.startswith("Approve the 6 proposals") and "Approve selected" in click
+    assert step == 3 and what.startswith("Approve the 6 proposals") and "Approve Selected" in click
     assert [review_queue.get_proposal(conn, p)["kind"] for p in r.note_proposal_ids] == ["review_note"]
     review_queue.approve_batch(conn, [p["id"] for p in review_queue.list_proposals(conn)], "RG")
 
     step, _, click = q.practice_step(ws)
-    assert step == 4 and "Download workpaper (PDF)" in click
+    assert step == 4 and "Download Workpaper (PDF)" in click
     r = svc.process_statement(ws.id, doc, "1000")
     recon_report.export_pdf(ws, r.recon, "RG", tmp_path)
 
     step, what, click = q.practice_step(ws)
-    assert (step, what) == (5, "Practice path complete") and "+ New client" in click
+    assert (step, what) == (5, "Practice path complete") and "+ New Client" in click
 
 
 def test_the_extra_pass_for_a_drafted_entry_is_explained(settings, tmp_path):

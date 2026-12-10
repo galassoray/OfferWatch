@@ -130,7 +130,7 @@ def test_main_tabs_keep_their_names_and_order_and_are_grouped():
     assert main == [("Home", "home"), ("Documents", "docs"), ("Ask", "ask"), ("Journal Entries", "journal"),
                     ("Review Queue", "review"), ("Bank Reconciliation", "recon"), ("Close & Review", "close"),
                     ("Audit & Controls", "audit"), ("System", "system")]
-    for group, tab in (("Daily work", "home"), ("Review & reconcile", "review"), ("Close", "close"),
+    for group, tab in (("Daily Work", "home"), ("Review & Reconcile", "review"), ("Close", "close"),
                        ("Controls", "audit")):
         # a visual label with empty alternative text: the tab's accessible name stays its own
         assert f'button[data-tab-id="{tab}"]::before {{ content: "{group}"; content: "{group}" / ""; }}' in THEME

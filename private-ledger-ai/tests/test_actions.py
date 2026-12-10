@@ -102,7 +102,7 @@ def test_prepare_reversal_from_a_finding_only_enqueues_once(recon_books, monkeyp
         "title": "Entries #2 and #3 look alike", "severity": "medium", "finding": "Same amount and accounts twice",
         "rule": "duplicate_entries", "entry_ids": [2, 3]})
     offered = actions.for_proposal(ws, review_queue.get_proposal(conn, note))
-    assert offered == [("Prepare reversal of journal entry #3", f"act:reverse:3:{note}")]
+    assert offered == [("Prepare Reversal of Journal Entry #3", f"act:reverse:3:{note}")]
     forbid_writers(monkeypatch)
     before = snapshot(conn)
     r = actions.perform(svc, ws.id, offered[0][1], proposer="RG")
@@ -128,7 +128,7 @@ def test_judgment_notes_offer_their_actions(recon_books):
     pr = svc.process_statement(ws.id, doc, "1000")
     note = review_queue.get_proposal(conn, pr.note_proposal_ids[0])
     labels = [label for label, _ in actions.for_proposal(ws, note)]
-    assert labels == ["Draft entry for this line with the AI", "Draft alternative from history"]
+    assert labels == ["Draft Entry for This Line with the AI", "Draft Alternative from History"]
     assert actions.for_proposal(ws, review_queue.get_proposal(conn, 1)) == []           # approved entry: none
 
 

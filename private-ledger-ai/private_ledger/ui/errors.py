@@ -45,8 +45,8 @@ def message(what: str, exc: BaseException) -> str:
     return (f"Something went wrong while {what}. {explain(exc)} Nothing was half-saved: every change is written "
             "in one database transaction, so it either happened completely or not at all."
             + (f" Technical details were saved to {log}. If you need help, send that file together with the result "
-               "of System → Run the installation check." if log else
-               " If you need help, send the result of System → Run the installation check."))
+               "of System → Run the Installation Check." if log else
+               " If you need help, send the result of System → Run the Installation Check."))
 
 
 def guarded(what: str):

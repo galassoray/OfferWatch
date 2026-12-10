@@ -3,7 +3,7 @@
 The Windows installer ships ``installed.json`` next to the ``private_ledger`` package
 (``<install folder>\\app\\installed.json``). Its presence switches the wording of start-up and
 repair advice from the developer scripts (``run.bat``, ``setup.bat``, ``verify.bat``) to what an
-installed user has: the Start menu, the installer itself and **System → Run the installation check**.
+installed user has: the Start menu, the installer itself and **System → Run the Installation Check**.
 
 Nothing here reads or writes the data folder.
 """
@@ -47,7 +47,7 @@ def start_hint() -> str:
 
 
 def check_hint() -> str:
-    return ("open Start menu → Private Ledger AI → Check the installation (or System → Run the installation check)"
+    return ("open Start menu → Private Ledger AI → Check the installation (or System → Run the Installation Check)"
             if is_installed() else "run verify.bat")
 
 

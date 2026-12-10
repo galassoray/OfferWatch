@@ -25,7 +25,7 @@ def fmt_ts(iso: str | None, seconds: bool = False) -> str:
 
 
 SUPPORT_SENTENCE = ("If you need help, send the latest log file together with the"
-                    " result of System → Run the installation check (or verify.bat).")
+                    " result of System → Run the Installation Check (or verify.bat).")
 
 
 def log_status(log_dir) -> tuple[str, str, str]:
@@ -170,7 +170,7 @@ def header_html(h: HeaderState) -> str:
         pills.append(("warn", "Offline guard off"))
     tips = {"sample": "This client holds sample data only; it is separate from your real clients.",
             "lock": "Nothing dated on or before this day can be changed.",
-            "open": "No period is locked yet (Audit & Controls → Period lock).",
+            "open": "No period is locked yet (Audit & Controls → Period Lock).",
             "ok": "", "warn": "See the System tab for what to do.", "bad": "See the System tab for what to do."}
     pill_html = "".join(
         f'<span class="pla-pill {k}" title="{esc(_pill_tip(k, t, tips))}"><span class="dot" aria-hidden="true"></span>'
@@ -221,7 +221,7 @@ def kpi_grid(cards: list[str]) -> str:
 def activity_list(events: list[tuple[str, str, str]]) -> str:
     """events: (iso time, actor, plain-language description)."""
     if not events:
-        return empty_state("No activity yet", "Uploads, proposals, approvals and exports in this client appear "
+        return empty_state("No Activity Yet", "Uploads, proposals, approvals and exports in this client appear "
                            "here, newest first.", "Next: upload a document, or enter a journal entry.")
     from private_ledger.navigation import linkify
     rows = "".join(f'<li><span class="when">{esc(fmt_ts(t))}</span><span class="who">{esc(actor_label(a))}</span>'
@@ -380,12 +380,12 @@ def close_package_html(pkg, accounts=frozenset(), documents: dict | None = None)
     o = pkg.open_items
     waiting = sum(o.waiting.values())
     drafted = sum(1 for u in o.unmatched if u.get("drafted"))
-    cards = [kpi("Waiting for review", str(waiting), f"{len(o.blocked)} to fix or reject first",
+    cards = [kpi("Waiting for Review", str(waiting), f"{len(o.blocked)} to fix or reject first",
                  "attn" if o.blocked else ""),
-             kpi("High-priority findings", str(len(o.high_notes)), "decide on these first", "attn" if o.high_notes else ""),
-             kpi("Statement lines not in the books", str(len(o.unmatched)),
+             kpi("High-Priority Findings", str(len(o.high_notes)), "decide on these first", "attn" if o.high_notes else ""),
+             kpi("Statement Lines Not in the Books", str(len(o.unmatched)),
                  f"{drafted} with a drafted entry waiting" if drafted else "after matching"),
-             kpi("Reversals waiting", str(len(o.pending_reversals)), "corrections to approve or reject")]
+             kpi("Reversals Waiting", str(len(o.pending_reversals)), "corrections to approve or reject")]
     acts = "".join(f"<li>{lk(a.split('. ', 1)[1] if a.startswith('Step ') else a)}</li>" for a in pkg.next_actions)
     blockers = getattr(pkg, "blockers", [])
     others = getattr(pkg, "other_blockers", [])
@@ -399,12 +399,12 @@ def close_package_html(pkg, accounts=frozenset(), documents: dict | None = None)
             continue
         fixes.append(f"<li>Statement line {esc(u['date'])} {esc(u['description'])} {esc(u['amount'])} "
                      f"({nav.a(nav.recon(u['document_id'], u['account']), 'account ' + u['account'])}) is not in the "
-                     f"books: {nav.act(f'act:draft_line:{u["document_id"]}:{u["account"]}:{u["line_ref"]}', 'Draft entry for this line')}</li>")
+                     f"books: {nav.act(f'act:draft_line:{u["document_id"]}:{u["account"]}:{u["line_ref"]}', 'Draft Entry for This Line')}</li>")
     for c in pkg.cash:
         if c.stale and c.document_id:
             fixes.append(f"<li>Account {nav.a(nav.recon(c.document_id, c.account), c.account)}: entries were posted "
                          f"after its statement was processed: "
-                         f"{nav.act(f'act:process:{c.document_id}:{c.account}', 'Process the statement again')}</li>")
+                         f"{nav.act(f'act:process:{c.document_id}:{c.account}', 'Process the Statement Again')}</li>")
     nice = getattr(pkg, "nice", [])
     aging_rows = "".join(
         f"<tr><td>{esc(a['category'].split(' (')[0])}</td>" + "".join(
@@ -440,10 +440,10 @@ def close_package_html(pkg, accounts=frozenset(), documents: dict | None = None)
     table = ("<table class='pla-cash'><thead><tr><th>Cash account</th><th>Opening</th><th>Money in</th><th>Money out"
              "</th><th>Closing (books)</th><th>Statement</th><th>Unexplained</th><th>Waiting</th></tr></thead>"
              f"<tbody>{rows}</tbody></table>") if pkg.cash else "<div class='pla-help'>No cash account.</div>"
-    return (f'<div class="pla-closepack"><div class="pla-section">Close package · {esc(pkg.start)} to {esc(pkg.end)}'
+    return (f'<div class="pla-closepack"><div class="pla-section">Close Package · {esc(pkg.start)} to {esc(pkg.end)}'
             f"</div>{readiness_html(getattr(pkg, 'readiness', None))}{kpi_grid(cards)}"
-            f"<div class='pla-section'>Suggested next actions, in order</div><ol>{acts}</ol>{extra}"
-            "<div class='pla-section'>Cash position (posted entries only)</div>" + table +
+            f"<div class='pla-section'>Suggested Next Actions, in Order</div><ol>{acts}</ol>{extra}"
+            "<div class='pla-section'>Cash Position (Posted Entries Only)</div>" + table +
             "<div class='pla-help'>Balances come from posted entries only. <b>Unexplained</b> is what remains after "
             "outstanding items and statement lines not yet in the books (0.00 = reconciled; <b>re-run</b> = entries were "
             "posted after the statement was processed). <b>Waiting</b> counts "
@@ -457,17 +457,17 @@ def attention_card(high: int, lines: list[str], last_run: str = "", readiness=No
     from private_ledger import navigation as nav
     head = ""
     if readiness is not None and (lines or last_run):
-        head = readiness_html(readiness).replace("Close readiness:", f"Close readiness ({period[0]} to {period[1]}):"
-                                                 if period[0] else "Close readiness:", 1)
+        head = readiness_html(readiness).replace("Close Readiness:", f"Close Readiness ({period[0]} to {period[1]}):"
+                                                 if period[0] else "Close Readiness:", 1)
     if not lines and not last_run:
-        return ('<div class="pla-attn ok"><div class="t">What needs attention</div><div>Nothing urgent: no '
+        return ('<div class="pla-attn ok"><div class="t">What Needs Attention</div><div>Nothing urgent: no '
                 "high-priority items, statements reconciled or not yet processed.</div></div>")
     links = links or [None] * len(lines)
     body = "".join(f"<li>{nav.a(t, x) if t else esc(x)}</li>" for x, t in zip(lines, links)) or "<li>Nothing urgent.</li>"
     run = (f'<div class="run">Latest automated run '
            + (nav.a(nav.run(run_id), run_id) if run_id else "") + f": {esc(last_run)}</div>" if last_run else "")
-    title = (nav.a(nav.queue("high"), f"What needs attention · {plural(high, 'high-priority item')}") if high
-             else esc("What needs attention"))
+    title = (nav.a(nav.queue("high"), f"What Needs Attention · {plural(high, 'high-priority item')}") if high
+             else esc("What Needs Attention"))
     return (f'<div class="pla-attn{" hot" if high else ""}"><div class="t">{title}</div>{head}<ul>{body}</ul>'
             f'{run}</div>')
 
@@ -477,7 +477,7 @@ def readiness_html(r) -> str:
     if r is None:
         return ""
     kind = {"ready": "success", "review": "info", "blocked": "warning", "needs_documents": "warning"}.get(r.level, "info")
-    return banner(kind, f"Close readiness: {r.label}", r.summary)
+    return banner(kind, f"Close Readiness: {r.label}", r.summary)
 
 
 # ------------------------------------------------------------------ account discrepancy investigation
@@ -519,9 +519,9 @@ def investigation_html(inv, accounts=frozenset(), documents=None) -> str:
     step = inv.recommended
     body = esc(step.text)
     if step.kind == "action" and not step.drafts_entry:
-        body += " " + nav.act(step.target, "Do it now (adds a proposal to the Review Queue)")
+        body += " " + nav.act(step.target, "Do It Now (Adds a Proposal to the Review Queue)")
     elif step.kind == "action":
-        body += " Use <b>Draft the recommended entry</b> below."
+        body += " Use <b>Draft the Recommended Entry</b> below."
     elif step.kind in ("existing", "manual") and step.target:
         body += " " + nav.a(step.target, "Open it")
     tag = {"action": "One click", "existing": "Already prepared", "manual": "Needs a person", "none": "Nothing to do"}
@@ -586,11 +586,11 @@ def investigation_html(inv, accounts=frozenset(), documents=None) -> str:
                          + f'</div><div class="why">{link_text(c.why)}</div>'
                          + (f'<div class="refs">Involved: {ref_links(c.refs)}</div>' if c.refs else "")
                          + f'<div class="fix"><b>{fix_tag}:</b> {fix}</div></li>')
-        parts.append(section("Likely causes, most likely first", len(inv.causes)) + '<ol class="pla-inv-causes">'
+        parts.append(section("Likely Causes, Most Likely First", len(inv.causes)) + '<ol class="pla-inv-causes">'
                      + "".join(items) + "</ol>")
 
     if inv.gaps:
-        parts.append(section("Could not read or verify") + '<ul class="pla-inv-gaps">'
+        parts.append(section("Could Not Read or Verify") + '<ul class="pla-inv-gaps">'
                      + "".join(f"<li>{link_text(g)}</li>" for g in inv.gaps) + "</ul>")
 
     # the posted entries behind the balance (cited ones first)
@@ -603,15 +603,15 @@ def investigation_html(inv, accounts=frozenset(), documents=None) -> str:
         more = (f' <span class="pla-inv-dim">({len(inv.entries) - len(shown)} more: '
                 f'{nav.a(nav.account(inv.account), "see them all in the posted journal")})</span>'
                 if len(inv.entries) > len(shown) else "")
-        parts.append(section("Posted entries on this account in the period", len(inv.entries)) + more
+        parts.append(section("Posted Entries on This Account in the Period", len(inv.entries)) + more
                      + '<table class="pla-cash pla-inv-entries"><tr><th>Date</th><th>Entry</th><th>Memo</th>'
                      f"<th>Effect on {esc(inv.account)}</th></tr>{rows}</table>")
     if inv.pending:
-        parts.append(section("Waiting for review (not in any balance)", len(inv.pending)) + "<ul>" + "".join(
+        parts.append(section("Waiting for Review (Not in Any Balance)", len(inv.pending)) + "<ul>" + "".join(
             f'<li>{nav.a(nav.proposal(p["id"]), f"proposal #{p["id"]}")} {esc(p["date"])} {esc(p["memo"])}: '
             f'{esc(money(p["effect_cents"]))}</li>' for p in inv.pending[:10]) + "</ul>")
 
-    parts.append(section("Sources used") + '<div class="pla-inv-sources">'
+    parts.append(section("Sources Used") + '<div class="pla-inv-sources">'
                  + ref_links(inv.citations) + "</div>"
                  + '<div class="pla-inv-dim">Every figure above comes from posted entries, pending proposals or the '
                    "recorded reconciliation. Nothing was estimated or generated by an AI model.</div>")
@@ -625,8 +625,8 @@ def actions_label(target: str) -> str:
     _, args = nav.parse(target)
     name = args[0] if args else ""
     if name == "reverse" and len(args) > 1:
-        return f"Prepare reversal of #{args[1]}"
-    return actions.NAMES.get(name, "Do it")
+        return f"Prepare Reversal of #{args[1]}"
+    return actions.NAMES.get(name, "Do It")
 
 
 # ------------------------------------------------------------------ about, what's new, progress
@@ -642,7 +642,7 @@ def about_html(version: str, description: str, local: str, rows: list[tuple[str,
 def whats_new_html(version: str, notes: list[str]) -> str:
     if not notes:
         return ""
-    return (f'<div class="pla-new" role="status"><div class="t">What\'s new in version {esc(version)}</div><ul>'
+    return (f'<div class="pla-new" role="status"><div class="t">What\'s New in Version {esc(version)}</div><ul>'
             + "".join(f"<li>{esc(n)}</li>" for n in notes) + "</ul></div>")
 
 
@@ -656,7 +656,7 @@ def saved_html(title: str, path, token: str) -> str:
     from private_ledger import navigation as nav
     return (f'<div class="pla-banner success" role="status"><span class="t">{esc(title)} saved to your Downloads '
             f'folder</span><div class="body"><code class="pla-path">{esc(path)}</code><div class="pla-fileacts">'
-            + nav.a(f"file:open:{token}", "Open") + " " + nav.a(f"file:show:{token}", "Show in folder")
+            + nav.a(f"file:open:{token}", "Open") + " " + nav.a(f"file:show:{token}", "Show in Folder")
             + "</div></div></div>")
 
 
@@ -665,7 +665,7 @@ STATE_WORD = {"done": "done", "attn": "needs attention", "todo": "to do"}
 
 
 def workflow_html(steps, current: str | None = None, next_hint=None, title: str = "") -> str:
-    """The monthly workflow as one slim strip: Documents -> Journal entries -> Review Queue -> Bank
+    """The monthly workflow as one slim strip: Documents -> Journal Entries -> Review Queue -> Bank
     reconciliation -> Close. Each step is a link (navigation target) with what is there now; the
     current screen is marked "You are here"; ``next_hint`` (sentence, target, link text) says what
     typically comes next. ``steps``: ui.queries.FlowStep. All text is escaped."""
@@ -689,7 +689,7 @@ def workflow_html(steps, current: str | None = None, next_hint=None, title: str 
     return (f'<nav class="pla-flow" aria-label="Monthly workflow">{head}<ol>{"".join(items)}</ol>{nxt}</nav>')
 
 
-def shortcuts_html(links: list[tuple[str, str]], title: str = "Go straight to") -> str:
+def shortcuts_html(links: list[tuple[str, str]], title: str = "Go Straight To") -> str:
     """A row of shortcut chips: (label, navigation target)."""
     from private_ledger.navigation import href
     chips = "".join(f'<a class="pla-chip" href="{href(t)}">{esc(label)}</a>' for label, t in links)

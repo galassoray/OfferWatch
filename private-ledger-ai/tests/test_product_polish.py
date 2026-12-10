@@ -32,8 +32,8 @@ def test_practice_client_is_found_among_other_clients_and_reused(settings):
 def test_the_practice_client_has_an_entry_point_outside_the_first_screen():
     source = (PKG / "ui" / "app.py").read_text(encoding="utf-8")
     # System → Sample data (always visible), and beside "+ New client" (visible when clients exist).
-    for label in ("Open the practice client (sample data)", "Start a fresh practice client",
-                  "Or open the practice client (sample data)", "Open a practice client (sample data)"):
+    for label in ("Open the Practice Client (Sample Data)", "Start a Fresh Practice Client",
+                  "Or Open the Practice Client (Sample Data)", "Open a Practice Client (Sample Data)"):
         assert f'"{label}"' in source, label
     assert source.count("find_practice_clients") >= 1
 
@@ -54,7 +54,7 @@ def test_whats_new_shows_once_after_an_update_and_never_on_a_fresh_install(tmp_p
     (upgraded / release.STATE_FILE).write_text("{not json", encoding="utf-8")
     assert release.load_state(upgraded) == {}                                # a damaged file is not a crash
     html = ui.whats_new_html(release.VERSION, notes)
-    assert f"What's new in version {release.VERSION}" in html and all(ui.esc(n) in html for n in notes)
+    assert f"What's New in Version {release.VERSION}" in html and all(ui.esc(n) in html for n in notes)
     assert ui.whats_new_html(release.VERSION, []) == ""
 
 
@@ -144,13 +144,13 @@ def test_unexpected_failures_never_show_internals(exc, tmp_path):
     errors.set_log_dir(tmp_path / "logs")
     screen = errors.message("doing the thing", exc)
     assert screen.startswith("Something went wrong while doing the thing.")
-    assert "Run the installation check" in screen
+    assert "Run the Installation Check" in screen
     assert all(leak not in screen.replace(str(tmp_path), "") for leak in LEAKS)
     assert plain.technical(exc).startswith(type(exc).__name__)               # kept for support, never shown
 
 
 def test_support_sentence_points_inside_the_app():
-    assert "System → Run the installation check" in ui.SUPPORT_SENTENCE
+    assert "System → Run the Installation Check" in ui.SUPPORT_SENTENCE
 
 
 def test_no_user_facing_text_names_the_assistant_or_shows_stack_traces():

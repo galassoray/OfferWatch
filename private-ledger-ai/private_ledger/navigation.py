@@ -4,11 +4,11 @@ A **target** is a short string: ``kind:arg[:arg...]``.
 
 =====================  ==================================================================
 ``proposal:N``         Review Queue, proposal N open (any status)
-``entry:N``            Journal Entries → Posted journal, filtered to entry N, its lines open
+``entry:N``            Journal Entries → Posted Journal, filtered to entry N, its lines open
 ``account:CODE``       Posted journal filtered to the account, the account highlighted
 ``document:N``         Documents, document N selected with its summary, actions and uses
 ``docname:NAME``       the same, for a document known only by its file name
-``run:ID``             Audit & Controls → Agent activity filtered to the automated run
+``run:ID``             Audit & Controls → Agent Activity filtered to the automated run
 ``recon:DOC:ACCOUNT``  Bank Reconciliation with that statement and account selected and
                        the latest reconciliation's exceptions and outstanding items shown
 ``queue:FILTER``       Review Queue with a filter: high, pending, notes, entries, matches
@@ -41,24 +41,24 @@ QUEUE_FILTERS = {"high": ("High priority", "All types"), "pending": ("Pending", 
 SCREENS = {
     "home": ("home", "", "Home"),
     "docs": ("docs", "", "Documents"),
-    "journal": ("journal", "je_posted", "Posted journal"),
-    "voucher": ("journal", "je_form", "Enter an entry"),
+    "journal": ("journal", "je_posted", "Posted Journal"),
+    "voucher": ("journal", "je_form", "Enter an Entry"),
     "draft": ("journal", "je_ai", "Draft with AI"),
-    "bulk": ("journal", "je_bulk", "Bulk upload"),
+    "bulk": ("journal", "je_bulk", "Bulk Upload"),
     "review": ("review", "", "Review Queue"),
     "recon": ("recon", "", "Bank Reconciliation"),
-    "period-close": ("close", "cl_period", "Prepare period close"),
-    "checklist": ("close", "cl_checklist", "Month-end checklist"),
-    "anomaly": ("close", "cl_anomaly", "Anomaly review"),
-    "investigate": ("close", "cl_investigate", "Close & Review → Investigate a difference"),
-    "audit": ("audit", "au_trail", "Audit trail"),
-    "activity": ("audit", "au_activity", "Agent activity"),
+    "period-close": ("close", "cl_period", "Prepare Period Close"),
+    "checklist": ("close", "cl_checklist", "Month-End Checklist"),
+    "anomaly": ("close", "cl_anomaly", "Anomaly Review"),
+    "investigate": ("close", "cl_investigate", "Close & Review → Investigate a Difference"),
+    "audit": ("audit", "au_trail", "Audit Trail"),
+    "activity": ("audit", "au_activity", "Agent Activity"),
     "backup": ("audit", "au_backup", "Backup"),
-    "lock": ("audit", "au_lock", "Period lock"),
-    "chart": ("audit", "au_chart", "Chart of accounts"),
-    "trial-balance": ("audit", "au_tb", "Trial balance"),
+    "lock": ("audit", "au_lock", "Period Lock"),
+    "chart": ("audit", "au_chart", "Chart of Accounts"),
+    "trial-balance": ("audit", "au_tb", "Trial Balance"),
     "system": ("system", "", "System"),
-    "archived": ("system", "", "System → Archived clients"),
+    "archived": ("system", "", "System → Archived Clients"),
 }
 
 
@@ -369,11 +369,11 @@ def checklist_links(ws: Workspace, item, month: str) -> tuple[str, str]:
         return md(screen("docs"), "Documents (Maintenance: retry indexing)"), ""
     if key == "anomaly":
         action = "" if item.status == "done" else md(f"act:anomaly:{month}", "Run the anomaly review now")
-        return md(screen("anomaly"), "Close & Review → Anomaly review"), action
+        return md(screen("anomaly"), "Close & Review → Anomaly Review"), action
     if key == "audit":
-        return md(screen("audit"), "Audit & Controls → Audit trail"), ""
+        return md(screen("audit"), "Audit & Controls → Audit Trail"), ""
     if key == "lock":
-        return md(screen("lock"), "Audit & Controls → Period lock (you lock it; the app never does)"), ""
+        return md(screen("lock"), "Audit & Controls → Period Lock (you lock it; the app never does)"), ""
     return "", ""
 
 

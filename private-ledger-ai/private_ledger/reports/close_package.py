@@ -76,7 +76,7 @@ class OpenItems:
 class Readiness:
     """One scannable status for the close (computed in code, read-only)."""
     level: str          # empty | needs_documents | blocked | review | ready
-    label: str          # "Needs documents" | "Blocked by 3 items" | "Ready for review (12 items)" | "Ready to close"
+    label: str          # "Needs Documents" | "Blocked by 3 Items" | "Ready for Review (12 Items)" | "Ready to Close"
     summary: str        # the reasons, in one or two sentences
     blocking: int = 0   # items that block the close outright
     to_review: int = 0  # items that only need a decision
@@ -295,11 +295,11 @@ def next_actions(pkg: ClosePackage) -> list[str]:
         drafted = sum(1 for u in o.unmatched if u.get("drafted"))
         acts.append(f"Bank Reconciliation: {len(o.unmatched)} statement line(s) are not in the books yet"
                     + (f" ({drafted} already have a drafted entry waiting)" if drafted else "")
-                    + ". After approving the entries, run Process end to end again so they are matched.")
+                    + ". After approving the entries, run Process End to End again so they are matched.")
     for c in pkg.cash:
         if c.stale:
             acts.append(f"Bank Reconciliation: entries were posted to account {c.account} after its statement was "
-                        "last processed; run Process end to end again to refresh the reconciliation and the open "
+                        "last processed; run Process End to End again to refresh the reconciliation and the open "
                         "items.")
         elif c.unexplained_cents:
             acts.append(f"Bank Reconciliation: account {c.account} has an unexplained difference of "
@@ -315,10 +315,10 @@ def next_actions(pkg: ClosePackage) -> list[str]:
         acts.append(f"Review Queue: acknowledge or dismiss the other {len(other)} finding(s) ({_ids(other)}).")
     if not acts:
         acts.append("Nothing is waiting and every statement line is matched. When you are satisfied, lock the period "
-                    "yourself on Audit & Controls → Period lock (the app never locks it for you).")
+                    "yourself on Audit & Controls → Period Lock (the app never locks it for you).")
     else:
         acts.append("Then download this package again for the file and, when nothing blocks the close, lock the "
-                    "period yourself on Audit & Controls → Period lock (the app never locks it for you).")
+                    "period yourself on Audit & Controls → Period Lock (the app never locks it for you).")
     return [f"Step {n}. {a}" for n, a in enumerate(acts, 1)]
 
 
@@ -359,7 +359,7 @@ def default_month(ws: Workspace, today: str | None = None) -> str:
     return default_period(ws, today)[1][:7]
 
 
-EMPTY_LABEL = "Nothing to close for this period"
+EMPTY_LABEL = "Nothing to Close for This Period"
 
 
 def readiness(pkg: ClosePackage) -> Readiness:
@@ -379,12 +379,12 @@ def readiness(pkg: ClosePackage) -> Readiness:
         [u for u in o.unmatched if not u.get("drafted")]
     decisions = len(pkg.blockers)
     if missing:
-        return Readiness("needs_documents", "Needs documents",
+        return Readiness("needs_documents", "Needs Documents",
                          "Upload and process: " + "; ".join(missing) + ". The period cannot be reconciled without "
                          "them.", len(missing), decisions)
     if hard or hard_other:
         n = len(hard) + len(hard_other)
-        return Readiness("blocked", f"Blocked by {n} item{'s' if n != 1 else ''}",
+        return Readiness("blocked", f"Blocked by {n} Item{'s' if n != 1 else ''}",
                          f"{len(hard)} proposal(s) would fail their checks, need your judgment or are high severity"
                          + (f"; {len(hard_other)} reconciliation issue(s) (stale or unexplained figures, statement "
                             "lines with no entry)" if hard_other else "")
@@ -392,13 +392,13 @@ def readiness(pkg: ClosePackage) -> Readiness:
                          "decided before the close.", n, decisions)
     if decisions or pkg.priority:
         n = len(pkg.priority)
-        return Readiness("review", f"Ready for review ({n} item{'s' if n != 1 else ''})",
+        return Readiness("review", f"Ready for Review ({n} Item{'s' if n != 1 else ''})",
                          f"Nothing needs research: {decisions} item(s) change the period's figures or complete the "
                          f"reconciliation, {n - decisions} are informational. Work down the suggested order.",
                          0, decisions)
-    return Readiness("ready", "Ready to close",
+    return Readiness("ready", "Ready to Close",
                      "Nothing is waiting, every statement line is matched and the cash reconciles. Lock the period "
-                     "yourself on Audit & Controls → Period lock when you are satisfied.", 0, 0)
+                     "yourself on Audit & Controls → Period Lock when you are satisfied.", 0, 0)
 
 
 def statement_coverage(conn, start: str, end: str) -> list[str]:
@@ -511,7 +511,7 @@ def render_pdf(pkg: ClosePackage, *, title: str, client_name: str, prepared_by: 
                      "a decision before the period closes, and the order to work in.",
                 "Status", (f"{r0.label}. {pkg.headline}" if r0 else pkg.headline),
                 (pkg.next_actions[0] if pkg.next_actions else "Nothing is waiting: lock the period when you are "
-                 "satisfied (Audit & Controls -> Period lock)."),
+                 "satisfied (Audit & Controls -> Period Lock)."),
                 {"ready": "good", "blocked": "attention", "needs_documents": "attention",
                  "empty": "info"}.get(getattr(r0, "level", ""),
                                                                                           "info"))

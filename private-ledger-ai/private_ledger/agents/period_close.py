@@ -10,7 +10,7 @@ One user-triggered run, composed only of existing propose-only pieces:
    documents into one entry (optional); process the other new documents; process each new bank
    statement end to end (matches incl. splits, diagnosis, entries for missing lines, review notes);
    anomaly review limited to the range.
-3. **Month-end checklist for every month in the range**, with a review note for each item that
+3. **Month-End Checklist for every month in the range**, with a review note for each item that
    needs attention (``month_end``).
 4. **Statements processed again** when entries were approved for their account since they were
    last processed (so the matches for those entries are proposed in the same click), then the
@@ -95,7 +95,7 @@ def check_range(start: str, end: str, lock: str | None) -> tuple[str | None, lis
         return f"Choose a period of at most {MAX_DAYS} days.", []
     if lock and end <= lock:
         return (f"The books are locked through {lock}, so nothing can be posted in this period. Choose a later "
-                "period, or lift the lock yourself on Audit & Controls → Period lock if it must be reopened."), []
+                "period, or lift the lock yourself on Audit & Controls → Period Lock if it must be reopened."), []
     warnings = []
     if lock and start <= lock:
         warnings.append(f"The books are locked through {lock}: entries dated on or before it would fail their "

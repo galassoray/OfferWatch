@@ -3,7 +3,7 @@
 C1  a statement line that a pending entry already covers is never drafted again, on any drafting path,
     and two pending entries for the same cash line are never "high priority" or "quick approval";
 C2  a reconciliation is "Reconciled" only when it is complete (three states, same wording everywhere);
-H1  an empty period is "Nothing to close for this period";
+H1  an empty period is "Nothing to Close for This Period";
 H2  the workflow strip and Home agree with a close run the moment it finishes;
 H3  default periods follow the client's data (the practice client is March 2026);
 H5  Bank Reconciliation shows the latest run when it opens.
@@ -305,16 +305,16 @@ def test_a_brand_new_client_has_nothing_to_close(settings):
     ws = svc.workspaces.create("Harbor Dental LLC", "RG")
     r = svc.prepare_period_close(ws.id, "2026-03-01", "2026-03-31")
     rd = r.package.readiness
-    assert (rd.level, rd.label) == ("empty", "Nothing to close for this period")
+    assert (rd.level, rd.label) == ("empty", "Nothing to Close for This Period")
     assert "Ready" not in rd.label and "Ready" not in r.message
     home = q.attention(ws).readiness
-    assert (home.level, home.label) == ("empty", "Nothing to close for this period")
+    assert (home.level, home.label) == ("empty", "Nothing to Close for This Period")
     step = next(s for s in q.workflow(ws).steps if s.key == "close")
-    assert (step.status, step.state) == ("Nothing to close for this period", "todo")     # neutral, not amber
-    assert close_package.readiness_status(r.package) == ("Nothing to close for this period", "info")
+    assert (step.status, step.state) == ("Nothing to Close for This Period", "todo")     # neutral, not amber
+    assert close_package.readiness_status(r.package) == ("Nothing to Close for This Period", "info")
     sheet = load_workbook(r.export.saved).worksheets[0]
     row = next(n for n in range(2, 14) if sheet.cell(n, 1).value == "Status")
-    assert sheet.cell(row, 2).value == "Nothing to close for this period"
+    assert sheet.cell(row, 2).value == "Nothing to Close for This Period"
 
 
 def test_an_empty_month_of_a_busy_client_is_not_ready_either(unapproved):
@@ -347,19 +347,19 @@ def test_after_a_close_run_the_strip_home_and_banner_agree_with_the_queue(unappr
     for _ in range(3):
         svc.process_statement(ws.id, doc, "1000")
         approve_all(ws)
-    assert q.attention(ws).readiness.label == "Ready to close"                     # before: nothing waiting
+    assert q.attention(ws).readiness.label == "Ready to Close"                     # before: nothing waiting
     demo = build_app(svc)
     out = handler(demo, "run_period_close")(ws.id, "2026-03-01", "2026-03-31", None, None, True,
                                              progress=lambda *a, **k: None)
     banner = text_of(out[0])
     waiting = q.queue_counts(ws)["pending"]
-    assert waiting and f"Ready for review ({waiting} items)" in banner              # the run raised findings
+    assert waiting and f"Ready for Review ({waiting} Items)" in banner              # the run raised findings
     strips = handler(demo, "flow_all")(ws.id)                                       # refreshed right after
     close_strip, review_strip = strips[4], strips[2]
-    assert f"Ready for review ({waiting} items)" in close_strip and "Everything is decided" not in close_strip
+    assert f"Ready for Review ({waiting} Items)" in close_strip and "Everything is decided" not in close_strip
     assert f"{waiting} waiting" in review_strip and f"{waiting} items still wait in the Review Queue" in close_strip
     home = handler(demo, "home")(ws.id)
-    assert f"Ready for review ({waiting} items)" in text_of(home[5]) and "Ready to close" not in text_of(home[1])
+    assert f"Ready for Review ({waiting} Items)" in text_of(home[5]) and "Ready to Close" not in text_of(home[1])
     for button in ("hands_btn", "pc_btn", "pack_btn", "me_notes_btn", "an_btn"):    # every close action refreshes
         assert f"after_close_run({button}.click(" in APP_SOURCE, button
     chain = APP_SOURCE[APP_SOURCE.index("def after_close_run(event):"):]
@@ -380,9 +380,9 @@ def test_bank_reconciliation_shows_the_latest_run_in_a_fresh_session(unapproved)
     shown = text_of(out[0])
     assert "Latest reconciliation:" in shown and "No reconciliation run yet" not in shown
     assert before.sentence in shown and "practice_bank_statement.csv · 2026-03-01 to 2026-03-31" in shown
-    assert out[-1] == f"{doc}:1000"
+    assert out[-1].startswith(f"{doc}:1000:")
     # already on screen: nothing is reloaded; a link's selection is kept when the tab opens
-    assert all(x == gr.skip() for x in handler(demo, "recon_open")(ws.id, doc, "1000", f"{doc}:1000"))
+    assert all(x == gr.skip() for x in handler(demo, "recon_open")(ws.id, doc, "1000", out[-1]))
     kept, _, _ = handler(demo, "recon_choices")(ws.id, doc, "1000")
     assert kept.value == doc
     # rebuilt from the audit trail: the same figures and state as the run itself

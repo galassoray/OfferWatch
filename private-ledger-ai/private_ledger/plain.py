@@ -21,8 +21,8 @@ def explain(exc: BaseException) -> str:
         return ("The database refused this change because it would break one of its safety rules (for example, "
                 "posted entries and the audit trail can never be edited). Nothing was changed.")
     if isinstance(exc, sqlite3.DatabaseError):
-        return ("This client's database could not be read or written. Next step: System → Run the installation "
-                "check, which says what is wrong and how to restore from a backup if needed.")
+        return ("This client's database could not be read or written. Next step: System → Run the Installation "
+                "Check, which says what is wrong and how to restore from a backup if needed.")
     if type(exc).__name__ in ("OllamaError", "ConnectError", "ConnectTimeout", "ReadTimeout") or "ollama" in low:
         return ("The local AI (Ollama) did not answer. Start 'Ollama' from the Start menu, check the System tab, "
                 "then try again. Documents, entries and reviews keep working without it.")
@@ -39,7 +39,7 @@ def explain(exc: BaseException) -> str:
     if isinstance(exc, TimeoutError):
         return "It took too long and was stopped. Try again; with large files, try one at a time."
     return ("It stopped because of an unexpected problem. Try once more; if it happens again, run System → Run "
-            "the installation check.")
+            "the Installation Check.")
 
 
 def technical(exc: BaseException) -> str:

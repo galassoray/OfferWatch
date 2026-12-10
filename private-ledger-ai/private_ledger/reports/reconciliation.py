@@ -161,7 +161,7 @@ def reconciliation_state(result: ReconResult, statuses: dict[int, str],
     common = dict(pending_matches=matches, pending_drafts=drafts, open_lines=open_lines)
     if sm["status"] == "difference":
         return ReconState("difference", f"Not reconciled: unexplained difference of {_m(sm['difference'])}",
-                          "find it before sign-off (Close & Review, Investigate a difference, explains it line by "
+                          "find it before sign-off (Close & Review, Investigate a Difference, explains it line by "
                           "line)", "attention", "investigate before sign-off", **common)
     if sm["status"] == "no_statement_balance":
         return ReconState("no_statement_balance", "Statement balance not available",
@@ -176,7 +176,7 @@ def reconciliation_state(result: ReconResult, statuses: dict[int, str],
     if open_lines:
         return ReconState("open_items", f"Balances agree once {_n(open_lines, 'item is', 'items are')} recorded",
                           f"{_n(open_lines, 'statement line is', 'statement lines are')} not in the books yet; record "
-                          "them (Draft entries for all missing lines), approve them in the Review Queue, then "
+                          "them (Draft Entries for All Missing Lines), approve them in the Review Queue, then "
                           "reconcile again", "attention", "statement lines are not in the books yet", **common)
     return ReconState("reconciled", "Reconciled",
                       "adjusted bank and book balances agree, every statement line is in the books and nothing is "

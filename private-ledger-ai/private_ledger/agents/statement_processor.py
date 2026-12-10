@@ -88,7 +88,7 @@ NOTE_RULES = {  # category -> (severity, title, suggested action)
     "possible_duplicate": ("high", "possible duplicate bank charge",
                            "Compare with the statement; if the bank charged twice, ask for a refund. Do not book it twice."),
     "booked_backwards": ("high", "entry booked on the wrong side",
-                         "Reverse the related entry (Posted journal -> Reverse this entry) and book it on the right side."),
+                         "Reverse the related entry (Posted Journal -> Reverse This Entry) and book it on the right side."),
     "transposed_digits": ("medium", "possible transposed digits",
                           "Check the amount on the source document; reverse and re-enter the related entry if it is wrong."),
     "other_account": ("medium", "booked through another account",

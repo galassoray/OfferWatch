@@ -224,6 +224,33 @@ keyboard focus order: tabs, then the strip's steps and Next link, then the scree
 
 Tests: `tests/test_status_accuracy.py` (22). Re-run of the review's sequences in the browser: all pass.
 
+## 10. Restart regression and Title Case
+
+- **H5 after a restart** - on a real Windows install, after the app was closed and opened again, Bank
+  Reconciliation showed *No reconciliation run yet* although a completed run existed. Cause: the run
+  was loaded only when the tab was opened; when the tab was already on screen and the client was
+  chosen afterwards (the order a reopened window gives), the client switch blanked the area and no
+  "tab opened" event followed. Fix: the client switch's own first, instant step now reads the latest
+  run of the client's first statement and cash account and shows its summary card, status and
+  results in the same screen update (read-only: one audit-trail read; nothing is matched or
+  drafted). Opening the tab and picking another statement or account still load it too; a newer run
+  replaces the one on screen. If the read fails, the area says *Loading the latest reconciliation…*
+  and opening the tab retries; it never claims there is no run.
+- **Title Case** for buttons, download buttons, main tabs and sub-tabs, tab-group labels, collapsible
+  section headers, page and section titles, empty-state titles, close readiness labels (e.g. *Nothing
+  to Close for This Period*, *Ready for Review (3 Items)*), workflow-strip steps and Next links,
+  Home's action button and shortcuts, and one-click action links. Guidance text that names a control
+  quotes the new label. Sentences, messages, table cells and exported report titles are unchanged.
+
+Tests: `tests/test_restart_reconciliation.py` (a run made, then a NEW Python process on the same data
+folder builds the app and performs the client switch exactly as wired: the latest run, its card and
+its three-state status are shown and nothing in the database changes; the load is the switch's first
+step; a failed read never blocks the switch; a newer run replaces the shown one). Browser: after a
+full restart of the app, both orders (tab first, then client; client first, then tab) show the card,
+never *No reconciliation run yet*. 1024 px, light and dark: Home, Review Queue, Bank Reconciliation,
+Close & Review (4 sub-tabs) and Audit & Controls (6 sub-tabs) have no lower-case label, no clipped
+button or tab and no horizontal scroll.
+
 ## Remaining limitations
 
 - The WebView2 download path has not been exercised on Windows in this environment (see Verification).

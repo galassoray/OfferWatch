@@ -200,7 +200,7 @@ def build_checklist(ws: Workspace, month: str, now: str | None = None) -> Checkl
         locked = bool(lock and lock >= end)
         add(Item("lock", f"Lock {month} once everything above is done", DONE if locked else OPEN,
                  f"Locked through {lock}." if locked else (f"Locked only through {lock}." if lock else "No period lock "
-                 "set.") + " Lock it in Audit & Controls → Period lock after review.", "audit"))
+                 "set.") + " Lock it in Audit & Controls → Period Lock after review.", "audit"))
     finally:
         conn.close()
     return cl

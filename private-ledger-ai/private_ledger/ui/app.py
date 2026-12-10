@@ -63,9 +63,9 @@ MANUAL_EXAMPLE = json.dumps({
         {"account": "1000", "credit": "25.00"},
     ],
 }, indent=2)
-NO_CLIENT = ui.empty_state("No client selected",
+NO_CLIENT = ui.empty_state("No Client Selected",
                            "Every screen works on one client at a time.",
-                           "Next: choose a client in Client workspace at the top, or click + New client.")
+                           "Next: choose a client in Client workspace at the top, or click + New Client.")
 
 
 def H(value="", **kwargs) -> gr.HTML:
@@ -118,31 +118,31 @@ def build_app(services: Services) -> gr.Blocks:
             return ""
         return ui.banner("info", f"Books are locked through {lock}",
                          f"{where} dated on or before {lock} will be refused. Use a later date, or change the "
-                         "lock on Audit & Controls → Period lock.")
+                         "lock on Audit & Controls → Period Lock.")
 
     def audit_note(cid, action: str) -> str:
         seq = q.latest_event_seq(ws_of(cid), action)
         return f" Recorded in the audit trail as event #{seq}." if seq else ""
 
     # ================================================================ home
-    HOME_HINT = ('<div class="pla-flow-hint">The usual month runs left to right. <b>Prepare the period</b> (below) '
+    HOME_HINT = ('<div class="pla-flow-hint">The usual month runs left to right. <b>Prepare the Period</b> (below) '
                  "does the preparation for steps 1 to 4 for a whole period in one run: entries, bank matches, review "
                  "notes, workpapers and the close package. You still decide every item in the Review Queue.</div>")
 
     # The practice path's own next click (q.practice_step), so the button always matches the card.
     PRACTICE_BUTTON = {1: ("Open Review Queue", "review"), 2: ("Open Bank Reconciliation", "screen:recon"),
                        3: ("Open Review Queue", "review"), 4: ("Open Bank Reconciliation", "screen:recon"),
-                       5: ("Open Trial balance", "screen:trial-balance")}
+                       5: ("Open Trial Balance", "screen:trial-balance")}
 
     def shortcuts(f) -> str:
-        links = ([("High-priority items", navigation.queue("high"))] if f.high else []) + [
-            ("Everything waiting for review", navigation.queue("pending")),
-            ("Latest reconciliation", f.recon_target),
-            ("Prepare period close", navigation.screen("period-close")),
-            ("Month-end checklist", navigation.screen("checklist")),
-            ("Posted journal", navigation.screen("journal")),
-            ("Trial balance", navigation.screen("trial-balance")),
-            ("Audit trail", navigation.screen("audit"))]
+        links = ([("High-Priority Items", navigation.queue("high"))] if f.high else []) + [
+            ("Everything Waiting for Review", navigation.queue("pending")),
+            ("Latest Reconciliation", f.recon_target),
+            ("Prepare Period Close", navigation.screen("period-close")),
+            ("Month-End Checklist", navigation.screen("checklist")),
+            ("Posted Journal", navigation.screen("journal")),
+            ("Trial Balance", navigation.screen("trial-balance")),
+            ("Audit Trail", navigation.screen("audit"))]
         return ui.shortcuts_html(links)
 
     def home_cards(d, f) -> str:
@@ -162,26 +162,26 @@ def build_app(services: Services) -> gr.Blocks:
                                          ui.plural(f.pending_matches, "match", "matches") if f.pending_matches else "",
                                          ui.plural(f.pending_notes, "note") if f.pending_notes else ""] if x)
         cards = [
-            ui.kpi("Waiting for review", str(d.pending), detail or "nothing waiting", "attn" if d.pending else "good",
+            ui.kpi("Waiting for Review", str(d.pending), detail or "nothing waiting", "attn" if d.pending else "good",
                    navigation.queue("high") if f.high else navigation.queue("pending"),
                    "Open the Review Queue"),
-            ui.kpi("Bank reconciliation", recon[0], recon[1], recon[2], f.recon_target,
+            ui.kpi("Bank Reconciliation", recon[0], recon[1], recon[2], f.recon_target,
                    "Open the latest reconciliation"),
             ui.kpi("Documents", str(d.docs_total),
                    f"{d.docs_waiting} not searchable yet" if d.docs_waiting else
                    ("all searchable" if d.docs_total else "none uploaded"), "attn" if d.docs_waiting else "",
                    navigation.screen("docs"), "Open Documents"),
-            ui.kpi("Close readiness", r.label.split(" (")[0] if r is not None and not f.locked else
+            ui.kpi("Close Readiness", r.label.split(" (")[0] if r is not None and not f.locked else
                    ("Locked" if f.locked else "Not prepared"),
                    (f"{r.label.split(' (', 1)[1].rstrip(')')} · " if r is not None and " (" in r.label and
                     not f.locked else "") + period,
                    "good" if (f.locked or (r is not None and r.level == "ready")) else
                    ("attn" if r is not None and r.level in ("blocked", "needs_documents") else ""),
-                   navigation.screen("period-close"), "Open Prepare period close"),
-            ui.kpi("Period lock", "Locked" if d.lock_date else "Open",
+                   navigation.screen("period-close"), "Open Prepare Period Close"),
+            ui.kpi("Period Lock", "Locked" if d.lock_date else "Open",
                    f"through {d.lock_date}" if d.lock_date else "no lock set", "",
-                   navigation.screen("lock"), "Open Period lock"),
-            ui.kpi("Audit trail", "Verified" if d.audit_ok else "BROKEN",
+                   navigation.screen("lock"), "Open Period Lock"),
+            ui.kpi("Audit Trail", "Verified" if d.audit_ok else "BROKEN",
                    f"{d.audit_events} events, hash chain intact" if d.audit_ok else d.audit_problem,
                    "good" if d.audit_ok else "bad", navigation.screen("audit"), "Open the audit trail"),
         ]
@@ -194,10 +194,10 @@ def build_app(services: Services) -> gr.Blocks:
             has_clients = bool(client_choices())
             title = ui.page_title("Welcome to Private Ledger AI",
                                   "Private, local bookkeeping assistance. AI proposes; you approve.")
-            choose = ui.empty_state("Choose a client to begin",
+            choose = ui.empty_state("Choose a Client to Begin",
                                     "Pick a client in the Client workspace list above to see its overview.",
                                     "Next: open the Client workspace list at the top and choose a client, or click "
-                                    "+ New client.") if has_clients else ""
+                                    "+ New Client.") if has_clients else ""
             return (title, choose, "", gr.Button(visible=False), "home", "",
                     gr.Column(visible=not has_clients), gr.Column(visible=has_clients), "")
         ws = ws_of(cid)
@@ -233,12 +233,12 @@ def build_app(services: Services) -> gr.Blocks:
         if not d.audit_ok:
             next_html = ui.banner("danger", "The audit trail failed verification",
                                   f"{d.audit_problem}. Stop and investigate before approving anything.")
-        flow = (ui.workflow_html(f.steps, None, None, "This client's monthly workflow") + HOME_HINT + shortcuts(f))
+        flow = (ui.workflow_html(f.steps, None, None, "This Client's Monthly Workflow") + HOME_HINT + shortcuts(f))
         page = ui.page_title(d.client_name, "Where this client stands, and the next thing to do")
         return (page, path + home_cards(d, f), next_html, gr.Button(value=label, visible=True), target,
                 ui.attention_card(att.high, att.lines, att.last_run, att.readiness, att.period, att.links,
                                   att.run_id)
-                + ui.section("Recent activity") + ui.activity_list(d.recent), gr.Column(visible=False),
+                + ui.section("Recent Activity") + ui.activity_list(d.recent), gr.Column(visible=False),
                 gr.Column(visible=True), flow)
 
     FLOW_KEYS = ("docs", "journal", "review", "recon", "close")
@@ -299,7 +299,7 @@ def build_app(services: Services) -> gr.Blocks:
                 gr.Info(f"Opened {name}", duration=3)
                 return (gr.Dropdown(choices=client_choices(), value=cid),
                         ui.banner("success", f"Opened {name}", "Your existing practice client (sample data only). "
-                                  "To practice again from the beginning, click Start a fresh practice client on the "
+                                  "To practice again from the beginning, click Start a Fresh Practice Client on the "
                                   "System tab."))
         dropdown, msg = practice_client(progress)
         return dropdown, msg or (ui.banner("success", "Practice client ready", "Sample entries are waiting in the "
@@ -362,7 +362,7 @@ def build_app(services: Services) -> gr.Blocks:
             "warning", "Archive this client?",
             f"<b class='pla-archive-name'>{ui.esc(name)}</b> will disappear from the client list. Its data is "
             "<b>kept</b>: the whole folder (database, documents, search index, reports) moves to the archive "
-            "folder, nothing is deleted, and you can restore it from System → Archived clients. To confirm, "
+            "folder, nothing is deleted, and you can restore it from System → Archived Clients. To confirm, "
             "type the client name exactly as shown (capital letters count).", raw_body=True)
         return gr.Column(visible=True), head, "", gr.Button(interactive=False), cid, ""
 
@@ -378,7 +378,7 @@ def build_app(services: Services) -> gr.Blocks:
         """Returns: client, dialog, typed, go, target, error, message, archived list."""
         keep = [gr.skip()] * 8
         if not target or cid != target:
-            keep[5] = ui.banner("warning", "The selected client changed", "Open Archive client again.")
+            keep[5] = ui.banner("warning", "The selected client changed", "Open Archive Client again.")
             return keep
         progress(0.3, desc="Archiving: moving the client's folder to the archive…")
         try:
@@ -391,7 +391,7 @@ def build_app(services: Services) -> gr.Blocks:
             "success", f"Archived {a.name}",
             f"It is no longer in the client list. Nothing was deleted: its folder is kept in "
             f"<code>archived/{ui.esc(a.folder)}</code> ({a.files} file(s)). "
-            + navigation.a(navigation.screen("archived"), "Open Archived clients") + " to restore it.", raw_body=True)
+            + navigation.a(navigation.screen("archived"), "Open Archived Clients") + " to restore it.", raw_body=True)
         return (gr.Dropdown(choices=client_choices(), value=None), gr.Column(visible=False), "",
                 gr.Button(interactive=False), None, "", msg, archived_items())
 
@@ -424,7 +424,7 @@ def build_app(services: Services) -> gr.Blocks:
             return gr.Dataframe(value=[], visible=False), "", ui.section("Documents", 0)
         rows = q.doc_rows(ws_of(cid))
         empty = "" if rows else ui.empty_state(
-            "No documents yet", "Drop bank statements, invoices or exports above, then click Upload and index.",
+            "No Documents Yet", "Drop bank statements, invoices or exports above, then click Upload and Index.",
             "Supported: " + ", ".join(sorted(SUPPORTED)))
         return gr.Dataframe(value=rows, visible=bool(rows)), empty, ui.section("Documents", len(rows))
 
@@ -601,7 +601,7 @@ def build_app(services: Services) -> gr.Blocks:
                 [gr.skip()] * (3 + MAX_FORM_LINES + 4 * MAX_FORM_LINES)
         new = max(2, len(parsed.lines))
         msg = ui.banner("success", f"Filled {len(parsed.lines)} line(s) from your text",
-                        "Check the voucher below, then click Add to review queue."
+                        "Check the voucher below, then click Add to Review Queue."
                         + ("" if parsed.date else " No date was given: pick one."))
         rows = [gr.Row(visible=i < new) for i in range(MAX_FORM_LINES)]
         return [msg, parsed.date or gr.skip(), parsed.memo or gr.skip(), new, *rows,
@@ -754,7 +754,7 @@ def build_app(services: Services) -> gr.Blocks:
         from private_ledger.reports import month_end as month_end_report
         out = month_end_report.export_workbook(ws_of(cid), cl, services.actor, services.settings.upload_tmp_dir / "reports",
                                           audit.utc_now())
-        return (ui.banner("success", "Checklist ready", "Click Download checklist (Excel) to save it. A copy is kept "
+        return (ui.banner("success", "Checklist ready", "Click Download Checklist (Excel) to save it. A copy is kept "
                           "in this client's folder." + audit_note(cid, "month_end.exported")),
                 gr.DownloadButton(value=str(out.download),
                                                                                          visible=True))
@@ -800,7 +800,7 @@ def build_app(services: Services) -> gr.Blocks:
         if not cid or not doc:
             return gr.skip(), gr.skip(), gr.skip()
         name = next((d["original_name"] for d in q.list_documents(ws_of(cid)) if str(d["id"]) == str(doc)), "")
-        return (None, ui.banner("info", f"Reading from {name}", "Click Draft proposals. Add an instruction to focus "
+        return (None, ui.banner("info", f"Reading from {name}", "Click Draft Proposals. Add an instruction to focus "
                                 "the AI on one transaction, or leave it empty to draft every entry the document "
                                 "supports."), gr.Button(visible=False))
 
@@ -894,7 +894,7 @@ def build_app(services: Services) -> gr.Blocks:
             return ui.banner("warning", "Select a client first"), hide, gr.skip()
         if not only_new and not selected:
             return ui.banner("warning", "Tick the documents to process first",
-                             "Or click Process all new documents."), hide, gr.skip()
+                             "Or click Process All New Documents."), hide, gr.skip()
         ids = None if only_new else [int(x) for x in selected]
         if only_new and not document_batch.new_document_ids(ws_of(cid)):
             return (ui.banner("info", "No new documents", "Every searchable document is already used by a proposal or "
@@ -962,7 +962,7 @@ def build_app(services: Services) -> gr.Blocks:
         dd = drafter_docs(cid)
         return (gr.Tabs(selected="journal"), gr.Tabs(selected="je_ai"),
                 gr.Dropdown(choices=dd.choices, value=str(doc_id)), "", None,
-                ui.banner("info", f"Reading from {name}", "Click Draft proposals. Add an instruction to focus the "
+                ui.banner("info", f"Reading from {name}", "Click Draft Proposals. Add an instruction to focus the "
                           "AI on one transaction, or leave it empty to draft every entry the document supports."),
                 gr.Button(visible=False))
 
@@ -1017,11 +1017,11 @@ def build_app(services: Services) -> gr.Blocks:
             empty = ""
         elif status_label == "Pending":
             step = q.next_step(q.dashboard(ws))
-            empty = ui.empty_state("Nothing is waiting for review",
+            empty = ui.empty_state("Nothing Is Waiting for Review",
                                    "Proposals from the journal entry form, bulk uploads and the AI agents appear here.",
                                    f"Next: {step[0]} ({step[2].removeprefix('Open ')}).")
         else:
-            empty = ui.empty_state("No proposals match this filter",
+            empty = ui.empty_state("No Proposals Match This Filter",
                                    f"Showing {status_label or 'Pending'} · {kind_label or 'All types'}: nothing in this client fits.",
                                    "Next: under Show, click All (and under Type, All types) to see every proposal.")
         label = f"Review Queue ({c['pending']})" if c["pending"] else "Review Queue"
@@ -1045,7 +1045,7 @@ def build_app(services: Services) -> gr.Blocks:
     def load_proposal(cid, pid):
         """Returns: summary, json, decision panel visibility."""
         if not cid or not pid:
-            return (ui.empty_state("Select a proposal", "Its details, evidence and checks open here.",
+            return (ui.empty_state("Select a Proposal", "Its details, evidence and checks open here.",
                                    "Next: click a row in the list above, or any #number link in the app."), None,
                     gr.Column(visible=False))
         ws = ws_of(cid)
@@ -1130,7 +1130,7 @@ def build_app(services: Services) -> gr.Blocks:
         if not cid:
             return ui.banner("warning", "Select a client first")
         if not selected:
-            return ui.banner("warning", "Nothing selected", "Tick the proposals to approve, or use Select all shown.")
+            return ui.banner("warning", "Nothing selected", "Tick the proposals to approve, or use Select All Shown.")
         alts = q.alternatives_among(ws_of(cid), selected)
         selected = [i for i in selected if int(i) not in alts]
         if not selected:
@@ -1171,7 +1171,7 @@ def build_app(services: Services) -> gr.Blocks:
             d = q.dashboard(ws_of(cid))
             nxt = (f"Approve the {d.pending_journal} waiting in the Review Queue." if d.pending_journal else
                    "Enter your first entry on the Enter an entry tab (or Draft with AI, or Bulk upload).")
-            return ("", ui.empty_state("No posted entries yet",
+            return ("", ui.empty_state("No Posted Entries Yet",
                                        "Entries appear here only after a reviewer approves them in the Review Queue.",
                                        f"Next: {nxt}"),
                     gr.Dataframe(value=[], visible=False))
@@ -1199,7 +1199,7 @@ def build_app(services: Services) -> gr.Blocks:
                             + (" · balanced" if dr == cr else " · OUT OF BALANCE"),
                             "Read-only. Posted entries cannot be edited or deleted; correct them with a reversing "
                             "entry, which goes through the Review Queue.")
-        empty = "" if shown else ui.empty_state("No entries match the filter",
+        empty = "" if shown else ui.empty_state("No Entries Match the Filter",
                                                 f"{ui.plural(len(everything), 'posted entry', 'posted entries')} in "
                                                 "total; none matches the search and dates above.",
                                                 "Next: clear the search box and the From/To dates.")
@@ -1303,7 +1303,7 @@ def build_app(services: Services) -> gr.Blocks:
         tb = q.trial_balance(ws_of(cid), f, t)
         rows = linked.tb_rows(q.trial_balance_rows(ws_of(cid), tb=tb))
         if not rows:
-            status = ui.empty_state("Nothing posted for these dates",
+            status = ui.empty_state("Nothing Posted for These Dates",
                                     "Approved journal entries appear here. " + tb.lock_status)
         else:
             tone = "success" if tb.balanced else "danger"
@@ -1332,16 +1332,16 @@ def build_app(services: Services) -> gr.Blocks:
         out = tb_report.export_workbook(ws_of(cid), tb, services.actor, services.settings.upload_tmp_dir / "reports",
                                    audit.utc_now())
         return (ui.banner("success", f"Trial balance exported ({tb.basis.lower()})",
-                          "Click Download trial balance (Excel) to save it. A copy is kept in this client's folder."
+                          "Click Download Trial Balance (Excel) to save it. A copy is kept in this client's folder."
                           + audit_note(cid, "trial_balance.exported")),
                 gr.DownloadButton(value=str(out.download), visible=True))
 
     @guarded("listing the recorded matches")
     def matches_view(cid):
         rows = linked.recorded_match_rows(ws_of(cid)) if cid else []
-        none = "" if rows else ui.empty_state("No matches recorded yet",
+        none = "" if rows else ui.empty_state("No Matches Recorded Yet",
                                               "Approved bank matches appear here, with who approved them and when.",
-                                              "Next: click Run matching above, then approve the proposed matches in "
+                                              "Next: click Run Matching above, then approve the proposed matches in "
                                               "the Review Queue.")
         return gr.Dataframe(value=rows, visible=bool(rows)), none, gr.Column(visible=False), None, ""
 
@@ -1391,7 +1391,7 @@ def build_app(services: Services) -> gr.Blocks:
         rows = [gr.Row(visible=i < max(2, len(lines))) for i in range(MAX_FORM_LINES)]
         msg = ui.banner("info", f"Reversing entry for journal entry #{entry['entry_id']} prepared",
                         "Debits and credits are swapped. Pick the reversal date (it must be after any period lock), "
-                        "enter your name, then click Add to review queue. Nothing is posted until it is approved.")
+                        "enter your name, then click Add to Review Queue. Nothing is posted until it is approved.")
         return [gr.Tabs(selected="journal"), gr.Tabs(selected="je_form"), msg, None,
                 f"Reversal of journal entry #{entry['entry_id']}: {entry['memo']}"[:200], max(2, len(lines)), *rows,
                 *_form_values(lines, labels)]
@@ -1411,39 +1411,76 @@ def build_app(services: Services) -> gr.Blocks:
         return (ui.banner("success", f"Posted journal exported: {ui.plural(len(entries), 'entry', 'entries')}, "
                           f"{ui.plural(lines, 'line')}",
                           f"A copy is saved in this client's folder. Recorded in the audit trail as event #{seq}."),
-                gr.DownloadButton(value=str(path), visible=True, label="Download posted journal (Excel)"))
+                gr.DownloadButton(value=str(path), visible=True, label="Download Posted Journal (Excel)"))
 
     # ================================================================ reconciliation
-    def recon_choices(cid, doc_now=None, acct_now=None):
-        """The statement and cash-account lists; a selection that is still valid is kept (a link may have
-        just chosen it), otherwise the first of each."""
+    def recon_pair(cid, doc_now=None, acct_now=None):
+        """The statement and cash-account choices and the selected pair: a selection that is still valid
+        is kept (a link may have just chosen it), otherwise the first of each."""
         if not cid:
-            return gr.Dropdown(choices=[], value=None), gr.Dropdown(choices=[], value=None), ""
+            return [], [], None, None, ""
         docs = [(f"{d['original_name']}", d["id"]) for d in q.list_documents(ws_of(cid)) if d["status"] == "indexed"]
         accts = services.cash_accounts(cid)
         doc_ok = doc_now in {d[1] for d in docs}
         acct_ok = acct_now in {a[1] for a in accts}
         if not docs:
-            hint = ui.empty_state("No statements to reconcile yet", "Only searchable documents can be reconciled.",
+            hint = ui.empty_state("No Statements to Reconcile Yet", "Only searchable documents can be reconciled.",
                                   "Next: upload a bank statement (CSV export or PDF) on the Documents tab.")
         elif not accts:
-            hint = ui.empty_state("No cash account to reconcile", "Reconciliation needs an active asset account.",
-                                  "Next: add one in Audit & Controls → Chart of accounts (type asset).")
+            hint = ui.empty_state("No Cash Account to Reconcile", "Reconciliation needs an active asset account.",
+                                  "Next: add one in Audit & Controls → Chart of Accounts (type asset).")
         else:
             hint = ""
-        return (gr.Dropdown(choices=docs, value=doc_now if doc_ok else (docs[0][1] if docs else None)),
-                gr.Dropdown(choices=accts, value=acct_now if acct_ok else (accts[0][1] if accts else None)), hint)
+        return (docs, accts, doc_now if doc_ok else (docs[0][1] if docs else None),
+                acct_now if acct_ok else (accts[0][1] if accts else None), hint)
+
+    def recon_choices(cid, doc_now=None, acct_now=None):
+        """The two lists (as updates) and the hint."""
+        docs, accts, doc, acct, hint = recon_pair(cid, doc_now, acct_now)
+        return gr.Dropdown(choices=docs, value=doc), gr.Dropdown(choices=accts, value=acct), hint
+
+    RECON_LOADING = ('<div class="pla-progress"><span class="pla-spinner"></span>Loading the latest '
+                     "reconciliation…</div>")
+
+    def recon_after_switch(cid):
+        """A client just chosen: its first statement and cash account (nothing kept from the last client)
+        and their latest reconciliation, in one step (read-only). Returns the two lists, the hint,
+        recon_clear and the key of what is shown."""
+        docs, accts, doc, acct, hint = recon_pair(cid)
+        lists = (gr.Dropdown(choices=docs, value=doc), gr.Dropdown(choices=accts, value=acct), hint)
+        key = recon_shown_key(cid, doc, acct)
+        return (*lists, *(recon_last(cid, doc, acct) if key else no_run_view()), key)
 
     RECON_OUTPUTS = 15                     # len(recon_clear): what recon_last and run_recon fill
 
+    def recon_shown_key(cid, document_id, account) -> str:
+        """Which result is on screen: statement, account and the time of its latest run ("" when none)."""
+        if not cid or not document_id or not account:
+            return ""
+        conn = ws_of(cid).connect()
+        try:
+            run = actions.latest_run_for(conn, int(document_id), account)
+        finally:
+            conn.close()
+        return f"{document_id}:{account}:{run['_ts'] if run else ''}"
+
     def recon_open(cid, document_id, account, shown):
-        """Bank Reconciliation opened (or another statement/account chosen): show the latest run of the
-        selected pair, read from the audit trail, unless that pair's result is already on screen. Nothing
-        is run again. Returns recon_clear + the pair now shown."""
-        pair = f"{document_id}:{account}" if cid and document_id and account else ""
-        if not pair or pair == shown:
+        """A client chosen, Bank Reconciliation opened, or another statement/account picked: show the
+        latest run of the selected pair, read from the audit trail (nothing is run again), unless exactly
+        that run is already on screen. Returns recon_clear + the key of what is now shown."""
+        key = recon_shown_key(cid, document_id, account)
+        if not key:                        # no statement or cash account to show: say what to do
+            return (*no_run_view(), "")
+        if key == shown:
             return (*[gr.skip()] * RECON_OUTPUTS, gr.skip())
-        return (*recon_last(cid, document_id, account), pair)
+        return (*recon_last(cid, document_id, account), key)
+
+    def no_run_view():
+        hide = gr.Dataframe(value=[], visible=False)
+        return (ui.empty_state("No Reconciliation Run Yet", "Matches, open statement lines and outstanding items "
+                               "appear here.", "Next: choose a statement and a cash account, then click Run Matching."),
+                "", hide, "", hide, "", hide, "", hide, gr.DownloadButton(visible=False), [], "",
+                gr.Column(visible=False), gr.Accordion(visible=False), gr.DownloadButton(visible=False))
 
     @guarded("processing the statement")
     def process_recon(cid, document_id, account, progress=gr.Progress()):
@@ -1546,10 +1583,10 @@ def build_app(services: Services) -> gr.Blocks:
         s3 = table(outs, "Outstanding ledger items", n_o, "No posted cash entries in this period are missing from the statement.")
         return (msg, s1[0], s1[1], s2[0] + s2[2], s2[1], s3[0] + s3[2], s3[1], s1[2],
                 gr.Dataframe(value=prev, visible=bool(prev)),
-                gr.DownloadButton(value=str(path), visible=True, label="Download workpaper (Excel)"),
+                gr.DownloadButton(value=str(path), visible=True, label="Download Workpaper (Excel)"),
                 [{**e, "document_id": e.get("document_id") or int(document_id)} for e in r.exceptions], account,
                 gr.Column(visible=False), gr.Accordion(visible=bool(prev)),
-                gr.DownloadButton(value=str(pdf.download), visible=True, label="Download workpaper (PDF)"))
+                gr.DownloadButton(value=str(pdf.download), visible=True, label="Download Workpaper (PDF)"))
 
     # ================================================================ delivering files (installed app: Downloads)
     def deliver(cid, value, title):
@@ -1706,9 +1743,9 @@ def build_app(services: Services) -> gr.Blocks:
         finally:
             conn.close()
         if not run:
-            msg = ui.empty_state("This statement has not been reconciled against this account yet",
-                                 "Run matching proposes matches; Process end to end also drafts entries.",
-                                 "Next: click Run matching or Process end to end.")
+            msg = ui.empty_state("This Statement Has Not Been Reconciled Against This Account Yet",
+                                 "Run Matching proposes matches; Process End to End also drafts entries.",
+                                 "Next: click Run Matching or Process End to End.")
             return (msg, "", hide, "", hide, "", hide, "", hide, no, [], account, gr.Column(visible=False),
                     gr.Accordion(visible=False), no)
         _, documents = navigation.context(ws)
@@ -1719,11 +1756,11 @@ def build_app(services: Services) -> gr.Blocks:
                         f"It proposed {len(ids)} item(s)"
                         + (": " + ", ".join(navigation.a(navigation.proposal(i), f"#{i}") for i in ids[:20]) if ids
                            else "") + f". {len(open_now)} statement line(s) are still open below; click one to draft "
-                        "it in one click. Run matching or Process end to end to refresh.", raw_body=True)
+                        "it in one click. Run Matching or Process End to End to refresh.", raw_body=True)
         exc = linked.exception_rows(open_now, EXC_CATEGORY, documents)
         outs = linked.outstanding_rows(run.get("outstanding") or [])
-        return (msg, "", hide, ui.section("Statement exceptions still open", len(exc)),
-                gr.Dataframe(value=exc, visible=bool(exc)), ui.section("Outstanding ledger items", len(outs)),
+        return (msg, "", hide, ui.section("Statement Exceptions Still Open", len(exc)),
+                gr.Dataframe(value=exc, visible=bool(exc)), ui.section("Outstanding Ledger Items", len(outs)),
                 gr.Dataframe(value=outs, visible=bool(outs)), "", hide, no, open_now, account,
                 gr.Column(visible=False), gr.Accordion(visible=False), no)
 
@@ -1824,7 +1861,7 @@ def build_app(services: Services) -> gr.Blocks:
         missing = e.get("category", "not_in_books") == "not_in_books"
         advice = ("If the statement is right, prepare a journal entry for it; it goes to the Review Queue like any "
                   "other proposal." if missing else
-                  "A new entry would double-count this: correct the existing entry instead (Posted journal → Reverse "
+                  "A new entry would double-count this: correct the existing entry instead (Posted Journal → Reverse "
                   "this entry, then book it correctly).")
         return ui.banner("info" if missing else "warning",
                          f"{EXC_CATEGORY.get(e.get('category'), 'Exception')}: {e['date']} · {e['description']} · "
@@ -1833,7 +1870,7 @@ def build_app(services: Services) -> gr.Blocks:
     @guarded("drafting entries for the exceptions")
     def suggest_all(cid, exceptions, account, progress=gr.Progress()):
         if not cid or not exceptions:
-            return ui.banner("info", "No exceptions to work on", "Run matching first.")
+            return ui.banner("info", "No exceptions to work on", "Run Matching first.")
         missing = [e for e in exceptions if e.get("category") == "not_in_books"]
         if not missing:
             return ui.banner("info", "Nothing is missing from the books",
@@ -1874,7 +1911,7 @@ def build_app(services: Services) -> gr.Blocks:
         lines = ([("", amt, "", desc), (cash, "", amt, "")] if out else [(cash, amt, "", ""), ("", "", amt, desc)])
         msg = ui.banner("info", "Prefilled from the bank statement",
                         f"{e['date']} · {desc} · {e['amount']}. Choose the {'expense or other account to debit' if out else 'account to credit'} "
-                        "on the empty line, enter your name, then click Add to review queue.")
+                        "on the empty line, enter your name, then click Add to Review Queue.")
         rows = [gr.Row(visible=i < 2) for i in range(MAX_FORM_LINES)]
         return [gr.Tabs(selected="journal"), gr.Tabs(selected="je_form"), msg, e.get("date"), desc, 2, *rows,
                 *_form_values(lines, {})]
@@ -2004,9 +2041,9 @@ def build_app(services: Services) -> gr.Blocks:
             return ""
         items = backup.list_backups(services.workspaces, cid)
         if not items:
-            return ui.empty_state("No backup of this client yet", "A backup is one file with the whole client: "
+            return ui.empty_state("No Backup of This Client Yet", "A backup is one file with the whole client: "
                                   "database, documents and history.",
-                                  "Next: click Export client backup, then copy the file to a USB drive or the "
+                                  "Next: click Export Client Backup, then copy the file to a USB drive or the "
                                   "firm's file server.")
         rows = [f"{b['name']} ({b['bytes'] / 1024 / 1024:.1f} MB)" for b in items[:10]]
         return ui.banner("info", f"{ui.plural(len(items), 'backup')} in {backup.backups_dir(services.workspaces, cid)}",
@@ -2031,7 +2068,7 @@ def build_app(services: Services) -> gr.Blocks:
         _sh.copy2(r.path, copy)
         return (ui.banner("success", f"Backup saved: {r.path.name}",
                           f"{r.files} files, {r.bytes / 1024 / 1024:.1f} MB, kept in {r.path.parent}. Click Download "
-                          "the backup to save a copy, then keep it off this computer (a USB drive or the firm's file "
+                          "the Backup to save a copy, then keep it off this computer (a USB drive or the firm's file "
                           "server)." + audit_note(cid, "client.backup_exported")), gr.DownloadButton(value=str(copy), visible=True), backup_listing(cid))
 
     @guarded("checking the installation")
@@ -2058,7 +2095,7 @@ def build_app(services: Services) -> gr.Blocks:
         items = [
             ("success" if st.ollama_ok else "danger", "Local AI (Ollama)",
              f"Reachable at {s.ollama_url}, version {st.ollama_version}." if st.ollama_ok else
-             f"Not reachable at {s.ollama_url}. Start Ollama from the Start menu, then click Check again."),
+             f"Not reachable at {s.ollama_url}. Start Ollama from the Start menu, then click Check Again."),
             ("success" if st.chat_model_ok else "warning", f"Language model (answers and drafting): {s.chat_model}",
              "Installed." if st.chat_model_ok else f"Missing. In Command Prompt run: ollama pull {s.chat_model}"),
             ("success" if st.embed_model_ok else "warning", f"Search model (document search): {s.embed_model}",
@@ -2079,7 +2116,7 @@ def build_app(services: Services) -> gr.Blocks:
                  "Anything underlined with ↗ is a link: a proposal, journal entry, account, document, statement or "
                  "automated run. One click opens it exactly (the right screen, filter and item). A small button with "
                  "<b>+</b> is a <b>one-click action</b>: it only adds a proposal to the Review Queue (for example "
-                 "<i>Draft entry for this line</i>), checked like any other, and says which proposal it added; "
+                 "<i>Draft Entry for This Line</i>), checked like any other, and says which proposal it added; "
                  "nothing is approved, posted or matched. Actions appear only where the app has already found a "
                  "safe, specific next step, and are checked again when clicked.")
 
@@ -2089,19 +2126,19 @@ def build_app(services: Services) -> gr.Blocks:
         header_box = H(header(None), elem_id="pla-header-block")
         with gr.Row(elem_classes="pla-bar", equal_height=True):
             client = gr.Dropdown(choices=client_choices(), value=None, label="Client workspace", scale=5)
-            new_client_btn = gr.Button("+ New client", scale=0, min_width=150, size="md")
-            archive_open_btn = gr.Button("Archive client…", scale=0, min_width=170, size="md", visible=False,
+            new_client_btn = gr.Button("+ New Client", scale=0, min_width=150, size="md")
+            archive_open_btn = gr.Button("Archive Client…", scale=0, min_width=170, size="md", visible=False,
                                          elem_id="pla-archive-open")
             theme_btn = gr.Button("Light / Dark", scale=0, min_width=130, size="md", elem_id="pla-theme-btn")
         with gr.Row(visible=False, elem_classes="pla-actionrow") as new_client_row:
             new_name = gr.Textbox(label="New client name", placeholder="e.g. Acme Plumbing LLC", scale=4)
-            create_btn = gr.Button("Create workspace", variant="primary", scale=1)
+            create_btn = gr.Button("Create Workspace", variant="primary", scale=1)
             cancel_new_btn = gr.Button("Cancel", scale=0)
-            new_practice_btn = gr.Button("Or open the practice client (sample data)", scale=0, min_width=320)
+            new_practice_btn = gr.Button("Or Open the Practice Client (Sample Data)", scale=0, min_width=320)
         # "What's new": once after an update (release.whats_new), dismissed with "Got it".
         with gr.Row(visible=False, elem_classes="pla-newrow", equal_height=False) as new_row:
             new_html = H()
-            new_ok = gr.Button("Got it", scale=0, min_width=110, size="sm")
+            new_ok = gr.Button("Got It", scale=0, min_width=110, size="sm")
         client_msg = H()
         # Archive confirmation (opened from the header button or from System). Archiving moves the client's
         # whole folder to the archive and hides it from the list; nothing is deleted (private_ledger/archive.py).
@@ -2110,7 +2147,7 @@ def build_app(services: Services) -> gr.Blocks:
             archive_confirm = gr.Textbox(label="Type the client name exactly to confirm (case-sensitive)",
                                          placeholder="the client name, exactly as shown above", max_lines=1)
             with gr.Row(elem_classes="pla-actionrow"):
-                archive_go = gr.Button("Archive client", variant="stop", interactive=False, scale=0, min_width=200)
+                archive_go = gr.Button("Archive Client", variant="stop", interactive=False, scale=0, min_width=200)
                 archive_cancel = gr.Button("Cancel", scale=0, min_width=120)
             archive_err = H()
         archive_target = gr.State(None)     # the client the open dialog is about
@@ -2128,37 +2165,37 @@ def build_app(services: Services) -> gr.Blocks:
                 with gr.Column(visible=True) as welcome_col:
                     with gr.Row(equal_height=True, elem_classes="pla-startrow"):
                         with gr.Column(elem_classes="pla-startcol"):
-                            H('<div class="pla-start-card"><div class="n">Start here</div><div class="t">Create a '
-                              'client workspace</div><div class="d">One per client: its own database, documents '
+                            H('<div class="pla-start-card"><div class="n">Start Here</div><div class="t">Create a '
+                              'Client Workspace</div><div class="d">One per client: its own database, documents '
                               "folder and search index, on this computer. Nothing is sent anywhere.</div></div>")
                             first_name = gr.Textbox(label="Client name", placeholder="e.g. Acme Plumbing LLC")
-                            first_create = gr.Button("Create client workspace", variant="primary")
+                            first_create = gr.Button("Create Client Workspace", variant="primary")
                         with gr.Column(elem_classes="pla-startcol"):
-                            H('<div class="pla-start-card"><div class="n">Try it first</div><div class="t">Open the '
-                              'practice client</div><div class="d">Sample entries and a sample bank statement. '
+                            H('<div class="pla-start-card"><div class="n">Try It First</div><div class="t">Open the '
+                              'Practice Client</div><div class="d">Sample entries and a sample bank statement. '
                               "Approve the entries, reconcile the statement, download the workpaper: about ten "
                               "minutes, guided step by step. It is a separate client; real data is never touched."
                               "</div></div>")
-                            practice_btn = gr.Button("Open a practice client (sample data)", variant="secondary")
+                            practice_btn = gr.Button("Open a Practice Client (Sample Data)", variant="secondary")
                         with gr.Column(elem_classes="pla-startcol"):
-                            H('<div class="pla-start-card will"><div class="n">Before you start</div><div class="t">'
-                              'What it will and will not do</div><ul><li>Prepares entries, matches, '
+                            H('<div class="pla-start-card will"><div class="n">Before You Start</div><div class="t">'
+                              'What It Will and Will Not Do</div><ul><li>Prepares entries, matches, '
                               "reconciliations and workpapers from your documents.</li><li>Never posts, matches or "
                               "locks anything: a named reviewer approves every change.</li><li>Runs entirely on "
                               "this computer; nothing is uploaded.</li></ul></div>")
-                            read_btn = gr.Button("Read the one-page summary", variant="secondary")
+                            read_btn = gr.Button("Read the One-Page Summary", variant="secondary")
                     first_msg = H()
                 with gr.Column(visible=False) as dash_col:
                     with gr.Row(elem_classes="pla-nextrow", equal_height=True):
                         next_html = H()
-                        next_btn = gr.Button("Next step", variant="primary", visible=False, scale=0, min_width=280)
+                        next_btn = gr.Button("Next Step", variant="primary", visible=False, scale=0, min_width=280)
                     next_target = gr.State("home")
                     home_kpis = H()
                     home_flow = H()
-                    with gr.Accordion("Prepare the period: steps 1 to 4 for a whole period, in one run",
+                    with gr.Accordion("Prepare the Period: Steps 1 to 4 for a Whole Period, in One Run",
                                       open=False, elem_id="pla-prepare") as hands_acc:
                         H('<div class="pla-help">Choose the period, drop its documents and bank statements (or use '
-                          "what is already uploaded), and click <b>Prepare the period</b>. You get the fullest package "
+                          "what is already uploaded), and click <b>Prepare the Period</b>. You get the fullest package "
                           "that can be prepared safely: entries (one entry for related documents such as an invoice "
                           "and its receipt), bank matches, review notes for anything unusual or needing your judgment "
                           "with alternative entries where the client's history suggests them, a checklist for each "
@@ -2167,7 +2204,7 @@ def build_app(services: Services) -> gr.Blocks:
                           "waits in the Review Queue for you. After approving, click it again: statements are processed "
                           "again so the new entries get their matches.</div>"
                           + ui.tip("What it automates and what it refuses",
-                                   "The same run as Close &amp; Review → Prepare period close. In order: checks the "
+                                   "The same run as Close &amp; Review → Prepare Period Close. In order: checks the "
                                    "period (refuses a period that is already locked); uploads the files; assembles "
                                    "related documents (same amount, amounts that add up, an invoice with its partial "
                                    "payment); processes every other new document; processes every new statement end "
@@ -2188,11 +2225,11 @@ def build_app(services: Services) -> gr.Blocks:
                         hands_assemble = gr.Checkbox(value=True, label="Assemble related documents into one entry "
                                                      "first (same amount, amounts that add up, partial payments)")
                         with gr.Row(elem_classes="pla-actionrow"):
-                            hands_btn = gr.Button("Prepare the period", variant="primary", scale=0, min_width=240)
-                            hands_stop = gr.Button("Stop after the current step", variant="stop", scale=0,
+                            hands_btn = gr.Button("Prepare the Period", variant="primary", scale=0, min_width=240)
+                            hands_stop = gr.Button("Stop After the Current Step", variant="stop", scale=0,
                                                    min_width=240)
-                            hands_dl = gr.DownloadButton("Download close package (Excel)", visible=False, scale=0)
-                            hands_pdf = gr.DownloadButton("Download close package (PDF)", visible=False, scale=0)
+                            hands_dl = gr.DownloadButton("Download Close Package (Excel)", visible=False, scale=0)
+                            hands_pdf = gr.DownloadButton("Download Close Package (PDF)", visible=False, scale=0)
                         hands_saved = H()
                         hands_msg = H()
                         hands_card = H()
@@ -2219,7 +2256,7 @@ def build_app(services: Services) -> gr.Blocks:
                                           "are kept read-only and fingerprinted; text is indexed on this computer."))
                     files = gr.File(label="Drop files here, or click to choose (" + ", ".join(sorted(SUPPORTED)) + ")",
                                     file_count="multiple", file_types=sorted(SUPPORTED), height=150)
-                    upload_btn = gr.Button("Upload and index", variant="primary")
+                    upload_btn = gr.Button("Upload and Index", variant="primary")
                     upload_msg = H()
                     docs_title = H(ui.section("Documents", 0))
                     docs_empty = H()
@@ -2227,29 +2264,29 @@ def build_app(services: Services) -> gr.Blocks:
                                               show_label=False, visible=False)
                     with gr.Row(visible=False, elem_classes="pla-actionrow") as doc_actions:
                         doc_pick_msg = H()
-                        doc_sum_btn = gr.Button("Summarize and classify", scale=0, min_width=220)
-                        doc_draft_btn = gr.Button("Draft entries from this document", variant="secondary", scale=0,
+                        doc_sum_btn = gr.Button("Summarize and Classify", scale=0, min_width=220)
+                        doc_draft_btn = gr.Button("Draft Entries from This Document", variant="secondary", scale=0,
                                                   min_width=300)
                     doc_card = H()
                     doc_pick = gr.State(None)
-                    with gr.Accordion("Process documents automatically", open=False) as batch_docs_acc:
+                    with gr.Accordion("Process Documents Automatically", open=False) as batch_docs_acc:
                         H('<div class="pla-help">For each document: a cited summary and its type, then the journal '
                           "entries it clearly supports, each checked before it is queued (accounting rules, every "
                           "amount in the document, not already in the books). Everything lands in the Review Queue "
                           "for you to approve; nothing is posted.</div>"
                           + ui.tip("What it does and will not do",
                                    "Bank and card statements are recognised and left to Bank Reconciliation → Process "
-                                   "end to end, which knows which lines are already in the books. <b>All new "
+                                   "End to End, which knows which lines are already in the books. <b>All new "
                                    "documents</b> means searchable documents that no proposal uses yet and no earlier "
-                                   "run processed. Up to 25 documents per run, one at a time; <b>Stop after the current "
-                                   "document</b> ends the run cleanly and keeps what was already queued. It needs the "
+                                   "run processed. Up to 25 documents per run, one at a time; <b>Stop After the Current "
+                                   "Document</b> ends the run cleanly and keeps what was already queued. It needs the "
                                    "local AI; without it each document is reported as failed and nothing is queued."))
                         batch_doc_select = gr.CheckboxGroup(choices=[], value=[], label="Documents to process")
                         with gr.Row(elem_classes="pla-actionrow"):
-                            batch_doc_btn = gr.Button("Process selected documents", variant="primary", scale=0,
+                            batch_doc_btn = gr.Button("Process Selected Documents", variant="primary", scale=0,
                                                       min_width=260)
-                            batch_new_btn = gr.Button("Process all new documents", scale=0, min_width=240)
-                            batch_stop_btn = gr.Button("Stop after the current document", variant="stop", scale=0,
+                            batch_new_btn = gr.Button("Process All New Documents", scale=0, min_width=240)
+                            batch_stop_btn = gr.Button("Stop After the Current Document", variant="stop", scale=0,
                                                        min_width=260)
                         batch_doc_msg = H()
                         batch_doc_table = gr.Dataframe(datatype=["markdown", "str", "str", "markdown", "str", "markdown"],
@@ -2257,7 +2294,7 @@ def build_app(services: Services) -> gr.Blocks:
                                                                 "Evidence", "Notes"], value=[], interactive=False,
                                                        wrap=True, visible=False, show_label=False,
                                                        column_widths=["20%", "15%", "12%", "10%", "11%", "32%"])
-                    with gr.Accordion("Assemble one entry from several documents", open=False):
+                    with gr.Accordion("Assemble One Entry from Several Documents", open=False):
                         H('<div class="pla-help">For one transaction told by several documents, for example an '
                           "invoice and the receipt for its payment, or a bill and the bank statement showing it "
                           "paid. Drafting each document on its own would record it two or three times; this "
@@ -2280,15 +2317,15 @@ def build_app(services: Services) -> gr.Blocks:
                         asm_instr = gr.Textbox(label="Optional instruction", placeholder="e.g. Record invoice 2041 "
                                                "and its payment as one cash sale", lines=1)
                         with gr.Row(elem_classes="pla-actionrow"):
-                            asm_btn = gr.Button("Assemble entry from selected documents", variant="primary", scale=0,
+                            asm_btn = gr.Button("Assemble Entry from Selected Documents", variant="primary", scale=0,
                                                 min_width=320)
                         asm_msg = H()
                     with gr.Accordion("Maintenance", open=False):
                         H('<div class="pla-help">Use these only if documents show "Waiting for AI" or you '
                                 "changed the search model (PLA_EMBED_MODEL).</div>")
                         with gr.Row():
-                            retry_btn = gr.Button("Index documents waiting for the AI", size="sm")
-                            rebuild_btn = gr.Button("Rebuild the search index", size="sm")
+                            retry_btn = gr.Button("Index Documents Waiting for the AI", size="sm")
+                            rebuild_btn = gr.Button("Rebuild the Search Index", size="sm")
                         maint_msg = H()
 
             # ---------------------------------------------------------------- Ask
@@ -2305,7 +2342,7 @@ def build_app(services: Services) -> gr.Blocks:
                         question = gr.Textbox(placeholder="Type a question and press Enter", show_label=False,
                                               scale=6, lines=1)
                         ask_btn = gr.Button("Ask", variant="primary", scale=1)
-                        clear_chat_btn = gr.Button("New conversation", scale=0, size="sm")
+                        clear_chat_btn = gr.Button("New Conversation", scale=0, size="sm")
                     ask_msg = H()
                     sources = H()
 
@@ -2318,13 +2355,13 @@ def build_app(services: Services) -> gr.Blocks:
                                           "Nothing is posted until a named reviewer approves it."))
                     je_lock = H()
                     with gr.Tabs(selected="je_form") as je_tabs:
-                        with gr.Tab("Enter an entry", id="je_form"):
+                        with gr.Tab("Enter an Entry", id="je_form"):
                             with gr.Row(elem_classes="pla-actionrow"):
                                 quick_text = gr.Textbox(
                                     label="Quick entry (optional): type the entry in plain words, then fill the voucher",
                                     placeholder="e.g. Dr 6100 25.00, Cr 1000 25.00, memo: Bank fee, date: 4/28/2026",
                                     scale=5)
-                                quick_btn = gr.Button("Fill voucher", scale=1)
+                                quick_btn = gr.Button("Fill Voucher", scale=1)
                             quick_msg = H()
                             with gr.Row():
                                 form_date = gr.DateTime(label="Date", include_time=False, type="string", scale=1)
@@ -2349,22 +2386,22 @@ def build_app(services: Services) -> gr.Blocks:
                                 line_inputs += [acct, dr, cr, lm]
                             line_count = gr.State(2)
                             with gr.Row():
-                                add_line_btn = gr.Button("+ Add line", size="sm", scale=0)
-                                remove_line_btn = gr.Button("− Remove last line", size="sm", scale=0)
+                                add_line_btn = gr.Button("+ Add Line", size="sm", scale=0)
+                                remove_line_btn = gr.Button("− Remove Last Line", size="sm", scale=0)
                             balance = H(form.balance_html([]))
                             form_issues = H()
                             with gr.Row():
-                                form_submit = gr.Button("Add to review queue", variant="primary", scale=3)
+                                form_submit = gr.Button("Add to Review Queue", variant="primary", scale=3)
                                 form_clear = gr.Button("Clear", scale=1)
                             form_msg = H()
                             with gr.Row():
                                 form_goto = gr.Button("Open Review Queue →", visible=False, scale=0, min_width=240)
-                            with gr.Accordion("Advanced: propose as JSON (for technical users)", open=False):
+                            with gr.Accordion("Advanced: Propose as JSON (For Technical Users)", open=False):
                                 H('<div class="pla-help">Not needed for normal work. JSON proposals go through '
                                         "the same queue and validator.</div>")
                                 manual_json = gr.Code(value=MANUAL_EXAMPLE, language="json", label="Proposed entry")
                                 manual_by = gr.Textbox(label="Proposed by", placeholder="your name or initials")
-                                manual_btn = gr.Button("Add JSON proposal to the queue", size="sm")
+                                manual_btn = gr.Button("Add JSON Proposal to the Queue", size="sm")
                                 manual_msg = H()
                         with gr.Tab("Draft with AI", id="je_ai"):
                             H('<div class="pla-help">The local AI reads this client\'s documents and books and '
@@ -2377,17 +2414,17 @@ def build_app(services: Services) -> gr.Blocks:
                             with gr.Row(equal_height=True):
                                 agent_doc = gr.Dropdown(label="Read from", choices=[("Search all of this client's "
                                                         "documents", "")], value="", scale=2)
-                                agent_clear_ctx = gr.Button("Clear statement line", visible=False, scale=0,
+                                agent_clear_ctx = gr.Button("Clear Statement Line", visible=False, scale=0,
                                                             min_width=200)
                             agent_task = gr.Textbox(label="What should be recorded? (optional when you read from one "
                                                           "document or a statement line)", lines=2,
                                                     placeholder="e.g. Record the March bank service fee from the statement")
-                            agent_btn = gr.Button("Draft proposals", variant="primary")
+                            agent_btn = gr.Button("Draft Proposals", variant="primary")
                             agent_line = gr.State(None)
                             agent_msg = H()
                             with gr.Row():
                                 agent_goto = gr.Button("Open Review Queue →", visible=False, scale=0, min_width=240)
-                        with gr.Tab("Bulk upload", id="je_bulk"):
+                        with gr.Tab("Bulk Upload", id="je_bulk"):
                             H('<div class="pla-help"><b>Accepted: CSV (.csv) and Excel (.xlsx, first sheet).'
                                     "</b> One row per journal line with columns <code>entry, date, memo, account, "
                                     "debit, credit, line_memo</code> (<code>entry</code> and <code>line_memo</code> "
@@ -2396,10 +2433,10 @@ def build_app(services: Services) -> gr.Blocks:
                             bulk_file = gr.File(label="Drop a CSV or Excel file here, or click to choose",
                                                 file_types=[".csv", ".xlsx"], file_count="single", height=140)
                             with gr.Row():
-                                bulk_btn = gr.Button("Check and add to review queue", variant="primary", scale=3)
-                                bulk_tpl_csv = gr.DownloadButton("CSV template", value=str(bulk_csv.TEMPLATE_PATH),
+                                bulk_btn = gr.Button("Check and Add to Review Queue", variant="primary", scale=3)
+                                bulk_tpl_csv = gr.DownloadButton("CSV Template", value=str(bulk_csv.TEMPLATE_PATH),
                                                                  size="sm", scale=1)
-                                bulk_tpl_xlsx = gr.DownloadButton("Excel template",
+                                bulk_tpl_xlsx = gr.DownloadButton("Excel Template",
                                                                   value=str(bulk_csv.XLSX_TEMPLATE_PATH), size="sm",
                                                                   scale=1)
                             bulk_saved = H()
@@ -2410,16 +2447,16 @@ def build_app(services: Services) -> gr.Blocks:
                             with gr.Row():
                                 bulk_goto = gr.Button("Open Review Queue →", visible=False, scale=0, min_width=240)
 
-                        with gr.Tab("Posted journal", id="je_posted") as posted_tab:
+                        with gr.Tab("Posted Journal", id="je_posted") as posted_tab:
                             H('<div class="pla-help">Every journal entry posted after approval, oldest first. '
                               "<b>Read-only</b>: posted entries cannot be edited or deleted. To correct one, open it "
                               "and prepare a reversing entry; it goes through the Review Queue like any other "
                               "proposal. Choose an <b>Account</b> to see only its postings (the account is shown in "
                               "bold); clicking an account anywhere in the app opens this view for it.</div>"
                               + ui.tip("How to reverse an entry",
-                                       "Click the entry in the list, then under <b>Reverse this entry</b> pick the "
+                                       "Click the entry in the list, then under <b>Reverse This Entry</b> pick the "
                                        "reversal date (after any period lock), enter your name and the reason, and click "
-                                       "<b>Propose reversal</b>. The reversal is a new entry with every debit and credit "
+                                       "<b>Propose Reversal</b>. The reversal is a new entry with every debit and credit "
                                        "swapped, linked to the original; it posts only when a reviewer approves it. It "
                                        "never edits or deletes the original, and an entry can be reversed only once. For "
                                        "a partial correction, use <b>Copy into the voucher instead</b> and edit the "
@@ -2431,7 +2468,7 @@ def build_app(services: Services) -> gr.Blocks:
                                 pj_from = gr.DateTime(label="From", include_time=False, type="string", scale=1)
                                 pj_to = gr.DateTime(label="To", include_time=False, type="string", scale=1)
                             with gr.Row(visible=False, elem_classes="pla-actionrow") as pj_inv_row:
-                                pj_inv_btn = gr.Button("Investigate this account", scale=0, min_width=260)
+                                pj_inv_btn = gr.Button("Investigate This Account", scale=0, min_width=260)
                             pj_summary = H()
                             pj_empty = H()
                             pj_table = gr.Dataframe(headers=q.JOURNAL_HEADERS, value=[], interactive=False, wrap=True,
@@ -2444,7 +2481,7 @@ def build_app(services: Services) -> gr.Blocks:
                                                         datatype=linked.JOURNAL_LINE_TYPES,
                                                         show_label=False)
                                 with gr.Column(elem_classes="pla-decision") as pj_reverse_panel:
-                                    H('<div class="pla-section" style="margin-top:4px">Reverse this entry</div>'
+                                    H('<div class="pla-section" style="margin-top:4px">Reverse This Entry</div>'
                                       '<div class="pla-help">Creates the exact opposite entry as a proposal in the '
                                       "Review Queue. Nothing is posted until a named reviewer approves it, and the "
                                       "original entry is never changed.</div>")
@@ -2454,14 +2491,14 @@ def build_app(services: Services) -> gr.Blocks:
                                         rev_by = gr.Textbox(label="Proposed by", placeholder="your name or initials",
                                                             scale=1)
                                         rev_reason = gr.Textbox(label="Reason (required)", scale=2)
-                                        rev_btn = gr.Button("Propose reversal", variant="primary", scale=1)
+                                        rev_btn = gr.Button("Propose Reversal", variant="primary", scale=1)
                                     rev_msg = H()
                                 with gr.Row():
-                                    pj_reverse_btn = gr.Button("Copy into the voucher instead (for a partial correction)",
+                                    pj_reverse_btn = gr.Button("Copy into the Voucher Instead (For a Partial Correction)",
                                                                scale=0, min_width=380, size="sm")
                             pj_entry = gr.State(None)
                             with gr.Row():
-                                pj_export_btn = gr.Button("Export the full posted journal (Excel)", scale=0,
+                                pj_export_btn = gr.Button("Export the Full Posted Journal (Excel)", scale=0,
                                                           min_width=320)
                                 pj_download = gr.DownloadButton(visible=False, scale=0, min_width=320)
                             pj_msg = H()
@@ -2489,7 +2526,7 @@ def build_app(services: Services) -> gr.Blocks:
                     queue_table = gr.Dataframe(headers=q.QUEUE_HEADERS, value=[], interactive=False, wrap=True,
                                                column_widths=q.QUEUE_WIDTHS, visible=False,
                                                label="Click a row to open it. Validation is re-checked now.")
-                    with gr.Accordion("Approve several proposals at once", open=False, visible=False) as batch_acc:
+                    with gr.Accordion("Approve Several Proposals at Once", open=False, visible=False) as batch_acc:
                         H('<div class="pla-help">Each ticked proposal is still re-validated on its own before it is '
                           "approved under your name; any that fail stay pending and are listed with the reason. "
                           "<b>Alternative entries</b> (drafted beside a review note) are never included: open each "
@@ -2504,11 +2541,11 @@ def build_app(services: Services) -> gr.Blocks:
                                                 choices=[], value=None, interactive=True)
                         batch_select = gr.CheckboxGroup(choices=[], value=[], label="Pending proposals")
                         with gr.Row():
-                            batch_all_btn = gr.Button("Select all shown", size="sm", scale=0, min_width=160)
-                            batch_none_btn = gr.Button("Clear selection", size="sm", scale=0, min_width=160)
+                            batch_all_btn = gr.Button("Select All Shown", size="sm", scale=0, min_width=160)
+                            batch_none_btn = gr.Button("Clear Selection", size="sm", scale=0, min_width=160)
                         with gr.Row(elem_classes="pla-actionrow"):
                             batch_note = gr.Textbox(label="Note for every approval (optional)", scale=3)
-                            batch_approve_btn = gr.Button("Approve selected", variant="primary", scale=1)
+                            batch_approve_btn = gr.Button("Approve Selected", variant="primary", scale=1)
                     batch_msg = H()   # outside the panel: stays visible when the panel closes after approving
                     with gr.Row():
                         pid = gr.Number(value=None, precision=0, minimum=1, label="Open proposal #",
@@ -2523,8 +2560,8 @@ def build_app(services: Services) -> gr.Blocks:
                             reject_btn = gr.Button("Reject", variant="stop", scale=1)
                     decision_msg = H()
                     with gr.Row(visible=False) as revise_row:
-                        revise_btn = gr.Button("Revise as a new entry", scale=0, min_width=240)
-                    with gr.Accordion("Raw proposal data (JSON, for auditors)", open=False):
+                        revise_btn = gr.Button("Revise as a New Entry", scale=0, min_width=240)
+                    with gr.Accordion("Raw Proposal Data (JSON, for Auditors)", open=False):
                         detail_json = gr.JSON(show_label=False)
 
             # ---------------------------------------------------------------- Bank Reconciliation
@@ -2538,9 +2575,9 @@ def build_app(services: Services) -> gr.Blocks:
                         f"{reconciliation.MATCH_WINDOW_DAYS} days). Matches become proposals in the Review Queue; "
                         "approving one links the two and never changes the ledger."))
                     rc_hint = H()
-                    H('<div class="pla-help"><b>Run matching</b> reads the statement and proposes matches with posted '
-                      "cash entries, including split matches when exactly one combination adds up. <b>Process end to "
-                      "end</b> does that too, then explains every unmatched line from the books and, only if the whole "
+                    H('<div class="pla-help"><b>Run Matching</b> reads the statement and proposes matches with posted '
+                      "cash entries, including split matches when exactly one combination adds up. <b>Process End to "
+                      "End</b> does that too, then explains every unmatched line from the books and, only if the whole "
                       "statement was read and proven complete, drafts one entry for each line that is missing from "
                       "the books. <b>Neither one</b> approves, posts or records anything: everything goes to the Review "
                       "Queue. Lines that point at an existing entry (wrong side, wrong date, other account, possible "
@@ -2549,17 +2586,14 @@ def build_app(services: Services) -> gr.Blocks:
                     with gr.Row(elem_classes="pla-actionrow"):
                         recon_doc = gr.Dropdown(label="Bank statement", choices=[], scale=3)
                         recon_acct = gr.Dropdown(label="Cash account", choices=[], scale=2)
-                        recon_btn = gr.Button("Run matching", variant="primary", scale=0, min_width=170)
-                        recon_all_btn = gr.Button("Process end to end", variant="secondary", scale=0, min_width=200)
-                    recon_msg = H(ui.empty_state("No reconciliation run yet",
-                                                 "Run matching proposes matches; Process end to end also explains "
-                                                 "exceptions and drafts entries for lines missing from the books.",
-                                                 "Next: choose a statement and a cash account, then click Run "
-                                                 "matching or Process end to end."))
+                        recon_btn = gr.Button("Run Matching", variant="primary", scale=0, min_width=170)
+                        recon_all_btn = gr.Button("Process End to End", variant="secondary", scale=0, min_width=200)
+                    # filled as soon as a client is chosen: its latest run, or what to do when there is none
+                    recon_msg = H(RECON_LOADING)
                     with gr.Row():
-                        recon_dl = gr.DownloadButton("Download workpaper (Excel)", visible=False, scale=0,
+                        recon_dl = gr.DownloadButton("Download Workpaper (Excel)", visible=False, scale=0,
                                                      min_width=300)
-                        recon_pdf = gr.DownloadButton("Download workpaper (PDF)", visible=False, scale=0,
+                        recon_pdf = gr.DownloadButton("Download Workpaper (PDF)", visible=False, scale=0,
                                                       min_width=300)
                     recon_saved = H()
                     m_title = H()
@@ -2573,7 +2607,7 @@ def build_app(services: Services) -> gr.Blocks:
                                            label="Click an exception to see what can be done about it",
                                            column_widths=["11%", "17%", "9%", "15%", "34%", "14%"])
                     with gr.Row(visible=False, elem_classes="pla-actionrow pla-suggestrow") as suggest_row:
-                        suggest_btn = gr.Button("Draft entries for all missing lines", variant="secondary", scale=0,
+                        suggest_btn = gr.Button("Draft Entries for All Missing Lines", variant="secondary", scale=0,
                                                 min_width=300)
                         H('<div class="pla-help">One journal entry for each statement line that is missing from the '
                           "books, each checked against the statement and the books. Lines that point at an existing "
@@ -2582,20 +2616,20 @@ def build_app(services: Services) -> gr.Blocks:
                     with gr.Column(visible=False) as exc_panel:
                         exc_card = H()
                         with gr.Row(elem_classes="pla-actionrow"):
-                            exc_draft_btn = gr.Button("Draft entry for this line", variant="primary", scale=0,
+                            exc_draft_btn = gr.Button("Draft Entry for This Line", variant="primary", scale=0,
                                                       min_width=240)
-                            exc_sketch_btn = gr.Button("Draft alternative from history", scale=0, min_width=260)
-                            exc_explain_btn = gr.Button("Explain this difference", scale=0, min_width=240)
+                            exc_sketch_btn = gr.Button("Draft Alternative from History", scale=0, min_width=260)
+                            exc_explain_btn = gr.Button("Explain This Difference", scale=0, min_width=240)
                         exc_act_msg = H()
                         with gr.Row():
-                            exc_form_btn = gr.Button("Prepare a journal entry from this line by hand", scale=0,
+                            exc_form_btn = gr.Button("Prepare a Journal Entry from This Line by Hand", scale=0,
                                                      min_width=340)
-                            exc_ai_btn = gr.Button("Ask the AI drafter with an instruction", scale=0, min_width=300)
+                            exc_ai_btn = gr.Button("Ask the AI Drafter with an Instruction", scale=0, min_width=300)
                     o_title = H()
                     o_table = gr.Dataframe(headers=OUT_HEADERS, value=[], interactive=False, visible=False,
                                            datatype=linked.OUT_TYPES,
                                            show_label=False)
-                    with gr.Accordion("Statement lines matched earlier or awaiting review", open=False,
+                    with gr.Accordion("Statement Lines Matched Earlier or Awaiting Review", open=False,
                                       visible=False) as p_acc:
                         p_table = gr.Dataframe(headers=PREV_HEADERS, value=[], interactive=False, visible=False,
                                                datatype=linked.PREV_TYPES,
@@ -2603,7 +2637,7 @@ def build_app(services: Services) -> gr.Blocks:
                     exc_state = gr.State([])
                     acct_state = gr.State("")
                     picked_exc = gr.State(None)
-                    with gr.Accordion("Recorded matches: review or undo", open=False) as rm_acc:
+                    with gr.Accordion("Recorded Matches: Review or Undo", open=False) as rm_acc:
                         H('<div class="pla-help">Every match approved so far, newest first. To undo one, click it, '
                           "give the reason and your name: this sends an <b>Undo match</b> request to the Review Queue. "
                           "Nothing changes until a reviewer approves it, and an undone match stays in the history."
@@ -2618,7 +2652,7 @@ def build_app(services: Services) -> gr.Blocks:
                                 rm_reason = gr.Textbox(label="Why should this match be undone?", scale=3,
                                                        placeholder="e.g. matched to the wrong deposit")
                                 rm_by = gr.Textbox(label="Your name or initials", scale=1)
-                                rm_btn = gr.Button("Request undo (goes to the Review Queue)", variant="secondary",
+                                rm_btn = gr.Button("Request Undo (Goes to the Review Queue)", variant="secondary",
                                                    scale=1, min_width=260)
                         rm_msg = H()
                         rm_pick = gr.State(None)
@@ -2632,7 +2666,7 @@ def build_app(services: Services) -> gr.Blocks:
                                     "These agents only list items or raise review notes in the Review Queue; nothing "
                                     "in the books changes until a named reviewer acts."))
                     with gr.Tabs(selected="cl_period") as cl_tabs:
-                        with gr.Tab("Prepare period close", id="cl_period"):
+                        with gr.Tab("Prepare Period Close", id="cl_period"):
                             H('<div class="pla-help"><b>The whole close in one run.</b> Choose the period, drop the '
                               "period's documents and bank statements (or use what is already uploaded), and get "
                               "everything prepared for your review: entries assembled from related documents and "
@@ -2662,11 +2696,11 @@ def build_app(services: Services) -> gr.Blocks:
                             pc_assemble = gr.Checkbox(value=True, label="Assemble related documents (same total) into "
                                                       "one entry first")
                             with gr.Row(elem_classes="pla-actionrow"):
-                                pc_btn = gr.Button("Prepare period close", variant="primary", scale=0, min_width=260)
-                                pc_stop = gr.Button("Stop after the current step", variant="stop", scale=0,
+                                pc_btn = gr.Button("Prepare Period Close", variant="primary", scale=0, min_width=260)
+                                pc_stop = gr.Button("Stop After the Current Step", variant="stop", scale=0,
                                                     min_width=240)
-                                pc_csv = gr.DownloadButton("Download close package (Excel)", visible=False, scale=0)
-                                pc_pdf = gr.DownloadButton("Download close package (PDF)", visible=False, scale=0)
+                                pc_csv = gr.DownloadButton("Download Close Package (Excel)", visible=False, scale=0)
+                                pc_pdf = gr.DownloadButton("Download Close Package (PDF)", visible=False, scale=0)
                             pc_saved = H()
                             pc_msg = H()
                             pc_card = H()
@@ -2681,22 +2715,22 @@ def build_app(services: Services) -> gr.Blocks:
                             pc_wp = gr.File(label="Reconciliation workpapers (PDF)", file_count="multiple",
                                             interactive=False, visible=False)
                             pc_wp_saved = H()
-                        with gr.Tab("Month-end checklist", id="cl_checklist"):
+                        with gr.Tab("Month-End Checklist", id="cl_checklist"):
                             with gr.Row(equal_height=True):
                                 me_month = gr.Textbox(label="Month (YYYY-MM)", value=ui.last_month(), scale=1)
-                                me_btn = gr.Button("Build checklist", variant="primary", scale=1)
+                                me_btn = gr.Button("Build Checklist", variant="primary", scale=1)
                                 me_export = gr.Button("Export to Excel", scale=1)
-                                me_notes_btn = gr.Button("Raise review notes for items needing attention", scale=2)
+                                me_notes_btn = gr.Button("Raise Review Notes for Items Needing Attention", scale=2)
                             me_summary = H()
                             me_table = gr.Dataframe(headers=["Status", "Item", "Detail", "Where to fix it", "One click"],
                                                     datatype=linked.CHECKLIST_TYPES, value=[],
                                                     interactive=False, wrap=True, show_label=False, visible=False,
                                                     column_widths=["11%", "20%", "33%", "20%", "16%"])
                             me_msg = H()
-                            me_dl = gr.DownloadButton("Download checklist (Excel)", visible=False)
+                            me_dl = gr.DownloadButton("Download Checklist (Excel)", visible=False)
                             me_saved = H()
                             me_state = gr.State(None)
-                            H(ui.section("Prepare the whole month-end pack") +
+                            H(ui.section("Prepare the Whole Month-End Pack") +
                               '<div class="pla-help">One run for the month above: the anomaly review (findings '
                               "become review notes), the checklist, a review note for each item that needs attention, "
                               "the statement lines still unmatched, a <b>suggested order</b> for everything waiting "
@@ -2704,11 +2738,11 @@ def build_app(services: Services) -> gr.Blocks:
                               "actions</b>, as one audited Excel workbook and a PDF close package. It only prepares: nothing is "
                               "approved, posted or locked.</div>")
                             with gr.Row(elem_classes="pla-actionrow"):
-                                pack_btn = gr.Button("Prepare month-end pack", variant="primary", scale=0,
+                                pack_btn = gr.Button("Prepare Month-End Pack", variant="primary", scale=0,
                                                      min_width=260)
-                                pack_dl = gr.DownloadButton("Download month-end pack (Excel)", visible=False, scale=0,
+                                pack_dl = gr.DownloadButton("Download Month-End Pack (Excel)", visible=False, scale=0,
                                                             min_width=300)
-                                pack_pdf = gr.DownloadButton("Download close package (PDF)", visible=False, scale=0,
+                                pack_pdf = gr.DownloadButton("Download Close Package (PDF)", visible=False, scale=0,
                                                              min_width=300)
                             pack_saved = H()
                             pack_msg = H()
@@ -2725,7 +2759,7 @@ def build_app(services: Services) -> gr.Blocks:
                                                           datatype=["markdown", "str", "str", "str", "str", "markdown"],
                                                           interactive=False, wrap=True, visible=False,
                                                           label="Statement lines still unmatched")
-                        with gr.Tab("Anomaly review", id="cl_anomaly"):
+                        with gr.Tab("Anomaly Review", id="cl_anomaly"):
                             H('<div class="pla-help">Checks posted entries and documents with fixed rules: duplicate '
                               "entries, postings into a period that had been closed, negative cash at a month end, "
                               "uncategorized/suspense postings, large manual entries without a document, round "
@@ -2736,7 +2770,7 @@ def build_app(services: Services) -> gr.Blocks:
                             with gr.Row(equal_height=True):
                                 an_from = gr.DateTime(label="From (optional)", include_time=False, type="string")
                                 an_to = gr.DateTime(label="To (optional)", include_time=False, type="string")
-                                an_btn = gr.Button("Review the books", variant="primary")
+                                an_btn = gr.Button("Review the Books", variant="primary")
                             an_msg = H()
                             an_table = gr.Dataframe(headers=["Severity", "Finding", "Entries", "Review Queue",
                                                              "Suggested action"], value=[], interactive=False,
@@ -2744,7 +2778,7 @@ def build_app(services: Services) -> gr.Blocks:
                                                     wrap=True, show_label=False, visible=False,
                                                     column_widths=["9%", "34%", "10%", "17%", "30%"])
 
-                        with gr.Tab("Investigate a difference", id="cl_investigate"):
+                        with gr.Tab("Investigate a Difference", id="cl_investigate"):
                             H('<div class="pla-help">Point at an account (and, if you know it, a date range or the '
                               "exact amount) and get a plain-English explanation: what the books show, what the bank "
                               "statement shows, the exact difference, the likely causes ranked by confidence with the "
@@ -2763,12 +2797,12 @@ def build_app(services: Services) -> gr.Blocks:
                                                         placeholder="e.g. -25.00", scale=1)
                                 inv_btn = gr.Button("Investigate", variant="primary", scale=1)
                             inv_focus = H()
-                            inv_card = H(ui.empty_state("No investigation yet",
+                            inv_card = H(ui.empty_state("No Investigation Yet",
                                                         "Choose an account and click Investigate.",
                                                         "Tip: the dates default to the latest reconciled statement "
                                                         "of the account, or its latest month of activity."))
                             with gr.Row(visible=False, elem_classes="pla-actionrow") as inv_draft_row:
-                                inv_draft_btn = gr.Button("Draft the recommended entry", variant="primary", scale=0,
+                                inv_draft_btn = gr.Button("Draft the Recommended Entry", variant="primary", scale=0,
                                                           min_width=300)
                             inv_msg = H()
                             inv_line = gr.State(None)
@@ -2782,21 +2816,21 @@ def build_app(services: Services) -> gr.Blocks:
                     H(ui.page_title("Audit & Controls", "The tamper-evident record of everything that happened "
                                           "in this workspace, the period lock, and the posted ledger."))
                     with gr.Tabs(selected="au_trail") as au_tabs:
-                        with gr.Tab("Audit trail", id="au_trail"):
+                        with gr.Tab("Audit Trail", id="au_trail"):
                             H('<div class="pla-help">Every event in this client is chained to the one before it '
                               "by a hash: an edited, removed or reordered event breaks the chain. <b>Checkpoints</b> "
                               "(copied into the separate client list at every export, backup and lock change) also "
                               "catch a rewrite of the whole history. If this ever says BROKEN or REWRITTEN, stop "
                               "working in this client and restore it from a backup (Backup tab).</div>")
                             with gr.Row():
-                                verify_btn = gr.Button("Verify audit trail integrity", variant="primary", scale=3)
-                                checkpoint_btn = gr.Button("Record checkpoint now", scale=1, min_width=220)
+                                verify_btn = gr.Button("Verify Audit Trail Integrity", variant="primary", scale=3)
+                                checkpoint_btn = gr.Button("Record Checkpoint Now", scale=1, min_width=220)
                             verify_msg = H()
                             audit_table = gr.Dataframe(headers=q.AUDIT_HEADERS, value=[], interactive=False,
                                                        datatype=linked.AUDIT_TYPES,
                                                        wrap=True, show_label=False,
                                                        column_widths=["6%", "13%", "11%", "30%", "14%", "26%"])
-                        with gr.Tab("Agent activity", id="au_activity"):
+                        with gr.Tab("Agent Activity", id="au_activity"):
                             H('<div class="pla-help">Every AI agent run in this workspace, newest first: what it was '
                               "asked, what it read, what it proposed, or why it declined. Agents can only propose; "
                               "the Review Queue shows what was decided.</div>"
@@ -2814,7 +2848,7 @@ def build_app(services: Services) -> gr.Blocks:
                                                        show_label=False,
                                                        column_widths=["11%", "12%", "9%", "24%", "10%", "10%", "24%"])
                         with gr.Tab("Backup", id="au_backup"):
-                            H('<div class="pla-help"><b>Export client backup</b> saves this client in one ZIP file. '
+                            H('<div class="pla-help"><b>Export Client Backup</b> saves this client in one ZIP file. '
                               "<b>Then copy that file off this computer</b> (USB drive or the firm's file server): a "
                               "backup on the same disk does not survive a lost or broken computer.</div>"
                               + ui.tip("Where it is saved and what it contains",
@@ -2826,14 +2860,14 @@ def build_app(services: Services) -> gr.Blocks:
                                        "ZIP onto <code>restore.bat</code> (see <i>Backup and recovery</i> in the "
                                        "README)."))
                             with gr.Row():
-                                backup_btn = gr.Button("Export client backup", variant="primary", scale=0,
+                                backup_btn = gr.Button("Export Client Backup", variant="primary", scale=0,
                                                        min_width=260)
-                                backup_dl = gr.DownloadButton("Download the backup", visible=False, scale=0,
+                                backup_dl = gr.DownloadButton("Download the Backup", visible=False, scale=0,
                                                               min_width=240)
                             backup_msg = H()
                             backup_saved = H()
                             backup_list = H()
-                        with gr.Tab("Period lock", id="au_lock"):
+                        with gr.Tab("Period Lock", id="au_lock"):
                             lock_status = H()
                             with gr.Row():
                                 lock_date = gr.DateTime(label="Lock entries dated on or before", include_time=False,
@@ -2841,10 +2875,10 @@ def build_app(services: Services) -> gr.Blocks:
                                 lock_by = gr.Textbox(label="Your name or initials")
                                 lock_reason = gr.Textbox(label="Reason (required to unlock or move the date earlier)")
                             with gr.Row():
-                                lock_set_btn = gr.Button("Set lock date", variant="primary", scale=3)
-                                lock_clear_btn = gr.Button("Clear lock", variant="stop", scale=1)
+                                lock_set_btn = gr.Button("Set Lock Date", variant="primary", scale=3)
+                                lock_clear_btn = gr.Button("Clear Lock", variant="stop", scale=1)
                             lock_msg = H()
-                        with gr.Tab("Chart of accounts", id="au_chart"):
+                        with gr.Tab("Chart of Accounts", id="au_chart"):
                             H('<div class="pla-help">Add accounts or update them from a CSV or Excel file with the '
                               "columns <code>code, name, type</code> and optionally <code>active</code> (start from the "
                               "CSV or Excel template). Example rows: <code>6150, Software subscriptions, expense</code> "
@@ -2862,17 +2896,17 @@ def build_app(services: Services) -> gr.Blocks:
                                                file_types=[".csv", ".xlsx"], file_count="single", height=120)
                             with gr.Row(elem_classes="pla-actionrow"):
                                 coa_by = gr.Textbox(label="Imported by (your name or initials)", scale=2)
-                                coa_btn = gr.Button("Check and import", variant="primary", scale=1)
-                                coa_tpl_csv = gr.DownloadButton("CSV template", value=str(chart_file.TEMPLATE_PATH),
+                                coa_btn = gr.Button("Check and Import", variant="primary", scale=1)
+                                coa_tpl_csv = gr.DownloadButton("CSV Template", value=str(chart_file.TEMPLATE_PATH),
                                                                 size="sm", scale=0, min_width=140)
-                                coa_tpl_xlsx = gr.DownloadButton("Excel template", value=str(
+                                coa_tpl_xlsx = gr.DownloadButton("Excel Template", value=str(
                                     chart_file.TEMPLATE_PATH.with_suffix(".xlsx")), size="sm", scale=0, min_width=140)
                             coa_saved = H()
                             coa_msg = H()
                             coa_rejected = gr.Dataframe(headers=["Row", "Code", "Why it was not applied"], value=[],
                                                         interactive=False, wrap=True, visible=False,
                                                         label="Rows not applied")
-                        with gr.Tab("Trial balance", id="au_tb"):
+                        with gr.Tab("Trial Balance", id="au_tb"):
                             H('<div class="pla-help">Read-only, from posted entries. Leave <b>From</b> empty for '
                               "balances <b>as of</b> the end date (the usual trial balance); give both dates for the "
                               "<b>activity</b> of that period. Accounts with no balance are hidden.</div>"
@@ -2895,9 +2929,9 @@ def build_app(services: Services) -> gr.Blocks:
                                                     datatype=linked.TB_TYPES,
                                                     column_widths=["14%", "40%", "14%", "16%", "16%"])
                             with gr.Row():
-                                tb_export_btn = gr.Button("Export to Excel (saved and recorded in the audit trail)",
+                                tb_export_btn = gr.Button("Export to Excel (Saved and Recorded in the Audit Trail)",
                                                           scale=0, min_width=420)
-                                tb_dl = gr.DownloadButton("Download trial balance (Excel)", visible=False, scale=0,
+                                tb_dl = gr.DownloadButton("Download Trial Balance (Excel)", visible=False, scale=0,
                                                           min_width=280)
                             tb_msg = H()
                             tb_saved = H()
@@ -2909,9 +2943,9 @@ def build_app(services: Services) -> gr.Blocks:
                 H(ui.section("About"))
                 about_box = H()
                 with gr.Row(elem_classes="pla-actionrow"):
-                    open_data_btn = gr.Button("Open the data folder", scale=0, min_width=220)
-                    verify_install_btn = gr.Button("Run the installation check", scale=0, min_width=260)
-                    show_new_btn = gr.Button("What's new in this version", scale=0, min_width=240)
+                    open_data_btn = gr.Button("Open the Data Folder", scale=0, min_width=220)
+                    verify_install_btn = gr.Button("Run the Installation Check", scale=0, min_width=260)
+                    show_new_btn = gr.Button("What's New in This Version", scale=0, min_width=240)
                 H('<div class="pla-help">The installation check is read-only: Python, components, the data folder, '
                   "free space, the local AI and its models, and every client database (integrity, audit trail, "
                   "checkpoints). " + ("The same check is in the Start menu: <b>Private Ledger AI → Check the "
@@ -2921,30 +2955,30 @@ def build_app(services: Services) -> gr.Blocks:
                 verify_install_box = H()
                 H(ui.section("Status"))
                 sys_box = H()
-                sys_btn = gr.Button("Check again", scale=0, min_width=160, size="sm")
-                H(ui.section("Sample data") + '<div class="pla-help">The <b>practice client</b> holds sample entries '
+                sys_btn = gr.Button("Check Again", scale=0, min_width=160, size="sm")
+                H(ui.section("Sample Data") + '<div class="pla-help">The <b>practice client</b> holds sample entries '
                   "and a sample bank statement, separate from your real clients, with a guided five-step path on "
                   "Home. Open the one you have, or start a fresh one to practice again from the beginning.</div>")
                 with gr.Row(elem_classes="pla-actionrow"):
-                    sys_practice_btn = gr.Button("Open the practice client (sample data)", variant="primary",
+                    sys_practice_btn = gr.Button("Open the Practice Client (Sample Data)", variant="primary",
                                                  scale=0, min_width=380)
-                    sys_practice_new_btn = gr.Button("Start a fresh practice client", scale=0, min_width=260)
+                    sys_practice_new_btn = gr.Button("Start a Fresh Practice Client", scale=0, min_width=260)
                 sys_practice_msg = H()
-                H(ui.section("Client workspace") + '<div class="pla-help"><b>Archive</b> takes a client out of the '
+                H(ui.section("Client Workspace") + '<div class="pla-help"><b>Archive</b> takes a client out of the '
                   "client list without deleting anything: its whole folder (database, documents, search index, "
                   "reports) moves to the <code>archived</code> folder in the data folder, and the archive is "
                   "recorded in the audit trails. Restore it below at any time.</div>")
-                sys_archive_btn = gr.Button("Archive the selected client…", scale=0, min_width=280)
-                H(ui.section("Archived clients"))
+                sys_archive_btn = gr.Button("Archive the Selected Client…", scale=0, min_width=280)
+                H(ui.section("Archived Clients"))
                 archived_state = gr.State([])
                 restore_msg = H()
 
                 @gr.render(inputs=[archived_state])
                 def archived_list(items):
                     if not items:
-                        H(ui.empty_state("No archived clients", "Archived clients appear here, with a Restore button. "
+                        H(ui.empty_state("No Archived Clients", "Archived clients appear here, with a Restore button. "
                                          "Archiving never deletes anything.",
-                                         "To archive one: select it at the top, then click Archive client…"))
+                                         "To archive one: select it at the top, then click Archive Client…"))
                         return
                     for it in items:
                         with gr.Row(elem_classes="pla-archived-row", equal_height=True):
@@ -2954,9 +2988,9 @@ def build_app(services: Services) -> gr.Blocks:
                             btn.click(lambda c=it["client_id"], pr=gr.Progress(): restore(c, pr), None,
                                       [client, restore_msg, archived_state, archive_msg, tabs])
 
-                archived_refresh_btn = gr.Button("Refresh the list", scale=0, min_width=200, size="sm")
+                archived_refresh_btn = gr.Button("Refresh the List", scale=0, min_width=200, size="sm")
                 H(ui.section("Help") + LINKS_TIP)
-                with gr.Accordion("What this tool will and will not do", open=False) as will_acc:
+                with gr.Accordion("What This Tool Will and Will Not Do", open=False) as will_acc:
                     gr.Markdown(ui.what_it_does())
 
         # ================================================================ events
@@ -3019,28 +3053,35 @@ def build_app(services: Services) -> gr.Blocks:
         recon_clear = [recon_msg, m_title, m_table, e_title, e_table, o_title, o_table, m_none, p_table, recon_dl,
                        exc_state, acct_state, exc_panel, p_acc, recon_pdf]
 
-        def reset_recon():
-            hide = gr.Dataframe(value=[], visible=False)
-            return (ui.empty_state("No reconciliation run yet", "Matches, open statement lines and outstanding "
-                                   "items appear here.", "Next: choose a statement and a cash account, then click "
-                                   "Run matching."), "", hide, "", hide, "", hide, "", hide,
-                    gr.DownloadButton(visible=False), [], "", gr.Column(visible=False), gr.Accordion(visible=False),
-                    gr.DownloadButton(visible=False))
-
-        # A client switch first blanks, instantly (outside the queue, no database access), every panel that
-        # shows one client's data and every selection; only THEN do the refresh handlers run (each registered
-        # with switch.then), so a refresh can never be overwritten by the blank and nothing from the previous
-        # client stays on screen.
+        # A client switch first blanks, instantly (outside the queue), every panel that shows one client's
+        # data and every selection; only THEN do the refresh handlers run (each registered with switch.then),
+        # so a refresh can never be overwritten by the blank and nothing from the previous client stays on
+        # screen.
         hide = lambda: gr.Dataframe(value=[], visible=False)  # noqa: E731
         client_scoped = [pj_summary, pj_empty, pj_table, pj_detail, pj_entry, docs_table, docs_empty, doc_actions,
                          doc_pick, doc_card, queue_table, queue_empty, summary, decision_col, pid, detail_json, rm_table,
                          rm_pick, rm_panel, me_state, me_table, an_table, tb_table, tb_status, audit_table, agent_table,
-                         agent_line, agent_ctx, home_kpis, activity, coa_table, picked_exc, exc_panel]
-        switch = client.change(lambda: ("", "", hide(), gr.Column(visible=False), None, hide(), "", gr.Row(visible=False),
-                               None, "", hide(), "", "", gr.Column(visible=False), None, None, hide(), None,
-                               gr.Column(visible=False), None, hide(), hide(), [], "", [], [], None, "", "", "", [],
-                               None, gr.Column(visible=False)),
-                      None, client_scoped, queue=False)
+                         agent_line, agent_ctx, home_kpis, activity, coa_table, picked_exc, exc_panel, recon_msg]
+        blank = lambda: ("", "", hide(), gr.Column(visible=False), None, hide(), "", gr.Row(visible=False),  # noqa: E731
+                         None, "", hide(), "", "", gr.Column(visible=False), None, None, hide(), None,
+                         gr.Column(visible=False), None, hide(), hide(), [], "", [], [], None, "", "", "", [],
+                         None, gr.Column(visible=False), RECON_LOADING)
+        # ... except Bank Reconciliation: the chosen client's latest reconciliation is put on screen in the
+        # same instant step (also after the app was closed and opened again, and with that tab already
+        # open, when no "tab opened" event follows). Read-only: one audit-trail read, nothing re-runs.
+        recon_shown = gr.State("")          # "document:account:run time" of the result on screen
+        recon_after = [recon_doc, recon_acct, rc_hint, *recon_clear, recon_shown]
+        switch_outputs = list(dict.fromkeys([*client_scoped, *recon_after]))
+
+        def switch_view(cid):
+            shown = dict(zip(client_scoped, blank()))
+            try:
+                shown.update(zip(recon_after, recon_after_switch(cid)))
+            except Exception:                   # the blank still happens; opening the tab loads it again
+                log.exception("Could not show the latest reconciliation for the selected client")
+            return shown
+
+        switch = client.change(switch_view, [client], switch_outputs, queue=False)
         switch.then(on_switch, [client], [header_box, client_msg])
         # the New client form is closed whenever a client is selected; only "+ New client" opens it
         switch.then(lambda c: gr.Row(visible=False) if c else gr.skip(), [client], [new_client_row])
@@ -3065,12 +3106,9 @@ def build_app(services: Services) -> gr.Blocks:
         switch.then(lambda c: (lock_banner(c, "Entries"), lock_banner(c, "Journal entries"), lock_panel(c)),
                       [client], [je_lock, rq_lock, lock_status])
         switch.then(lambda c, st, k: queue_view(c, st, k), [client, status_filter, kind_filter], queue_outputs)
-        switch.then(lambda: (None, ui.empty_state("Select a proposal", "Click a row in the list above to open it."),
+        switch.then(lambda: (None, ui.empty_state("Select a Proposal", "Click a row in the list above to open it."),
                                None, gr.Column(visible=False), "", ""), None,
                       [pid, summary, detail_json, decision_col, decision_msg, batch_msg])
-        switch.then(recon_choices, [client], [recon_doc, recon_acct, rc_hint])
-        recon_shown = gr.State("")          # "document:account" whose result is on screen
-        switch.then(reset_recon, None, recon_clear).then(lambda: "", None, [recon_shown])
         switch.then(lambda c: (linked.audit_rows(ws_of(c)) if c else [], ""), [client], [audit_table, verify_msg])
         tb_outputs = [tb_status, tb_table, tb_dl, tb_msg]
         switch.then(tb_view, [client, tb_from, tb_to], tb_outputs)
@@ -3107,7 +3145,7 @@ def build_app(services: Services) -> gr.Blocks:
         batch_new_btn.click(lambda c, pr=gr.Progress(): run_batch_docs(c, [], True, pr),
                             [client], [batch_doc_msg, batch_doc_table, batch_doc_select]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs)
-        # After any close run (Prepare the period, Prepare period close, month-end pack, Raise review notes,
+        # After any close run (Prepare the Period, Prepare Period Close, month-end pack, Raise review notes,
         # Review the books) the queue, the workflow strips and Home are read again at once, so no status on
         # screen can contradict the result the run just produced.
         flow_targets = [flow_docs, flow_journal, flow_review, flow_recon, flow_close]   # FLOW_KEYS order
@@ -3117,16 +3155,16 @@ def build_app(services: Services) -> gr.Blocks:
                 flow_all, [client], flow_targets).then(home, [client], home_outputs)
 
         hands_outputs = [hands_msg, hands_card, hands_table, hands_order, hands_dl, hands_pdf, hands_wp, hands_files]
-        busy = lambda: gr.Button(interactive=False, value="Preparing… (see progress)")  # noqa: E731
+        busy = lambda: gr.Button(interactive=False, value="Preparing… (See Progress)")  # noqa: E731
         after_close_run(hands_btn.click(busy, None, [hands_btn], queue=False).then(
             run_period_close, [client, hands_from, hands_to, hands_files, hands_acct, hands_assemble],
-            hands_outputs).then(lambda: gr.Button(interactive=True, value="Prepare the period"), None, [hands_btn]))
+            hands_outputs).then(lambda: gr.Button(interactive=True, value="Prepare the Period"), None, [hands_btn]))
         hands_stop.click(lambda c: (services.stop_automation(c), ui.banner(
             "info", "Stopping after the current step", "Proposals already queued stay in the Review Queue."))[1]
                          if c else "", [client], [hands_msg], queue=False)
         home_tab.select(hands_accounts, [client], [hands_acct])
         def client_periods(cid):
-            """Prepare the period, Prepare period close and the month-end checklist default to the period of
+            """Prepare the period, Prepare Period Close and the month-end checklist default to the period of
             this client's records (reports.close_package.default_period), not to the calendar."""
             if not cid:
                 return PC_START, PC_END, PC_START, PC_END, ui.last_month()
@@ -3145,7 +3183,7 @@ def build_app(services: Services) -> gr.Blocks:
         pc_outputs = [pc_msg, pc_card, pc_table, pc_order, pc_csv, pc_pdf, pc_wp, pc_files]
         after_close_run(pc_btn.click(busy, None, [pc_btn], queue=False).then(
             run_period_close, [client, pc_from, pc_to, pc_files, pc_acct, pc_assemble], pc_outputs).then(
-            lambda: gr.Button(interactive=True, value="Prepare period close"), None, [pc_btn]))
+            lambda: gr.Button(interactive=True, value="Prepare Period Close"), None, [pc_btn]))
         pc_stop.click(lambda c: (services.stop_automation(c), ui.banner(
             "info", "Stopping after the current step", "Proposals already queued stay in the Review Queue."))[1]
                       if c else "", [client], [pc_msg], queue=False)
@@ -3260,13 +3298,13 @@ def build_app(services: Services) -> gr.Blocks:
         rm_btn.click(request_unmatch, [client, rm_pick, rm_reason, rm_by], [rm_msg, rm_reason]).then(
             lambda c: q.match_rows(ws_of(c)) if c else [], [client], [rm_table]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)
-        mark_shown = (lambda d, a: f"{d}:{a}" if d and a else "")
+        mark_shown = (lambda c, d, a: recon_shown_key(c, d, a))
         recon_all_btn.click(process_recon, [client, recon_doc, recon_acct], recon_clear).then(
-            mark_shown, [recon_doc, recon_acct], [recon_shown]).then(
+            mark_shown, [client, recon_doc, recon_acct], [recon_shown]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs).then(
             lambda c: flow_strip(c, "recon"), [client], [flow_recon])
         recon_btn.click(run_recon, [client, recon_doc, recon_acct], recon_clear).then(
-            mark_shown, [recon_doc, recon_acct], [recon_shown]).then(
+            mark_shown, [client, recon_doc, recon_acct], [recon_shown]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(
             lambda c: flow_strip(c, "recon"), [client], [flow_recon])
         e_table.select(pick_exception, [exc_state], [picked_exc, exc_panel]).then(
@@ -3297,7 +3335,7 @@ def build_app(services: Services) -> gr.Blocks:
             refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs)
         close_tab.select(lambda c, a: investigate_choices(c, a), [client, inv_account], [inv_account])
         switch.then(lambda c: (investigate_choices(c), None, None, "", None, "", ui.empty_state(
-            "No investigation yet", "Choose an account and click Investigate.",
+            "No Investigation Yet", "Choose an account and click Investigate.",
             "Tip: the dates default to the latest reconciled statement of the account, or its latest month of "
             "activity."), gr.Row(visible=False), "", "",
                                gr.Row(visible=False)),

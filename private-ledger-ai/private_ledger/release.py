@@ -26,7 +26,7 @@ NOTES: dict[str, list[str]] = {
         "Archive a client without deleting anything, and restore it later (System).",
         "A cleaner, calmer look: one application header, clearer tabs, visible keyboard focus, and a dark mode "
         "designed for long sessions.",
-        "The practice client is always available from System → Sample data, even when you already have clients.",
+        "The practice client is always available from System → Sample Data, even when you already have clients.",
         "An About section with the version, the data folder and the installation check (System).",
     ],
 }

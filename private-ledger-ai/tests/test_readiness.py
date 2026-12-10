@@ -39,7 +39,7 @@ def test_readiness_levels(practice_books, services):
         "date": "2026-03-05", "memo": "Sale", "lines": [{"account": "1000", "debit": "50.00"},
                                                          {"account": "4000", "credit": "50.00"}]}), "RG")
     r = level(ws)
-    assert r.level == "needs_documents" and r.label == "Needs documents" and "account 1000" in r.summary
+    assert r.level == "needs_documents" and r.label == "Needs Documents" and "account 1000" in r.summary
     # A judgment note blocks; a statement that stops before the period end needs documents.
     svc, ws, conn = practice_books(lambda m, s: NO_ENTRY)
     svc.process_statement(ws.id, conn.execute("SELECT id FROM documents").fetchone()["id"], "1000")
@@ -50,7 +50,7 @@ def test_readiness_levels(practice_books, services):
     svc, ws, conn = practice_books()
     first = svc.process_statement(ws.id, conn.execute("SELECT id FROM documents").fetchone()["id"], "1000")
     r = level(ws)
-    assert r.level == "review" and r.label == f"Ready for review ({len(first.proposal_ids)} items)"
+    assert r.level == "review" and r.label == f"Ready for Review ({len(first.proposal_ids)} Items)"
     assert r.summary.startswith("Nothing needs research")
 
 
@@ -58,7 +58,7 @@ def test_one_click_twice_matches_what_was_approved_and_reaches_ready(practice_bo
     svc, ws, conn = practice_books()
     first = svc.prepare_period_close(ws.id, "2026-03-01", "2026-03-31")
     assert first.status == "completed" and first.package.readiness.level == "review"
-    assert "Close readiness: Ready for review" in first.message
+    assert "Close readiness: Ready for Review" in first.message
     review_queue.approve_batch(conn, [p["id"] for p in review_queue.list_proposals(conn)], "RG")
     forbid_writers(monkeypatch)
     before = snapshot(conn)
@@ -77,7 +77,7 @@ def test_one_click_twice_matches_what_was_approved_and_reaches_ready(practice_bo
     monkeypatch.undo()
     review_queue.approve_batch(conn, [p["id"] for p in review_queue.list_proposals(conn)], "RG")
     r = level(ws)
-    assert r.level == "ready" and r.label == "Ready to close" and "Lock the period yourself" in r.summary
+    assert r.level == "ready" and r.label == "Ready to Close" and "Lock the period yourself" in r.summary
     a = q.attention(ws)
     assert a.readiness.level == "ready" and a.period == ("2026-03-01", "2026-03-31")
 
@@ -90,4 +90,4 @@ def test_home_describes_the_period_of_the_latest_run(practice_books):
     assert any("before the period end 2026-04-30" in line for line in a.lines)
     run = json.loads(conn.execute("SELECT details FROM audit_log WHERE action = 'agent.run' AND "
                                   "target = 'agent:period-close' ORDER BY seq DESC LIMIT 1").fetchone()["details"])
-    assert run["readiness"] == "Needs documents"
+    assert run["readiness"] == "Needs Documents"

@@ -40,10 +40,10 @@ from private_ledger.controls.reconciliation import (
     statement_line_status,
 )
 
-NAMES = {"draft_line": "Draft entry for this line", "draft_missing": "Draft entries for the missing lines",
-         "sketch_line": "Draft alternative from history", "draft_doc": "Draft entries from this document",
-         "sketch_doc": "Draft alternative from history", "reverse": "Prepare reversal",
-         "anomaly": "Run the anomaly review", "process": "Process the statement again"}
+NAMES = {"draft_line": "Draft Entry for This Line", "draft_missing": "Draft Entries for the Missing Lines",
+         "sketch_line": "Draft Alternative from History", "draft_doc": "Draft Entries from This Document",
+         "sketch_doc": "Draft Alternative from History", "reverse": "Prepare Reversal",
+         "anomaly": "Run the Anomaly Review", "process": "Process the Statement Again"}
 
 
 @dataclass
@@ -298,14 +298,14 @@ def for_proposal(ws, row) -> list[tuple[str, str]]:
         finally:
             conn.close()
         if acct and line_ref:
-            out += [("Draft entry for this line with the AI", target("draft_line", docs[0], acct, line_ref)),
-                    ("Draft alternative from history", target("sketch_line", docs[0], acct, line_ref))]
+            out += [("Draft Entry for This Line with the AI", target("draft_line", docs[0], acct, line_ref)),
+                    ("Draft Alternative from History", target("sketch_line", docs[0], acct, line_ref))]
     elif rule in ("document:needs_judgment", "unused_document") and docs:
-        out += [("Draft entries from this document", target("draft_doc", docs[0])),
-                ("Draft alternative from history", target("sketch_doc", docs[0]))]
+        out += [("Draft Entries from This Document", target("draft_doc", docs[0])),
+                ("Draft Alternative from History", target("sketch_doc", docs[0]))]
     entries = [e for e in p.get("entry_ids") or [] if isinstance(e, int)]
     if rule in ("duplicate_entries", "future_dated") and entries:
-        out.append((f"Prepare reversal of journal entry #{entries[-1]}", target("reverse", entries[-1], row["id"])))
+        out.append((f"Prepare Reversal of Journal Entry #{entries[-1]}", target("reverse", entries[-1], row["id"])))
     return [(label, t) for label, t in out if available(ws, t)[0]]
 
 

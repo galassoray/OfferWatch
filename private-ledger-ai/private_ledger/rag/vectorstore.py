@@ -83,7 +83,7 @@ class ClientVectorStore:
         if self.count() and self.indexed_model != self.embed_model:
             raise EmbeddingModelMismatch(
                 f"This client's index was built with '{self.indexed_model}' but the app is set to "
-                f"'{self.embed_model}'. Use Documents → Maintenance → Rebuild the search index."
+                f"'{self.embed_model}'. Use Documents → Maintenance → Rebuild the Search Index."
             )
 
     def count(self) -> int:

@@ -45,7 +45,7 @@ def who(source: str) -> str:
     if kind == "agent":
         return f"AI agent **{_cell(name)}** (a machine suggestion: check the evidence)"
     if name == "bulk-upload":
-        return "**Bulk upload** (spreadsheet)"
+        return "**Bulk Upload** (spreadsheet)"
     return f"**{_cell(name)}** (entered by a person)"
 
 

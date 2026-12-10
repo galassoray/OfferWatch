@@ -10,7 +10,7 @@ For each document, in one user-triggered run, it composes two existing agents:
    never queued.
 
 Bank and card statements are recognised deterministically and are **not** drafted from here: a
-statement is reconciled with *Process end to end*, which knows which lines are already in the books.
+statement is reconciled with *Process End to End*, which knows which lines are already in the books.
 
 Every document gets a plain status: *entries proposed*, *summarized* (no entry the document
 clearly supports), *declined*, *statement - reconcile it*, *skipped* or *error*. The run stops
@@ -165,7 +165,7 @@ def process_documents(ws: Workspace, document_ids: list[int], *, summarize: Call
                 is_statement, why = check_statement(ws, doc_id)
                 if is_statement:
                     out.status, out.message = "statement", (f"{why}. Statements are not drafted from here: use Bank "
-                                                            "Reconciliation → Process end to end, which knows which "
+                                                            "Reconciliation → Process End to End, which knows which "
                                                             "lines are already in the books.")
                     result.outcomes.append(out)
                     continue

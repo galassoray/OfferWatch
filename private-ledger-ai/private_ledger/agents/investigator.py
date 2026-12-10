@@ -475,7 +475,7 @@ def _line_cause(ws, conn, inv: Investigation, line: dict, drafted: int | None) -
             ok, why_not = _available(ws, act)
             fix = (Fix("action", "Draft the entry for this line (same amount, direction and date; it cites the "
                        "statement line and goes to the Review Queue).", act) if ok
-                   else Fix("manual", f"Record it by hand (Journal → Enter an entry): one click is not possible "
+                   else Fix("manual", f"Record it by hand (Journal → Enter an Entry): one click is not possible "
                             f"because {why_not}."))
         return Cause("missing_line", f"Missing from the books: {line.get('description', '')} {money(amt)}", conf,
                      why, [ref, *rel_refs], fix, -amt)

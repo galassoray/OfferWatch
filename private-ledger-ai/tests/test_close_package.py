@@ -76,7 +76,7 @@ def test_a_reconciliation_older_than_the_books_asks_for_a_rerun(processed):
     review_queue.approve(conn, pid, "RG")
     pkg = close_package.build_package(ws, "2026-03-01", "2026-03-31", [])
     assert pkg.cash[0].stale and pkg.cash[0].unexplained_cents is None
-    assert any("run Process end to end again to refresh" in a for a in pkg.next_actions)
+    assert any("run Process End to End again to refresh" in a for a in pkg.next_actions)
     svc.process_statement(ws.id, doc, "1000")          # the fee is now an outstanding ledger item
     pkg = close_package.build_package(ws, "2026-03-01", "2026-03-31", [])
     c = pkg.cash[0]
