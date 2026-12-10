@@ -464,8 +464,8 @@ def _line_cause(ws, conn, inv: Investigation, line: dict, drafted: int | None) -
                f"account {inv.account} has that amount and direction near that date. It looks like "
                f"{line.get('hint') or 'an unrecorded transaction'}.")
         if drafted:
-            fix = Fix("existing", f"An entry for this line is already waiting as proposal #{drafted}: review it.",
-                      nav.proposal(drafted))
+            fix = Fix("existing", history.already_waiting_message([drafted]) + ". Review it in the Review Queue "
+                      "instead of drafting the line again.", nav.proposal(drafted))
             rel_refs = [Ref(nav.proposal(drafted), f"proposal #{drafted}", "drafted entry, waiting for review")]
         elif locked:
             fix = Fix("manual", _lock_text(inv, day))

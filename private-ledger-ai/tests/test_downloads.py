@@ -120,7 +120,7 @@ def test_reconciliation_workpaper_xlsx_and_pdf(books, downloads):
     path = delivered(src, ws.name, "Bank reconciliation workpaper", ".xlsx")
     _, meta, _ = xlsx_parts(path)
     assert_meta(meta, ws.name, "2026-03-01 to 2026-03-31")
-    assert meta["Status"].startswith("Reconciled")
+    assert meta["Status"].startswith("Awaiting review: 5 matches still pending")   # approved entries, matches not yet
     assert "\nReconciliation summary\n" in workbook_text(path)
     pdf = recon_report.export_pdf(ws, recon, "RG", offered)
     path = delivered(pdf.download, ws.name, "Bank reconciliation workpaper", ".pdf")

@@ -787,7 +787,8 @@ def workflow(ws: Workspace, d: Dashboard | None = None, att: Attention | None = 
         step("close", f"Locked through {f.lock_date}", "done", nav.screen("lock"))
     elif f.readiness is not None:
         r = f.readiness
-        step("close", r.label, {"ready": "done", "review": "todo"}.get(r.level, "attn"), nav.screen("period-close"))
+        step("close", r.label, {"ready": "done", "review": "todo", "empty": "todo"}.get(r.level, "attn"),
+             nav.screen("period-close"))
     else:
         step("close", "Not prepared yet", "todo", nav.screen("period-close"))
     return f

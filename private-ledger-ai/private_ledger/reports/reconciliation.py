@@ -9,14 +9,27 @@ from __future__ import annotations
 
 import csv
 import io
+from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from private_ledger.agents.reconciliation_matcher import ReconResult
 from private_ledger.controls.reconciliation import parse_signed_cents, proposal_statuses
-from private_ledger.reports.exports import (GENERATOR, INTEGRITY, XLSX, SavedExport, about_rows, current_checkpoint,
-                                           file_stem, provenance_rows, safe_cell, save_audited, save_workbook, stamp,
-                                           utc_label)
+from private_ledger.reports.exports import (
+    GENERATOR,
+    INTEGRITY,
+    XLSX,
+    SavedExport,
+    about_rows,
+    current_checkpoint,
+    file_stem,
+    provenance_rows,
+    safe_cell,
+    save_audited,
+    save_workbook,
+    stamp,
+    utc_label,
+)
 from private_ledger.workspaces import Workspace
 
 COLUMNS = ["Section", "Date", "Description", "Amount", "Status / reason", "Reference"]
@@ -47,8 +60,12 @@ def reconciliation_summary(result: ReconResult) -> dict:
 
     adjusted bank = statement closing balance + outstanding ledger items (in the books, not yet on the statement)
     adjusted book = book balance + statement exceptions (on the statement, not yet in the books)
-    unexplained difference = adjusted bank - adjusted book   (0.00 = reconciled)
+    unexplained difference = adjusted bank - adjusted book   (0.00 = the balances agree)
     Statement lines that could not be verified against the document are excluded and counted separately.
+
+    ``status`` is the arithmetic only ("reconciled" = the adjusted balances agree). What a screen or a file
+    may call the reconciliation is ``reconciliation_state``: balances that agree only because unrecorded
+    statement lines are added in, or with matches still waiting, are not "Reconciled".
     """
     def cents(text):
         value = parse_signed_cents(str(text or "").replace(" ", ""))
@@ -77,12 +94,151 @@ def reconciliation_summary(result: ReconResult) -> dict:
     return s
 
 
+# ------------------------------------------------------------------ the one status every view shows
+BANNER_KINDS = {"good": "success", "attention": "warning", "info": "info"}
+
+
+@dataclass
+class ReconState:
+    """What a reconciliation's status line says, identically on the Bank Reconciliation card, the PDF
+    workpaper header and the Excel status row (``reconciliation_state``)."""
+    key: str                 # reconciled | open_items | awaiting_review | difference | no_statement_balance
+    label: str               # the status in a few words, e.g. "Balances agree once 7 items are recorded"
+    detail: str              # what it means / what to do, one sentence
+    tone: str                # good | attention | info: green only for "reconciled"
+    short: str = ""          # the few words after the label in the PDF header bar
+    pending_matches: int = 0
+    pending_drafts: list[int] = field(default_factory=list)
+    open_lines: int = 0
+
+    @property
+    def sentence(self) -> str:
+        """Label and detail as two sentences (no closing full stop), e.g. for a status row."""
+        return f"{self.label}. {self.detail[:1].upper()}{self.detail[1:]}"
+
+    @property
+    def banner(self) -> str:
+        """The on-screen banner kind for the tone: green (success) only when reconciled."""
+        return BANNER_KINDS[self.tone]
+
+
+def _n(count: int, one: str, many: str) -> str:
+    return f"{count} {one if count == 1 else many}"
+
+
+def pending_match_ids(result: ReconResult, statuses: dict[int, str]) -> set[int]:
+    """Match proposals for this statement that are still waiting for review: proposed by this run, or
+    proposed earlier (``result.already``). ``statuses`` (proposal id -> status, read now) wins over the
+    status recorded at run time."""
+    ids = set()
+    for p in result.proposals:
+        if statuses.get(p["proposal_id"], "pending") == "pending":
+            ids.add(p["proposal_id"])
+    for a in result.already:
+        pid = a.get("proposal_id")
+        if pid and statuses.get(pid, "pending" if "pending" in str(a.get("status", "")) else "approved") == "pending":
+            ids.add(pid)
+    return ids
+
+
+def reconciliation_state(result: ReconResult, statuses: dict[int, str],
+                         pending_drafts: list[int] | tuple = ()) -> ReconState:
+    """The display state of a reconciliation (pure). In order:
+
+    * **Not reconciled** - the adjusted balances differ (an unexplained difference to investigate);
+    * **Statement balance not available** - the file has no closing balance to compare with;
+    * **Awaiting review** - matches or drafted entries for this statement still wait in the Review Queue;
+    * **Balances agree once N items are recorded** - the arithmetic agrees only because statement lines not
+      yet in the books are added to the book balance (amber: not finished);
+    * **Reconciled** - balances agree, every statement line is in the books, nothing is waiting (green).
+
+    "Reconciled" is never shown while a statement line is unrecorded or a match is unapproved, so a book
+    balance of 0.00 with every line still open can never read as reconciled."""
+    sm = reconciliation_summary(result)
+    matches = len(pending_match_ids(result, statuses))
+    drafts = sorted(set(pending_drafts))
+    open_lines = len(result.exceptions)
+    common = dict(pending_matches=matches, pending_drafts=drafts, open_lines=open_lines)
+    if sm["status"] == "difference":
+        return ReconState("difference", f"Not reconciled: unexplained difference of {_m(sm['difference'])}",
+                          "find it before sign-off (Close & Review, Investigate a difference, explains it line by "
+                          "line)", "attention", "investigate before sign-off", **common)
+    if sm["status"] == "no_statement_balance":
+        return ReconState("no_statement_balance", "Statement balance not available",
+                          "compare the adjusted book balance with the closing balance printed on the statement",
+                          "info", "compare with the printed statement", **common)
+    if matches or drafts:
+        parts = ([_n(matches, "match", "matches")] if matches else []) + \
+            ([_n(len(drafts), "entry", "entries")] if drafts else [])
+        return ReconState("awaiting_review", "Awaiting review: " + " and ".join(parts) + " still pending",
+                          "approve or reject them in the Review Queue, then reconcile again", "info",
+                          "approve or reject them in the Review Queue", **common)
+    if open_lines:
+        return ReconState("open_items", f"Balances agree once {_n(open_lines, 'item is', 'items are')} recorded",
+                          f"{_n(open_lines, 'statement line is', 'statement lines are')} not in the books yet; record "
+                          "them (Draft entries for all missing lines), approve them in the Review Queue, then "
+                          "reconcile again", "attention", "statement lines are not in the books yet", **common)
+    return ReconState("reconciled", "Reconciled",
+                      "adjusted bank and book balances agree, every statement line is in the books and nothing is "
+                      "waiting for review", "good", "balances agree and every statement line is recorded", **common)
+
+
+def pending_drafts_for(conn, result: ReconResult) -> list[int]:
+    """Pending journal entries that record this statement's unrecorded lines (read-only)."""
+    from private_ledger.controls import history
+
+    def cents(e):
+        return parse_signed_cents(str(e.get("amount", "")).replace(" ", "")) or 0
+
+    ids: set[int] = set()
+    for e in result.exceptions:
+        others = [(cents(x), str(x.get("date") or "")) for x in result.exceptions if x is not e]
+        ids.update(history.pending_entries_for_line(conn, result.account, cents(e), str(e.get("date") or ""),
+                                                    str(e.get("description") or ""), others))
+    return sorted(ids)
+
+
+def result_from_run(conn, run: dict) -> ReconResult:
+    """The latest reconciliation as it was recorded (``agent.run`` of the matcher), rebuilt for display
+    without running anything again: its figures as of that run, its match proposals by number, and the
+    matches still waiting for review on the statement now (read-only)."""
+    from private_ledger.controls.reconciliation import statement_line_status
+    doc = int(run.get("document_id") or 0)
+    waiting = [{"proposal_id": v["proposal_id"], "status": v["status"], "line_ref": ref}
+               for ref, v in statement_line_status(conn, doc).items()
+               if str(v.get("status", "")).startswith("pending") and v.get("proposal_id")] if doc else []
+    labels = run.get("source_labels") or []
+    return ReconResult(
+        status="completed", message=str(run.get("message", "")),
+        proposals=[{"proposal_id": i} for i in run.get("proposal_ids") or [] if isinstance(i, int)],
+        exceptions=list(run.get("exceptions") or []), outstanding=list(run.get("outstanding") or []),
+        statement_lines=int(run.get("statement_lines") or 0), completeness=str(run.get("completeness", "")),
+        book_balance_cents=run.get("book_balance_cents"), already=waiting, run_at=str(run.get("_ts", "")),
+        document_name=str(labels[0]) if labels else "", account=str(run.get("account", "")),
+        statement_closing_cents=run.get("statement_closing_cents"),
+        period_start=str(run.get("period_start") or ""), period_end=str(run.get("period_end") or ""),
+        complete_verified=bool(run.get("complete_verified")))
+
+
+def current_state(ws: Workspace, result: ReconResult) -> ReconState:
+    """``reconciliation_state`` with the statuses and drafts as they are now in this client."""
+    conn = ws.connect()
+    try:
+        ids = sorted({p["proposal_id"] for p in result.proposals}
+                     | {a["proposal_id"] for a in result.already if a.get("proposal_id")})
+        statuses = proposal_statuses(conn, ids)
+        return reconciliation_state(result, statuses, pending_drafts_for(conn, result))
+    finally:
+        conn.close()
+
+
 def _m(cents):
     return "" if cents is None else f"{cents / 100:,.2f}"
 
 
 def render_csv(result: ReconResult, client_name: str, statuses: dict[int, str], prepared_by: str = "",
-               account_name: str = "", checkpoint: str = "", generated_at: str = "") -> str:
+               account_name: str = "", checkpoint: str = "", generated_at: str = "",
+               state: ReconState | None = None) -> str:
     """A workpaper-ready table: a details block, one section per result type, and a total row per section."""
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\r\n")
@@ -95,9 +251,7 @@ def render_csv(result: ReconResult, client_name: str, statuses: dict[int, str], 
     w.writerow([])
     w.writerow(COLUMNS)
     sm = reconciliation_summary(result)
-    status = {"reconciled": "Reconciled: no unexplained difference",
-              "difference": "NOT reconciled: investigate the unexplained difference before sign-off",
-              "no_statement_balance": "Statement balance not available: compare with the printed statement"}[sm["status"]]
+    status = (state or reconciliation_state(result, statuses)).sentence
     details = [
         ("Report", "Bank reconciliation (prepared by Private Ledger AI; matches are proposals until approved)"),
         ("Client", client_name),
@@ -189,29 +343,38 @@ def _name(result: ReconResult, ext: str) -> str:
     return f"reconciliation_{stem}_{stamp(result.run_at)}.{ext}"
 
 
-def _details(result: ReconResult, fmt: str) -> dict:
+def _details(result: ReconResult, fmt: str, state: ReconState | None = None) -> dict:
+    """The audit record of a saved workpaper: ``status`` is the arithmetic (balances agree or not),
+    ``state`` the status the file shows (``reconciliation_state``)."""
     sm = reconciliation_summary(result)
-    return {"format": fmt, "matches": sm["matches"], "split_matches": sm["split_matches"],
-            "exceptions": len(result.exceptions), "outstanding": len(result.outstanding), "run_at": result.run_at,
-            "status": sm["status"], "difference_cents": sm["difference"]}
+    out = {"format": fmt, "matches": sm["matches"], "split_matches": sm["split_matches"],
+           "exceptions": len(result.exceptions), "outstanding": len(result.outstanding), "run_at": result.run_at,
+           "status": sm["status"], "difference_cents": sm["difference"]}
+    if state is not None:
+        out["state"] = state.key
+    return out
 
 
 def export_report(ws: Workspace, result: ReconResult, actor: str, download_dir: Path) -> Path:
     """Save the CSV workpaper in the client's folder (evidence copy, audited) and return a copy for download."""
     statuses, account_name = _context(ws, result)
-    text = render_csv(result, ws.name, statuses, actor, account_name, current_checkpoint(ws))
+    state = current_state(ws, result)
+    text = render_csv(result, ws.name, statuses, actor, account_name, current_checkpoint(ws), state=state)
     return save_audited(ws, _name(result, "csv"), text, actor=actor, action="reconciliation.report_saved",
-                        details=_details(result, "csv"), download_dir=download_dir).download
+                        details=_details(result, "csv", state), download_dir=download_dir).download
 
 
 def export_pdf(ws: Workspace, result: ReconResult, actor: str, download_dir: Path) -> SavedExport:
     """Save the PDF workpaper (1-2 pages) in the client's folder, audited, and return the saved export."""
-    from private_ledger.reports.recon_pdf import render_pdf   # local: fpdf2 is only needed for PDF export
+    from private_ledger.reports.recon_pdf import (
+        render_pdf,  # local: fpdf2 is only needed for PDF export
+    )
 
     statuses, account_name = _context(ws, result)
-    data = render_pdf(result, ws.name, statuses, actor, account_name, current_checkpoint(ws))
+    state = current_state(ws, result)
+    data = render_pdf(result, ws.name, statuses, actor, account_name, current_checkpoint(ws), state=state)
     return save_audited(ws, _name(result, "pdf"), data, actor=actor, action="reconciliation.report_saved",
-                        details=_details(result, "pdf"), download_dir=download_dir)
+                        details=_details(result, "pdf", state), download_dir=download_dir)
 
 
 # ------------------------------------------------------------------ Excel workpaper (the formatted export)
@@ -219,17 +382,15 @@ STATUS_WORDS = {"approved": "Approved", "pending": "Pending review", "rejected":
 
 
 def build_workbook(result: ReconResult, client_name: str, statuses: dict[int, str], prepared_by: str = "",
-                   account_name: str = "", checkpoint: str = "", generated_at: str = ""):
+                   account_name: str = "", checkpoint: str = "", generated_at: str = "",
+                   state: ReconState | None = None):
     """The reconciliation workpaper as a formatted Excel report (same figures as the CSV and PDF)."""
     from private_ledger.reports.workbook import Col, Facts, Report, Sheet, Table, Text
     sm = reconciliation_summary(result)
     dates = sorted({x.get("date") for x in [*result.proposals, *result.exceptions, *result.already] if x.get("date")})
     start, end = result.period_start or (dates[0] if dates else ""), result.period_end or (dates[-1] if dates else "")
-    status, tone = {"reconciled": ("Reconciled: adjusted bank and book balances agree", "good"),
-                    "difference": (f"Not reconciled: unexplained difference of {_m(sm['difference'])}; investigate "
-                                   "before sign-off", "attention"),
-                    "no_statement_balance": ("Statement balance not available: compare the adjusted book balance with "
-                                             "the printed statement", "info")}[sm["status"]]
+    st = state or reconciliation_state(result, statuses)
+    status, tone = st.sentence, st.tone
 
     def amt(c):
         return c if c is not None else "not available"
@@ -300,7 +461,8 @@ def build_workbook(result: ReconResult, client_name: str, statuses: dict[int, st
 def export_workbook(ws: Workspace, result: ReconResult, actor: str, download_dir: Path) -> SavedExport:
     """Save the Excel workpaper in the client's folder (evidence copy, audited) and return it."""
     statuses, account_name = _context(ws, result)
-    report = build_workbook(result, ws.name, statuses, actor, account_name, current_checkpoint(ws))
+    state = current_state(ws, result)
+    report = build_workbook(result, ws.name, statuses, actor, account_name, current_checkpoint(ws), state=state)
     return save_workbook(ws, _name(result, XLSX).rsplit(".", 1)[0], report, actor=actor,
-                         action="reconciliation.report_saved", details=_details(result, XLSX),
+                         action="reconciliation.report_saved", details=_details(result, XLSX, state),
                          download_dir=download_dir)

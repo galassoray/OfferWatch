@@ -75,7 +75,7 @@ class OpenItems:
 @dataclass
 class Readiness:
     """One scannable status for the close (computed in code, read-only)."""
-    level: str          # needs_documents | blocked | review | ready
+    level: str          # empty | needs_documents | blocked | review | ready
     label: str          # "Needs documents" | "Blocked by 3 items" | "Ready for review (12 items)" | "Ready to close"
     summary: str        # the reasons, in one or two sentences
     blocking: int = 0   # items that block the close outright
@@ -97,6 +97,8 @@ class ClosePackage:
     as_of: str = ""
     coverage: list[str] = field(default_factory=list)               # statements that do not cover the period
     readiness: "Readiness | None" = None
+    activity: int = -1               # entries posted, or waiting, dated in the period (-1: not counted)
+    statements: int = 0              # bank statements reconciled for the period
 
     @property
     def headline(self) -> str:
@@ -113,14 +115,7 @@ def _money(cents: int | None) -> str:
 
 def cash_account_codes(conn) -> list[tuple[str, str]]:
     """Active asset accounts named like cash or bank, plus any account a statement was reconciled to."""
-    reconciled = {json.loads(r["details"]).get("account") for r in conn.execute(
-        "SELECT details FROM audit_log WHERE action = 'agent.run' AND target = 'agent:reconciliation-matcher'")}
-    out = []
-    for r in conn.execute("SELECT code, name, type, active FROM accounts ORDER BY code"):
-        named = r["type"] == "asset" and r["active"] and any(w in r["name"].lower() for w in CASH_WORDS)
-        if named or r["code"] in reconciled:
-            out.append((r["code"], r["name"]))
-    return out
+    return history.cash_account_codes(conn)
 
 
 def cash_positions(conn, start: str, end: str) -> list[CashPosition]:
@@ -175,14 +170,15 @@ def open_items(ws: Workspace, start: str, end: str, priority: list) -> OpenItems
                                         "explanation": e.get("explanation") or e.get("reason", ""),
                                         "document_id": e.get("document_id") or run.get("document_id"),
                                         "line_ref": e.get("line_ref", ""), "has_source": bool(e.get("chunk_id"))})
-        pending = [(r["id"], json.loads(r["payload"])) for r in conn.execute(
-            "SELECT id, payload FROM proposals WHERE kind = 'journal_entry' AND status = 'pending'")]
-        for u in items.unmatched:
-            cents = parse_signed_cents(str(u["amount"]).replace(" ", "")) or 0
-            side = "debit" if cents > 0 else "credit"
-            u["drafted"] = next((pid for pid, p in pending for ln in p.get("lines") or []
-                                 if isinstance(ln, dict) and str(ln.get("account")) == u["account"]
-                                 and _cents(ln.get(side)) == abs(cents)), None)
+        def cents(u):
+            return parse_signed_cents(str(u["amount"]).replace(" ", "")) or 0
+
+        for u in items.unmatched:          # the same rule every drafting path uses (controls.history)
+            others = [(cents(x), x["date"]) for x in items.unmatched if x is not u and x["account"] == u["account"]
+                      and x["category"] == "not_in_books"]
+            waiting = history.pending_entries_for_line(conn, u["account"], cents(u), u["date"], u["description"],
+                                                       others)
+            u["drafted"] = waiting[0] if waiting else None
         for r in conn.execute("SELECT kind, COUNT(*) AS n FROM proposals WHERE status = 'pending' GROUP BY kind"):
             items.waiting[r["kind"]] = r["n"]
         for code, _name in cash_account_codes(conn):
@@ -341,8 +337,9 @@ def other_blockers(pkg: ClosePackage) -> list[str]:
 
 
 def default_period(ws: Workspace, today: str | None = None) -> tuple[str, str]:
-    """The period a run without dates is about: the latest reconciled statement's period, else the
-    month of the latest posted entry, else the current month."""
+    """The period a run without dates is about, from the client's own records: the latest reconciled
+    statement's period, else the month of the latest posted entry, else the month of the latest entry
+    waiting for review (a client whose entries are not approved yet), else the current month."""
     from datetime import date
     conn = ws.connect()
     try:
@@ -351,14 +348,29 @@ def default_period(ws: Workspace, today: str | None = None) -> tuple[str, str]:
             d = json.loads(r["details"])
             if d.get("outcome") == "completed" and d.get("period_start") and d.get("period_end"):
                 return d["period_start"], d["period_end"]
-        last = history.latest_posted_date(conn)
+        last = history.latest_posted_date(conn) or history.latest_pending_date(conn)
     finally:
         conn.close()
     return month_end.month_bounds((last or today or date.today().isoformat())[:7])
 
 
+def default_month(ws: Workspace, today: str | None = None) -> str:
+    """The month (YYYY-MM) of ``default_period``: the default of the month-end checklist and pack."""
+    return default_period(ws, today)[1][:7]
+
+
+EMPTY_LABEL = "Nothing to close for this period"
+
+
 def readiness(pkg: ClosePackage) -> Readiness:
-    """Needs documents > Blocked > Ready for review > Ready to close (the first that applies)."""
+    """Nothing to close > Needs documents > Blocked > Ready for review > Ready to close (the first that
+    applies). A period with no entry (posted, or waiting and dated in it) and no processed statement is
+    "Nothing to close": never "Ready to close" nor "Ready for review" for a month nobody has worked on."""
+    if pkg.activity == 0 and pkg.statements == 0:
+        return Readiness("empty", EMPTY_LABEL,
+                         f"No entry is posted or waiting for {pkg.start} to {pkg.end}, and no bank statement was "
+                         "processed for it. Choose the period this client's records cover, or upload this period's "
+                         "documents and statements first.", 0, 0)
     o = pkg.open_items
     missing = [f"account {c} has postings in the period but no bank statement" for c in o.unreconciled]
     missing += pkg.coverage
@@ -408,6 +420,8 @@ def build_package(ws: Workspace, start: str, end: str, priority: list, today: st
     try:
         pkg.cash = cash_positions(conn, start, end)
         pkg.coverage = statement_coverage(conn, start, end)
+        pkg.activity = history.activity_in_period(conn, start, end)
+        pkg.statements = len(month_end.latest_reconciliations(conn, start, end))
     finally:
         conn.close()
     for p in pkg.priority:
@@ -498,7 +512,8 @@ def render_pdf(pkg: ClosePackage, *, title: str, client_name: str, prepared_by: 
                 "Status", (f"{r0.label}. {pkg.headline}" if r0 else pkg.headline),
                 (pkg.next_actions[0] if pkg.next_actions else "Nothing is waiting: lock the period when you are "
                  "satisfied (Audit & Controls -> Period lock)."),
-                {"ready": "good", "blocked": "attention", "needs_documents": "attention"}.get(getattr(r0, "level", ""),
+                {"ready": "good", "blocked": "attention", "needs_documents": "attention",
+                 "empty": "info"}.get(getattr(r0, "level", ""),
                                                                                           "info"))
     pdf.ln(1)
     pdf.set_font("Helvetica", "", 9)
@@ -564,7 +579,7 @@ def render_pdf(pkg: ClosePackage, *, title: str, client_name: str, prepared_by: 
 
 
 READINESS_COLORS = {"ready": (22, 120, 70), "review": (60, 90, 150), "blocked": (176, 70, 20),
-                    "needs_documents": (150, 110, 20)}
+                    "needs_documents": (150, 110, 20), "empty": (90, 100, 115)}
 
 
 def _items(pdf, title: str, rows: list[dict], extra: list[str], limit: int) -> None:
@@ -757,4 +772,4 @@ def readiness_status(pkg: ClosePackage | None, fallback: str = "") -> tuple[str,
     r = pkg.readiness if pkg is not None else None
     if r is None:
         return fallback, "info"
-    return r.label, {"ready": "good", "review": "info"}.get(r.level, "attention")
+    return r.label, {"ready": "good", "review": "info", "empty": "info"}.get(r.level, "attention")

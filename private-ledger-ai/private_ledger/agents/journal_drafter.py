@@ -299,6 +299,19 @@ def run_journal_drafter(
                        f"for {sl.get('amount')} on cash account {sl.get('account')}.")
     elif mode == "document" and len(instruction) < 5:
         instruction = "Draft the journal entries this document supports."
+    if mode == "statement_line":           # never draft a line a pending entry already covers
+        conn = ws.connect()
+        try:
+            waiting = history.pending_entries_for_line(
+                conn, str(statement_line.get("account") or ""),
+                parse_signed_cents(str(statement_line.get("amount", "")).replace(" ", "")) or 0,
+                str(statement_line.get("date") or ""), str(statement_line.get("description") or ""))
+        finally:
+            conn.close()
+        if waiting:
+            return _finish(ws, actor, instruction, AgentResult(
+                "declined", history.already_waiting_message(waiting) + ". Approve or reject it in the Review "
+                "Queue instead of drafting the line again.", mode=mode), [], chat_model, document_id, statement_line)
     if len(instruction) < 5:
         return _finish(ws, actor, instruction, AgentResult(
             "declined", "Describe what to record, e.g. 'Record the March bank service fee'.", mode=mode),

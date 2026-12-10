@@ -77,6 +77,167 @@ def pending_journal_proposals(conn: sqlite3.Connection) -> list[PastEntry]:
     return out
 
 
+# ----------------------------------------------------------------- statement lines already covered by a pending entry
+CASH_WORDS = ("cash", "bank", "checking", "operating", "savings")
+_RECORDS_LINE = re.compile(r"^records statement line (\S+) '(.*)' \S+ on account (\S+)$")
+
+
+def cash_account_codes(conn: sqlite3.Connection) -> list[tuple[str, str]]:
+    """Active asset accounts named like cash or bank, plus any account a statement was reconciled to."""
+    reconciled = set()
+    for r in conn.execute("SELECT details FROM audit_log WHERE action = 'agent.run' AND "
+                          "target = 'agent:reconciliation-matcher'"):
+        try:
+            reconciled.add(json.loads(r["details"]).get("account"))
+        except ValueError:
+            continue
+    out = []
+    for r in conn.execute("SELECT code, name, type, active FROM accounts ORDER BY code"):
+        named = r["type"] == "asset" and r["active"] and any(w in r["name"].lower() for w in CASH_WORDS)
+        if named or r["code"] in reconciled:
+            out.append((r["code"], r["name"]))
+    return out
+
+
+def _recorded_line(citations) -> tuple[str, str, str] | None:
+    """(date, description, account) of the statement line an AI draft says it records, if any."""
+    for c in citations if isinstance(citations, list) else []:
+        if isinstance(c, dict) and c.get("type") == "evidence":
+            for note in c.get("notes") or []:
+                m = _RECORDS_LINE.match(str(note))
+                if m:
+                    return m.group(1), m.group(2), m.group(3)
+    return None
+
+
+def _pending_cash_legs(conn: sqlite3.Connection, account: str) -> list[tuple[int, int, int, int, object]]:
+    """(proposal id, date ordinal, absolute cents of each line on ``account``, signed net on ``account``
+    (debit - credit), recorded statement line) for every pending journal entry touching the account."""
+    out = []
+    for r in conn.execute("SELECT id, payload, citations FROM proposals WHERE kind = 'journal_entry' "
+                          "AND status = 'pending' ORDER BY id"):
+        try:
+            p = json.loads(r["payload"])
+            cites = json.loads(r["citations"] or "[]")
+        except ValueError:
+            continue
+        if not isinstance(p, dict):
+            continue
+        amounts, net = [], 0
+        for ln in p.get("lines") or []:
+            if isinstance(ln, dict) and str(ln.get("account", "")) == str(account):
+                d = (parse_signed_cents(ln.get("debit")) if ln.get("debit") else 0) or 0
+                c = (parse_signed_cents(ln.get("credit")) if ln.get("credit") else 0) or 0
+                amounts += [x for x in (d, c) if x]
+                net += d - c
+        if amounts:
+            out.append((r["id"], _ordinal(str(p.get("date", ""))), amounts, net, _recorded_line(cites)))
+    return out
+
+
+def pending_entries_for_line(conn: sqlite3.Connection, account: str, amount_cents: int, line_date: str,
+                             description: str = "", others: list[tuple[int, str]] | None = None,
+                             window_days: int | None = None) -> list[int]:
+    """Pending journal-entry proposals that already cover a bank-statement line (read-only).
+
+    Covered means, on the same cash ``account`` and within the matching window of the line
+    (``MATCH_WINDOW_DAYS``):
+
+    * one pending entry with the same amount in the same direction; else
+    * the same combinations the reconciliation accepts for split matches: two or three pending entries
+      whose cash effect adds up to the line, or one pending entry equal to this line plus one or two of
+      ``others`` (the other open lines of the statement: (signed cents, date)), all in the same direction;
+      else
+    * one pending entry with a line for the same absolute amount in the other direction (keyed with the
+      wrong sign: the same transaction all the same).
+
+    An AI draft that says it records a *different* statement line of that account does not count (two
+    equal fees a week apart are two lines). Drafting a covered line would count it twice, so every
+    drafting path skips it and names the entry instead."""
+    from itertools import combinations
+
+    from private_ledger.controls.reconciliation import MATCH_WINDOW_DAYS
+    window = MATCH_WINDOW_DAYS if window_days is None else window_days
+    signed = int(amount_cents or 0)
+    if not signed:
+        return []
+    day = _ordinal(str(line_date or ""))
+
+    def near(d: int, ref: int = day) -> bool:
+        return not d or not ref or abs(d - ref) <= window
+
+    legs = []
+    for pid, d, amounts, net, recorded in _pending_cash_legs(conn, account):
+        if recorded and recorded[2] == str(account) and (recorded[0] != str(line_date) or
+                                                         (description and recorded[1] != description)):
+            continue                      # an AI draft for another line of this statement
+        if near(d):
+            legs.append((pid, d, amounts, net))
+    same_way = [(pid, net) for pid, _, _, net in legs if net and (net > 0) == (signed > 0)]
+    exact = [pid for pid, net in same_way if net == signed]
+    if exact:
+        return exact
+    for size in (2, 3):                   # several pending entries make up this one line
+        hits = [ids for ids in combinations(same_way, size) if sum(n for _, n in ids) == signed]
+        if len(hits) == 1:
+            return sorted(pid for pid, _ in hits[0])
+    rest = [(c, _ordinal(str(dt or ""))) for c, dt in (others or []) if c and (c > 0) == (signed > 0)
+            and near(_ordinal(str(dt or "")))]
+    for pid, net in same_way:             # one pending entry records this line together with others
+        for size in (1, 2):
+            if any(signed + sum(c for c, _ in combo) == net for combo in combinations(rest, size)):
+                return [pid]
+    # last: the same absolute amount on the cash account in the other direction (an entry keyed with the
+    # wrong sign): still the same transaction, so drafting it again would count it twice
+    return [pid for pid, _, amounts, _ in legs if abs(signed) in amounts]
+
+
+def pending_near_duplicates(conn: sqlite3.Connection, window_days: int | None = None) -> dict[int, list[int]]:
+    """proposal id -> the other pending journal entries that record the same cash-account line (same
+    account, same absolute amount, dated within the matching window). Two AI drafts that each say they
+    record a different statement line are not duplicates. Read-only; used to keep such pairs out of
+    "high priority" and "quick approval"."""
+    from private_ledger.controls.reconciliation import MATCH_WINDOW_DAYS
+    window = MATCH_WINDOW_DAYS if window_days is None else window_days
+    cash = {c for c, _ in cash_account_codes(conn)}
+    rows = []
+    for r in conn.execute("SELECT id, payload, citations FROM proposals WHERE kind = 'journal_entry' "
+                          "AND status = 'pending' ORDER BY id"):
+        try:
+            p = json.loads(r["payload"])
+            cites = json.loads(r["citations"] or "[]")
+        except ValueError:
+            continue
+        if not isinstance(p, dict):
+            continue
+        legs = set()
+        for ln in p.get("lines") or []:
+            if isinstance(ln, dict) and str(ln.get("account", "")) in cash:
+                cents = (parse_signed_cents(ln.get("debit")) if ln.get("debit") else 0) or \
+                    (parse_signed_cents(ln.get("credit")) if ln.get("credit") else 0) or 0
+                if cents:
+                    legs.add((str(ln.get("account")), abs(cents)))
+        if legs:
+            rows.append((r["id"], _ordinal(str(p.get("date", ""))), legs, _recorded_line(cites)))
+    out: dict[int, list[int]] = {}
+    for i, (a_id, a_day, a_legs, a_line) in enumerate(rows):
+        for b_id, b_day, b_legs, b_line in rows[i + 1:]:
+            if not a_legs & b_legs:
+                continue
+            if a_day and b_day and abs(a_day - b_day) > window:
+                continue
+            if a_line and b_line and a_line != b_line:
+                continue                  # AI drafts for two different statement lines
+            out.setdefault(a_id, []).append(b_id)
+            out.setdefault(b_id, []).append(a_id)
+    return out
+
+
+def already_waiting_message(ids: list[int]) -> str:
+    """The one sentence every drafting path shows when a statement line is already covered."""
+    return "An entry for this line is already waiting: " + ", ".join(f"#{i}" for i in ids)
+
+
 def similar_entries(conn: sqlite3.Connection, text: str, limit: int = 6) -> list[PastEntry]:
     """Posted entries whose memo shares words with ``text`` (most overlap, then most recent)."""
     want = words(text)
@@ -225,6 +386,19 @@ def account_activity(conn: sqlite3.Connection, account: str, start: str, end: st
 
 def latest_posted_date(conn: sqlite3.Connection) -> str | None:
     return conn.execute("SELECT MAX(entry_date) FROM journal_entries WHERE status = 'posted'").fetchone()[0]
+
+
+def latest_pending_date(conn: sqlite3.Connection) -> str | None:
+    """The latest date of a journal entry waiting for review (read-only)."""
+    dates = [e.date for e in pending_journal_proposals(conn) if _ordinal(e.date)]
+    return max(dates) if dates else None
+
+
+def activity_in_period(conn: sqlite3.Connection, start: str, end: str) -> int:
+    """Journal entries posted, or waiting for review, dated from ``start`` to ``end`` (read-only)."""
+    posted = conn.execute("SELECT COUNT(*) FROM journal_entries WHERE status = 'posted' AND entry_date BETWEEN ? "
+                          "AND ?", (start, end)).fetchone()[0]
+    return posted + sum(1 for e in pending_journal_proposals(conn) if start <= e.date <= end)
 
 
 def last_posted_at(conn: sqlite3.Connection, account: str) -> str | None:

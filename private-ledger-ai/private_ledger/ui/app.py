@@ -24,6 +24,7 @@ from private_ledger.entries import common as entries_common
 from private_ledger.entries.form import MAX_FORM_LINES
 from private_ledger.entries.quick_text import QuickEntryError, parse_quick_entry
 from private_ledger.ingest.loaders import SUPPORTED
+from private_ledger.reports import close_package
 from private_ledger.reports import journal as journal_report
 from private_ledger.reports import reconciliation as recon_report
 from private_ledger.reports import trial_balance as tb_report
@@ -1413,11 +1414,15 @@ def build_app(services: Services) -> gr.Blocks:
                 gr.DownloadButton(value=str(path), visible=True, label="Download posted journal (Excel)"))
 
     # ================================================================ reconciliation
-    def recon_choices(cid):
+    def recon_choices(cid, doc_now=None, acct_now=None):
+        """The statement and cash-account lists; a selection that is still valid is kept (a link may have
+        just chosen it), otherwise the first of each."""
         if not cid:
             return gr.Dropdown(choices=[], value=None), gr.Dropdown(choices=[], value=None), ""
         docs = [(f"{d['original_name']}", d["id"]) for d in q.list_documents(ws_of(cid)) if d["status"] == "indexed"]
         accts = services.cash_accounts(cid)
+        doc_ok = doc_now in {d[1] for d in docs}
+        acct_ok = acct_now in {a[1] for a in accts}
         if not docs:
             hint = ui.empty_state("No statements to reconcile yet", "Only searchable documents can be reconciled.",
                                   "Next: upload a bank statement (CSV export or PDF) on the Documents tab.")
@@ -1426,12 +1431,45 @@ def build_app(services: Services) -> gr.Blocks:
                                   "Next: add one in Audit & Controls → Chart of accounts (type asset).")
         else:
             hint = ""
-        return (gr.Dropdown(choices=docs, value=docs[0][1] if docs else None),
-                gr.Dropdown(choices=accts, value=accts[0][1] if accts else None), hint)
+        return (gr.Dropdown(choices=docs, value=doc_now if doc_ok else (docs[0][1] if docs else None)),
+                gr.Dropdown(choices=accts, value=acct_now if acct_ok else (accts[0][1] if accts else None)), hint)
+
+    RECON_OUTPUTS = 15                     # len(recon_clear): what recon_last and run_recon fill
+
+    def recon_open(cid, document_id, account, shown):
+        """Bank Reconciliation opened (or another statement/account chosen): show the latest run of the
+        selected pair, read from the audit trail, unless that pair's result is already on screen. Nothing
+        is run again. Returns recon_clear + the pair now shown."""
+        pair = f"{document_id}:{account}" if cid and document_id and account else ""
+        if not pair or pair == shown:
+            return (*[gr.skip()] * RECON_OUTPUTS, gr.skip())
+        return (*recon_last(cid, document_id, account), pair)
 
     @guarded("processing the statement")
     def process_recon(cid, document_id, account, progress=gr.Progress()):
         return run_recon(cid, document_id, account, progress, end_to_end=True)
+
+    def recon_card(cid, r, account) -> str:
+        """The reconciliation summary card: the standard reconciliation and the one status line every view
+        shows (reports.reconciliation.reconciliation_state, read now)."""
+        n_m, n_e, n_o = len({p["proposal_id"] for p in r.proposals}), len(r.exceptions), len(r.outstanding)
+        n_split = len({p["proposal_id"] for p in r.proposals if p.get("split")})
+        counts = (f"{ui.plural(n_m, 'match', 'matches')} proposed" + (f" ({n_split} split)" if n_split else "")
+                  + f" · {ui.plural(n_e, 'statement exception')} · "
+                  f"{ui.plural(n_o, 'outstanding ledger item')}")
+        sm = recon_report.reconciliation_summary(r)
+        acct_label = _labels(cid).get(account, account)
+        m = ui.money
+        rows = [("Statement closing balance", m(sm["statement_closing"]), False),
+                ("Add (deduct): outstanding ledger items (in the books, not on the statement)", m(sm["outstanding_total"]), False),
+                ("Adjusted bank balance", m(sm["adjusted_bank"]), True),
+                ("Book balance at period end", m(sm["book"]), False),
+                ("Add (deduct): statement items not yet in the books (exceptions)", m(sm["exceptions_total"]), False),
+                ("Adjusted book balance", m(sm["adjusted_book"]), True),
+                ("Unexplained difference", m(sm["difference"]), True)]
+        state = recon_report.current_state(ws_of(cid), r)      # the same three states as the PDF and Excel
+        return ui.recon_summary_html(f"{r.document_name} · {r.period_start} to {r.period_end} · {acct_label}",
+                                     counts, rows, state.banner, state.sentence + ".")
 
     @guarded("reconciling the statement")
     def run_recon(cid, document_id, account, progress=gr.Progress(), end_to_end: bool = False):
@@ -1471,29 +1509,8 @@ def build_app(services: Services) -> gr.Blocks:
             return (ui.banner(kind, "Reconciliation did not run", r.message + trail), *blank)
         n_m, n_e, n_o = len({p["proposal_id"] for p in r.proposals}), len(r.exceptions), len(r.outstanding)
         n_split = len({p["proposal_id"] for p in r.proposals if p.get("split")})
-        counts = (f"{ui.plural(n_m, 'match', 'matches')} proposed" + (f" ({n_split} split)" if n_split else "")
-                  + f" · {ui.plural(n_e, 'statement exception')} · "
-                  f"{ui.plural(n_o, 'outstanding ledger item')}")
         sm = recon_report.reconciliation_summary(r)
-        acct_label = _labels(cid).get(account, account)
-        m = ui.money
-        rows = [("Statement closing balance", m(sm["statement_closing"]), False),
-                ("Add (deduct): outstanding ledger items (in the books, not on the statement)", m(sm["outstanding_total"]), False),
-                ("Adjusted bank balance", m(sm["adjusted_bank"]), True),
-                ("Book balance at period end", m(sm["book"]), False),
-                ("Add (deduct): statement items not yet in the books (exceptions)", m(sm["exceptions_total"]), False),
-                ("Adjusted book balance", m(sm["adjusted_book"]), True),
-                ("Unexplained difference", m(sm["difference"]), True)]
-        if sm["status"] == "reconciled":
-            status = ("success", "Reconciled: adjusted bank and book balances agree.")
-        elif sm["status"] == "difference":
-            status = ("warning", f"Unexplained difference of {m(sm['difference'])}: investigate before sign-off "
-                                 "(for example an opening balance or older items not yet booked).")
-        else:
-            status = ("info", "The statement balance is not available from this file; compare the adjusted book "
-                              "balance with the printed statement.")
-        card = ui.recon_summary_html(f"{r.document_name} · {r.period_start} to {r.period_end} · {acct_label}",
-                                     counts, rows, *status)
+        card = recon_card(cid, r, account)
         details = [r.completeness]
         if sm["unverified"]:
             details.append(f"{sm['unverified']} statement line(s) could not be verified against the document and are "
@@ -1685,6 +1702,7 @@ def build_app(services: Services) -> gr.Blocks:
             # exception rows name their statement only through the run: carry it on each row
             open_now = [{**e, "document_id": e.get("document_id") or int(document_id)}
                         for e in (month_end.open_lines(conn, run) if run else [])]
+            shown = recon_report.result_from_run(conn, run) if run else None
         finally:
             conn.close()
         if not run:
@@ -1695,7 +1713,8 @@ def build_app(services: Services) -> gr.Blocks:
                     gr.Accordion(visible=False), no)
         _, documents = navigation.context(ws)
         ids = run.get("proposal_ids") or []
-        msg = ui.banner("info", f"Latest reconciliation: {ui.fmt_ts(run['_ts'])} · statement {run.get('period_start')} "
+        msg = recon_card(cid, shown, account) + ui.banner(
+            "info", f"Latest reconciliation: {ui.fmt_ts(run['_ts'])} · statement {run.get('period_start')} "
                         f"to {run.get('period_end')}",
                         f"It proposed {len(ids)} item(s)"
                         + (": " + ", ".join(navigation.a(navigation.proposal(i), f"#{i}") for i in ids[:20]) if ids
@@ -3050,7 +3069,8 @@ def build_app(services: Services) -> gr.Blocks:
                                None, gr.Column(visible=False), "", ""), None,
                       [pid, summary, detail_json, decision_col, decision_msg, batch_msg])
         switch.then(recon_choices, [client], [recon_doc, recon_acct, rc_hint])
-        switch.then(reset_recon, None, recon_clear)
+        recon_shown = gr.State("")          # "document:account" whose result is on screen
+        switch.then(reset_recon, None, recon_clear).then(lambda: "", None, [recon_shown])
         switch.then(lambda c: (linked.audit_rows(ws_of(c)) if c else [], ""), [client], [audit_table, verify_msg])
         tb_outputs = [tb_status, tb_table, tb_dl, tb_msg]
         switch.then(tb_view, [client, tb_from, tb_to], tb_outputs)
@@ -3087,16 +3107,33 @@ def build_app(services: Services) -> gr.Blocks:
         batch_new_btn.click(lambda c, pr=gr.Progress(): run_batch_docs(c, [], True, pr),
                             [client], [batch_doc_msg, batch_doc_table, batch_doc_select]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs)
+        # After any close run (Prepare the period, Prepare period close, month-end pack, Raise review notes,
+        # Review the books) the queue, the workflow strips and Home are read again at once, so no status on
+        # screen can contradict the result the run just produced.
+        flow_targets = [flow_docs, flow_journal, flow_review, flow_recon, flow_close]   # FLOW_KEYS order
+
+        def after_close_run(event):
+            return event.then(refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(
+                flow_all, [client], flow_targets).then(home, [client], home_outputs)
+
         hands_outputs = [hands_msg, hands_card, hands_table, hands_order, hands_dl, hands_pdf, hands_wp, hands_files]
         busy = lambda: gr.Button(interactive=False, value="Preparing… (see progress)")  # noqa: E731
-        hands_btn.click(busy, None, [hands_btn], queue=False).then(
+        after_close_run(hands_btn.click(busy, None, [hands_btn], queue=False).then(
             run_period_close, [client, hands_from, hands_to, hands_files, hands_acct, hands_assemble],
-            hands_outputs).then(lambda: gr.Button(interactive=True, value="Prepare the period"), None, [hands_btn]).then(
-            refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs)
+            hands_outputs).then(lambda: gr.Button(interactive=True, value="Prepare the period"), None, [hands_btn]))
         hands_stop.click(lambda c: (services.stop_automation(c), ui.banner(
             "info", "Stopping after the current step", "Proposals already queued stay in the Review Queue."))[1]
                          if c else "", [client], [hands_msg], queue=False)
         home_tab.select(hands_accounts, [client], [hands_acct])
+        def client_periods(cid):
+            """Prepare the period, Prepare period close and the month-end checklist default to the period of
+            this client's records (reports.close_package.default_period), not to the calendar."""
+            if not cid:
+                return PC_START, PC_END, PC_START, PC_END, ui.last_month()
+            start, end = close_package.default_period(ws_of(cid))
+            return start, end, start, end, end[:7]
+
+        switch.then(client_periods, [client], [hands_from, hands_to, pc_from, pc_to, me_month])
         switch.then(lambda c: (hands_accounts(c), "", "", gr.Dataframe(value=[], visible=False),
                                gr.Dataframe(value=[], visible=False), gr.DownloadButton(visible=False),
                                gr.DownloadButton(visible=False), gr.File(value=None, visible=False), None),
@@ -3106,10 +3143,9 @@ def build_app(services: Services) -> gr.Blocks:
         asm_btn.click(run_assembly, [client, asm_select, asm_instr], [asm_msg, asm_select]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs)
         pc_outputs = [pc_msg, pc_card, pc_table, pc_order, pc_csv, pc_pdf, pc_wp, pc_files]
-        pc_btn.click(busy, None, [pc_btn], queue=False).then(
+        after_close_run(pc_btn.click(busy, None, [pc_btn], queue=False).then(
             run_period_close, [client, pc_from, pc_to, pc_files, pc_acct, pc_assemble], pc_outputs).then(
-            lambda: gr.Button(interactive=True, value="Prepare period close"), None, [pc_btn]).then(
-            refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs)
+            lambda: gr.Button(interactive=True, value="Prepare period close"), None, [pc_btn]))
         pc_stop.click(lambda c: (services.stop_automation(c), ui.banner(
             "info", "Stopping after the current step", "Proposals already queued stay in the Review Queue."))[1]
                       if c else "", [client], [pc_msg], queue=False)
@@ -3212,7 +3248,11 @@ def build_app(services: Services) -> gr.Blocks:
                       [client], [*pj_outputs, pj_detail, pj_entry, pj_download, pj_msg, pj_search, pj_account])
 
         # reconciliation
-        recon_tab.select(recon_choices, [client], [recon_doc, recon_acct, rc_hint])
+        # Opening the tab shows the latest run of the selected statement and account (fresh sessions too)
+        recon_tab.select(recon_choices, [client, recon_doc, recon_acct], [recon_doc, recon_acct, rc_hint]).then(
+            recon_open, [client, recon_doc, recon_acct, recon_shown], [*recon_clear, recon_shown])
+        for box in (recon_doc, recon_acct):
+            box.input(recon_open, [client, recon_doc, recon_acct, recon_shown], [*recon_clear, recon_shown])
         rm_outputs = [rm_table, rm_none, rm_panel, rm_pick, rm_msg]
         recon_tab.select(matches_view, [client], rm_outputs)
         switch.then(matches_view, [client], rm_outputs)
@@ -3220,10 +3260,13 @@ def build_app(services: Services) -> gr.Blocks:
         rm_btn.click(request_unmatch, [client, rm_pick, rm_reason, rm_by], [rm_msg, rm_reason]).then(
             lambda c: q.match_rows(ws_of(c)) if c else [], [client], [rm_table]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs)
+        mark_shown = (lambda d, a: f"{d}:{a}" if d and a else "")
         recon_all_btn.click(process_recon, [client, recon_doc, recon_acct], recon_clear).then(
+            mark_shown, [recon_doc, recon_acct], [recon_shown]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs).then(
             lambda c: flow_strip(c, "recon"), [client], [flow_recon])
         recon_btn.click(run_recon, [client, recon_doc, recon_acct], recon_clear).then(
+            mark_shown, [recon_doc, recon_acct], [recon_shown]).then(
             refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(
             lambda c: flow_strip(c, "recon"), [client], [flow_recon])
         e_table.select(pick_exception, [exc_state], [picked_exc, exc_panel]).then(
@@ -3272,17 +3315,14 @@ def build_app(services: Services) -> gr.Blocks:
             lambda c, pk: summary_card(c, (mine(c, pk) or (None,))[0]), [client, doc_pick], [doc_card])
         doc_sum_btn.click(summarize_doc, [client, doc_pick], [doc_card, docs_table])
         me_btn.click(build_month_end, [client, me_month], [me_summary, me_table, me_state, me_msg, me_dl])
-        pack_btn.click(prepare_pack, [client, me_month],
-                       [pack_msg, pack_order, pack_unmatched, pack_dl, pack_pdf, pack_card]).then(
-            refresh_queue, [client, status_filter, kind_filter], queue_outputs).then(home, [client], home_outputs)
+        after_close_run(pack_btn.click(prepare_pack, [client, me_month],
+                                       [pack_msg, pack_order, pack_unmatched, pack_dl, pack_pdf, pack_card]))
         switch.then(lambda: ("", gr.Dataframe(value=[], visible=False), gr.Dataframe(value=[], visible=False),
                              gr.DownloadButton(visible=False), gr.DownloadButton(visible=False), ""), None,
                     [pack_msg, pack_order, pack_unmatched, pack_dl, pack_pdf, pack_card])
         me_export.click(export_month_end, [client, me_state], [me_msg, me_dl])
-        me_notes_btn.click(month_end_notes, [client, me_state], [me_msg]).then(
-            refresh_queue, [client, status_filter, kind_filter], queue_outputs)
-        an_btn.click(review_books, [client, an_from, an_to], [an_msg, an_table]).then(
-            refresh_queue, [client, status_filter, kind_filter], queue_outputs)
+        after_close_run(me_notes_btn.click(month_end_notes, [client, me_state], [me_msg]))
+        after_close_run(an_btn.click(review_books, [client, an_from, an_to], [an_msg, an_table]))
         switch.then(lambda: ("", gr.Dataframe(visible=False), None, "", gr.DownloadButton(visible=False), "",
                                gr.Dataframe(visible=False), ""), None,
                       [me_summary, me_table, me_state, me_msg, me_dl, an_msg, an_table, doc_card])

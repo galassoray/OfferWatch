@@ -54,7 +54,7 @@ def test_draft_entry_for_a_statement_line_only_enqueues_and_is_not_repeated(reco
     assert r.ok and len(r.proposal_ids) == 1 and f"Proposal #{r.proposal_ids[0]} added to the Review Queue" in r.message
     only_pending_added(conn, before, r)
     ok, why = actions.available(ws, act)
-    assert not ok and f"already waiting as proposal #{r.proposal_ids[0]}" in why
+    assert not ok and f"an entry for this line is already waiting: #{r.proposal_ids[0]}" in why
     again = actions.perform(svc, ws.id, act)
     assert not again.ok and "not done" in again.message and again.proposal_ids == []
 

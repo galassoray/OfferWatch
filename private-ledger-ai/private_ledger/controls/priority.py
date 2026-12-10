@@ -11,7 +11,12 @@ or a possible duplicate), (5) entries ready for a quick approval, (6) bank match
 notes. Within a group: items that hold up a bank reconciliation first (an entry that records a
 statement line not yet in the books), then larger amounts, then the oldest.
 
-**High priority** (what the Home screen asks you to review first): groups 1-4, anything that holds
+**Possible duplicates**: two pending entries that record the same cash-account line (same account,
+same absolute amount, dates within the matching window: ``history.pending_near_duplicates``) are each
+"check carefully" (group 4) with the other's number, never high priority and never a quick approval:
+approving both would count the transaction twice.
+
+**High priority** (what the Home screen asks you to review first): groups 1-4 (except possible duplicates), anything that holds
 up a reconciliation, "needs your judgment" notes (automation proposed no entry), entries of
 ``LARGE_AMOUNT_CENTS`` or more, and medium-severity findings waiting more than ``STALE_DAYS`` days. Every item carries its reasons in plain words.
 """
@@ -23,7 +28,11 @@ import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 
-from private_ledger.controls.reconciliation import validate_bank_proposal
+from private_ledger.controls import history
+from private_ledger.controls.reconciliation import (
+    MATCH_WINDOW_DAYS,
+    validate_bank_proposal,
+)
 from private_ledger.controls.review_notes import note_context, validate_review_note
 from private_ledger.controls.validation import validate_journal_entry
 
@@ -163,6 +172,7 @@ def _age_days(created_at: str, today: date) -> int:
 def review_priority(conn: sqlite3.Connection, chart: dict, lock: str | None,
                     today: str | None = None) -> list[PriorityItem]:
     origins = proposal_origins(conn)
+    near = history.pending_near_duplicates(conn)
     day = date.fromisoformat(today) if today else datetime.now(timezone.utc).date()
     items = []
     for r in conn.execute("SELECT id, kind, created_at, payload, citations FROM proposals WHERE status = 'pending' "
@@ -197,6 +207,11 @@ def review_priority(conn: sqlite3.Connection, chart: dict, lock: str | None,
             group, reason = 6, "matches a statement line to posted entries; it never changes the books"
         else:
             group, reason = 7, "a finding to acknowledge or dismiss"
+        twin = near.get(r["id"]) if r["kind"] == "journal_entry" and group in (4, 5) else None
+        if twin:
+            group, reason = 4, ("a possible duplicate of " + ", ".join(f"#{t}" for t in twin) + " (the same cash "
+                                f"account and amount, dated within {MATCH_WINDOW_DAYS} days): approve at most one, "
+                                "or both would count the transaction twice")
         if r["kind"] == "journal_entry":
             what = f"{payload.get('date', '')} {payload.get('memo', '')}".strip()
         elif r["kind"] == "review_note":
@@ -211,7 +226,7 @@ def review_priority(conn: sqlite3.Connection, chart: dict, lock: str | None,
         age = _age_days(r["created_at"], day)
         rule = str(payload.get("rule", "")) if r["kind"] == "review_note" else ""
         judged = rule.endswith(":needs_judgment") or rule == "reconciliation:not_drafted_incomplete"
-        blocks = (r["kind"] == "journal_entry" and bool(evidence) and any(
+        blocks = (r["kind"] == "journal_entry" and bool(evidence) and not twin and any(
             str(n).startswith("records statement line") for n in evidence.get("notes", []))) or \
             rule.startswith("reconciliation:") and judged
         signals = []
@@ -228,6 +243,9 @@ def review_priority(conn: sqlite3.Connection, chart: dict, lock: str | None,
         if age > STALE_DAYS:
             signals.append(f"waiting {age} days")
         high = group <= 4 or blocks or judged or bool(r["kind"] == "journal_entry" and amount >= LARGE_AMOUNT_CENTS) or stale_note
+        if twin:
+            high = False                  # a possible duplicate is never "review first" nor a quick approval
+            signals.insert(0, "possible duplicate of " + ", ".join(f"#{t}" for t in twin))
         full = reason + ("; " + "; ".join(signals) if signals else "")
         items.append(((group, not blocks, -amount, r["created_at"], r["id"]),
                       dict(proposal_id=r["id"], group=group, kind=r["kind"], what=what[:160], reason=full,

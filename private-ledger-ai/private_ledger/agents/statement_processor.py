@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 
 from private_ledger.agents import judgment, runctx
 from private_ledger.agents.document_summarizer import keyword_type
-from private_ledger.controls import audit
+from private_ledger.controls import audit, history
 from private_ledger.db import transaction
 from private_ledger.rag.answer import document_sources
 from private_ledger.workspaces import Workspace
@@ -191,6 +191,7 @@ def _process(ws, document_id, account, reconcile, suggest, raise_note, progress,
             res.suggestions = out
             res.entry_proposal_ids = out.proposal_ids
             declined = [o for o in out.outcomes if o.status in ("declined", "error")]
+            covered = [o for o in out.outcomes if getattr(o, "waiting", None)]
             judged = 0
             for o in out.outcomes:          # a missing line the drafter could not support: ask a person
                 why = judgment.explain(o.result) if o.status == "declined" and o.result is not None else None
@@ -215,6 +216,10 @@ def _process(ws, document_id, account, reconcile, suggest, raise_note, progress,
             res.steps.append(Step("Draft missing entries", "done",
                                   f"{len(res.entry_proposal_ids)} journal proposal(s) queued for {missing} missing "
                                   f"line(s)" + (f"; {len(declined)} not drafted (see the list)" if declined else "")
+                                  + ("; " + "; ".join(f"{o.exception.get('date', '')} "
+                                                      f"{o.exception.get('description', '')}: "
+                                                      + history.already_waiting_message(o.waiting)
+                                                      for o in covered) if covered else "")
                                   + (f"; {judged} \"needs your judgment\" review note(s) explain why" if judged else "")
                                   + (f", with {len(res.alternative_proposal_ids)} alternative entr"
                                      f"{'y' if len(res.alternative_proposal_ids) == 1 else 'ies'} from past entries"

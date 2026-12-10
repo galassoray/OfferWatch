@@ -35,7 +35,10 @@ from private_ledger import navigation as nav
 from private_ledger.agents import month_end
 from private_ledger.controls import history
 from private_ledger.controls.period import get_period_lock
-from private_ledger.controls.reconciliation import MATCH_WINDOW_DAYS, parse_signed_cents, statement_line_status
+from private_ledger.controls.reconciliation import (
+    parse_signed_cents,
+    statement_line_status,
+)
 
 NAMES = {"draft_line": "Draft entry for this line", "draft_missing": "Draft entries for the missing lines",
          "sketch_line": "Draft alternative from history", "draft_doc": "Draft entries from this document",
@@ -72,26 +75,24 @@ def statement_line(conn, document_id: int, account: str, line_ref: str) -> dict 
     return next((e for e in run.get("exceptions") or [] if str(e.get("line_ref")) == str(line_ref)), None)
 
 
-def drafted_for_line(conn, line: dict, account: str) -> int | None:
-    """A pending journal proposal that already records this statement line on the cash account."""
-    cents = parse_signed_cents(str(line.get("amount", "")).replace(" ", "")) or 0
-    if not cents:
-        return None
-    try:
-        day = date.fromisoformat(str(line.get("date")))
-    except ValueError:
-        day = None
-    for p in history.pending_journal_proposals(conn):
-        hit = any(a == account and (d if cents > 0 else c) == abs(cents) for a, d, c in p.lines)
-        if not hit:
-            continue
-        try:
-            gap = abs((date.fromisoformat(p.date) - day).days) if day else 0
-        except ValueError:
-            gap = 0
-        if gap <= MATCH_WINDOW_DAYS:
-            return p.ref
-    return None
+def _line_cents(line: dict) -> int:
+    return parse_signed_cents(str(line.get("amount", "")).replace(" ", "")) or 0
+
+
+def drafted_for_line(conn, line: dict, account: str, others: list[dict] | None = None) -> int | None:
+    """A pending journal proposal that already records this statement line on the cash account
+    (``controls.history.pending_entries_for_line``: same account, absolute amount or a split combination,
+    matching window). ``others``: the statement's other open lines."""
+    ids = history.pending_entries_for_line(
+        conn, account, _line_cents(line), str(line.get("date") or ""), str(line.get("description") or ""),
+        [(_line_cents(o), str(o.get("date") or "")) for o in (others or []) if o is not line
+         and str(o.get("line_ref")) != str(line.get("line_ref"))])
+    return ids[0] if ids else None
+
+
+def _open_lines(conn, document_id: int, account: str) -> list[dict]:
+    run = latest_run_for(conn, int(document_id), account)
+    return [e for e in month_end.open_lines(conn, run) if e.get("category") == "not_in_books"] if run else []
 
 
 def _reversal_state(conn, entry_id: int) -> str | None:
@@ -138,9 +139,9 @@ def available(ws, act: str) -> tuple[bool, str]:
             if _locked(conn, line):
                 return False, (f"the line is dated {line.get('date')}, inside the locked period (locked through "
                                f"{get_period_lock(conn)}); no entry can be proposed there")
-            pid = drafted_for_line(conn, line, a[1])
+            pid = drafted_for_line(conn, line, a[1], _open_lines(conn, int(a[0]), a[1]))
             if pid:
-                return False, f"an entry for this line is already waiting as proposal #{pid}"
+                return False, history.already_waiting_message([pid]).replace("An entry", "an entry", 1)
             return True, ""
         if name in ("draft_missing", "process") and len(a) == 2 and a[0].isdigit():
             run = latest_run_for(conn, int(a[0]), a[1])
@@ -148,8 +149,11 @@ def available(ws, act: str) -> tuple[bool, str]:
                 return False, "this statement has not been reconciled against that account yet"
             if name == "process":
                 return True, ""
-            missing = [e for e in month_end.open_lines(conn, run) if e.get("category") == "not_in_books"
-                       and e.get("chunk_id") and not _locked(conn, e) and not drafted_for_line(conn, e, a[1])]
+            lines = month_end.open_lines(conn, run)
+            missing = [e for e in lines if e.get("category") == "not_in_books"
+                       and e.get("chunk_id") and not _locked(conn, e)
+                       and not drafted_for_line(conn, e, a[1], [x for x in lines
+                                                                if x.get("category") == "not_in_books"])]
             return (True, "") if missing else (False, "no line of this statement after the period lock is missing "
                                                      "from the books without a drafted entry")
         if name in ("draft_doc", "sketch_doc") and len(a) == 1 and a[0].isdigit():
@@ -198,8 +202,10 @@ def perform(services, client_id: str, act: str, proposer: str = "") -> ActionRes
         conn = ws.connect()
         try:
             run = latest_run_for(conn, int(a[0]), a[1])
-            exceptions = [e for e in month_end.open_lines(conn, run) if not _locked(conn, e)
-                          and not drafted_for_line(conn, e, a[1])]
+            lines = month_end.open_lines(conn, run)
+            exceptions = [e for e in lines if not _locked(conn, e)
+                          and not drafted_for_line(conn, e, a[1], [x for x in lines
+                                                                   if x.get("category") == "not_in_books"])]
         finally:
             conn.close()
         out = services.suggest_exception_entries(client_id, exceptions, a[1])

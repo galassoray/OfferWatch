@@ -575,10 +575,13 @@ entry; an entry already reversed or with a reversal waiting; a document not yet 
 
 ### Preparing the close
 
-**Home → Prepare the period** (open the section below the workflow). Choose From / To (last month by default), drop the
+**Home → Prepare the period** (open the section below the workflow). Choose From / To (by default the period of the client's latest reconciled statement, else of its latest
+posted entry, else of its latest entry waiting for review, else the current month), drop the
 period's documents and bank statements, click **Prepare the period**. It runs everything below (the
 same run as Close & Review → Prepare period close) and ends with a **close readiness** status:
 
+- **Nothing to close for this period** (neutral): no entry is posted, or waiting and dated in the
+  period, and no bank statement was processed for it;
 - **Needs documents**: a cash account with postings has no statement, or the latest statement ends
   before the period end;
 - **Blocked by N items**: items that would fail their checks, need your judgment or are high
@@ -1058,9 +1061,28 @@ period and cash account, then
 Split-match rationales start with the arithmetic (e.g. *1,200.00 + 800.00 = 2,000.00, which
 equals statement line …*).
 
-The status line says *Reconciled*, *Unexplained difference … investigate before sign-off*
-(e.g. an opening balance that was never booked), or that the statement balance is not
-available.
+The status line is the same on this card, in the PDF workpaper header and in the Excel status row
+(`reports/reconciliation.reconciliation_state`), first that applies:
+- **Not reconciled: unexplained difference of …** (amber): investigate before sign-off (e.g. an
+  opening balance that was never booked);
+- **Statement balance not available** (blue): compare with the printed statement;
+- **Awaiting review: N matches and N entries still pending** (blue): matches or entries for this
+  statement still wait in the Review Queue;
+- **Balances agree once N items are recorded** (amber): the arithmetic agrees only because statement
+  lines not yet in the books are added to the book balance;
+- **Reconciled** (green): balances agree, every statement line is in the books and nothing is waiting.
+
+So a book balance of 0.00 with every statement line still open never reads as reconciled. Opening
+Bank Reconciliation shows the latest run of the selected statement and account (read from the audit
+trail; nothing runs again), in a new session too.
+
+**A line is never drafted twice.** Before any drafting path (Process end to end, *Draft entries for all
+missing lines*, *Draft entry for this line*, the AI drafter for a statement line) drafts a statement
+line, it checks for a pending journal entry that already covers it: same cash account, same amount,
+dated within the 10-day matching window, or the split combinations the matcher accepts (two or three
+pending entries adding up to the line, one entry for two or three lines). If there is one, it says
+*An entry for this line is already waiting: #N* and drafts nothing. Two pending entries for the same cash
+line are each shown as *possible duplicate* (check carefully), never high priority nor a quick approval.
 - **Where the statement balances come from:** for PDFs, the opening and closing balances the
   local model read, kept only if they appear in the statement text. For CSVs, the `Balance`
   column, read in code; oldest-first and newest-first exports both work.

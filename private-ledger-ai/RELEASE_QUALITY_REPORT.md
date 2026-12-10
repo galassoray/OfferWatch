@@ -208,6 +208,22 @@ are wired and refreshed, a new client is sent to Documents first). Browser walkt
 Bank Reconciliation and Close; every main tab and sub-tab reachable; light and dark; 1024 px and 1360 px;
 keyboard focus order: tabs, then the strip's steps and Next link, then the screen's own controls.
 
+## 9. Status accuracy and duplicate drafts (design-partner review)
+
+- **C1** - a statement line already covered by a pending entry (same cash account and amount within the
+  10-day matching window, or a split combination) is never drafted again on any path; the message is
+  *An entry for this line is already waiting: #N*. Two pending entries for one cash line are "possible
+  duplicate", never high priority or quick approval. One definition: `controls.history.pending_entries_for_line`.
+- **C2** - three display states (*Reconciled*, *Balances agree once N items are recorded*, *Awaiting
+  review*) plus *Not reconciled* and *Statement balance not available*, identical on the card, the PDF
+  header (and its colour) and the Excel status row; the audit record of each saved workpaper keeps the state.
+- **H1** - *Nothing to close for this period* when the period has no entry and no processed statement.
+- **H2** - every close action refreshes the queue, the workflow strips and Home when it finishes.
+- **H3** - period defaults follow the client's records (the practice client opens on March 2026).
+- **H5** - Bank Reconciliation shows the latest run of the selected statement and account when opened.
+
+Tests: `tests/test_status_accuracy.py` (22). Re-run of the review's sequences in the browser: all pass.
+
 ## Remaining limitations
 
 - The WebView2 download path has not been exercised on Windows in this environment (see Verification).

@@ -16,7 +16,7 @@ from fpdf.enums import XPos, YPos
 
 from private_ledger.agents.reconciliation_matcher import ReconResult
 from private_ledger.reports.exports import GENERATOR, INTEGRITY, utc_label
-from private_ledger.reports.reconciliation import reconciliation_summary
+from private_ledger.reports.reconciliation import reconciliation_state, reconciliation_summary
 
 CATEGORY_TEXT = {"not_in_books": "not in the books: entry missing", "booked_backwards": "booked on the wrong side",
                  "timing": "timing difference / entry date", "other_account": "booked through another account",
@@ -26,7 +26,9 @@ LIMITS = {"match": 18, "exception": 14, "outstanding": 10}
 _REPLACE = {"↔": "<->", "→": "->", "—": "-", "–": "-", "’": "'", "‘": "'", "“": '"', "”": '"', "…": "...",
             "✓": "v", "≥": ">=", "≤": "<=", "•": "-"}
 INK, MUTED, RULE = (31, 41, 55), (100, 110, 125), (210, 214, 220)
-STATUS_COLORS = {"reconciled": (22, 120, 70), "difference": (176, 70, 20), "no_statement_balance": (60, 90, 150)}
+# the header bar of each state (reports.reconciliation.reconciliation_state): green only when reconciled
+STATUS_COLORS = {"reconciled": (22, 120, 70), "open_items": (176, 112, 0), "awaiting_review": (40, 92, 160),
+                 "difference": (176, 70, 20), "no_statement_balance": (60, 90, 150)}
 
 
 def latin1(text) -> str:
@@ -128,11 +130,15 @@ def verification_note(pdf: FPDF, checkpoint: str) -> None:
     pdf.set_text_color(*INK)
 
 
-def recon_next_step(sm: dict, pending_matches: int) -> tuple[str, str]:
-    """(next step, tone) for a reconciliation, in the order a reviewer would act."""
+def recon_next_step(sm: dict, pending_matches: int, state=None) -> tuple[str, str]:
+    """(next step, tone) for a reconciliation, in the order a reviewer would act (``state``:
+    reports.reconciliation.ReconState)."""
     if sm["status"] == "difference":
         return (f"Find the unexplained difference of {_m(sm['difference'])} before signing: in the app, Close & Review "
                 "-> Investigate a difference explains it line by line.", "attention")
+    if state is not None and state.key == "awaiting_review":
+        return (f"{state.label}. Approve or reject them in the Review Queue, then reconcile again; the reviewer "
+                "signs once it reads Reconciled.", "info")
     missing = sm.get("exceptions", 0)
     if missing:
         return (f"Record the {missing} statement item(s) that are not in the books yet (Bank Reconciliation -> Draft "
@@ -147,8 +153,9 @@ def recon_next_step(sm: dict, pending_matches: int) -> tuple[str, str]:
 
 
 def render_pdf(result: ReconResult, client_name: str, statuses: dict[int, str], prepared_by: str = "",
-               account_name: str = "", checkpoint: str = "", generated_at: str = "") -> bytes:
+               account_name: str = "", checkpoint: str = "", generated_at: str = "", state=None) -> bytes:
     sm = reconciliation_summary(result)
+    state = state or reconciliation_state(result, statuses)
     generated = utc_label(generated_at)
     pdf = _Paper(format="Letter", unit="mm")
     period = f"{result.period_start} to {result.period_end}" if result.period_start else ""
@@ -176,25 +183,23 @@ def render_pdf(result: ReconResult, client_name: str, statuses: dict[int, str], 
     pdf.ln(2)
 
     # ---- status
-    status = {"reconciled": "RECONCILED - adjusted bank and book balances agree",
-              "difference": f"NOT RECONCILED - unexplained difference of {_m(sm['difference'])}: investigate "
-                            "before sign-off",
-              "no_statement_balance": "STATEMENT BALANCE NOT AVAILABLE - compare the adjusted book balance with the "
-                                      "printed statement"}[sm["status"]]
-    pdf.set_fill_color(*STATUS_COLORS[sm["status"]])
+    status = f"{state.label.upper()} - {state.short}"
+    pdf.set_fill_color(*STATUS_COLORS[state.key])
     pdf.set_text_color(255, 255, 255)
     pdf.set_font("Helvetica", "B", 10)
     pdf.cell(0, 8, " " + latin1(status), fill=True, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.set_text_color(*INK)
     pdf.ln(3)
     pending = len({p["proposal_id"] for p in result.proposals if statuses.get(p["proposal_id"], "pending") == "pending"})
-    step, tone = recon_next_step(sm, pending)
+    step, tone = recon_next_step(sm, pending, state)
     acct = f"{result.account} {account_name}".strip()
     summary_box(pdf, f"The bank reconciliation of cash account {acct}" + (f" for {period}" if period else "")
                 + f": the bank statement '{result.document_name}' compared with the posted books.",
                 "Key figure", f"Unexplained difference {_m(sm['difference']) or 'n/a'}"
                 + {"reconciled": " (reconciled)", "difference": " (not reconciled)",
-                   "no_statement_balance": " (statement balance not available)"}[sm["status"]], step, tone)
+                   "no_statement_balance": " (statement balance not available)",
+                   "awaiting_review": " (awaiting review)",
+                   "open_items": f" ({state.label[0].lower()}{state.label[1:]})"}[state.key], step, tone)
 
     # ---- summary
     _heading(pdf, "Reconciliation summary")

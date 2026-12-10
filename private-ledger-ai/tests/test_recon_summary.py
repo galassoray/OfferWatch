@@ -88,7 +88,7 @@ def test_csv_report_leads_with_the_summary(run):
     assert summary["Book balance at period end"] == "-975.00"
     assert summary["Adjusted book balance"] == "-974.45"
     assert summary["Unexplained difference"] == "5,000.00"
-    assert summary["Status"].startswith("NOT reconciled")
+    assert summary["Status"].startswith("Not reconciled: unexplained difference of 5,000.00")
     assert summary["Statement period"] == "2026-03-03 to 2026-03-31"
     assert summary["Cash account"] == "1000 Operating cash" and summary["Prepared by"] == "RG"
 
