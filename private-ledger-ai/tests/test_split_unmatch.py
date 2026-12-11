@@ -429,14 +429,14 @@ def test_queue_review_and_match_screens_describe_the_new_kinds(books):
     svc, ws, conn, doc_id = books()
     match_id = _approve_fee_match(svc, ws, conn, doc_id)
     rows = q.queue_rows(ws, "Pending", "Bank matches")
-    assert [r[3] for r in rows] == ["Split match", "Split match"] and all(r[5] == "Passes" for r in rows)
-    assert rows[0][7].startswith("Mobile deposit two checks ↔ journal entries #") and rows[0][8] == "1,500.00"
+    assert [r[2] for r in rows] == ["Split match", "Split match"] and all(r[4] == "Passes" for r in rows)
+    assert rows[0][6].startswith("Mobile deposit two checks ↔ journal entries #") and rows[0][7] == "1,500.00"
     group = dict(review_queue.get_proposal(conn, rows[0][0]))
     md = proposal_summary_md(group, read_chart(ws), None, q.live_validation(ws, group), q.review_context(ws, group))
     assert "Split match" in md and "the two sides agree" in md and "does not create or change any journal entry" in md
 
     un = propose_unmatch(conn, "single", match_id, "JD", "matched to the wrong statement")
-    assert q.queue_rows(ws, "Pending", "Undo match")[0][7] == f"Undo match #{match_id}: matched to the wrong statement"
+    assert q.queue_rows(ws, "Pending", "Undo match")[0][6] == f"Undo match #{match_id}: matched to the wrong statement"
     assert q.match_rows(ws)[0][-1] == f"Undo pending (#{un})"
     row = dict(review_queue.get_proposal(conn, un))
     md = proposal_summary_md(row, read_chart(ws), None, q.live_validation(ws, row), q.review_context(ws, row))

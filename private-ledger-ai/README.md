@@ -900,9 +900,14 @@ The **Review Queue** tab shows the workload at a glance (pending, by type, appro
 rejected), with status and type filters; the tab title shows the pending count. **Home →
 Open Review Queue** lands here with the first pending proposal already open.
 
+The list has eight columns: **#**, **From**, **Type**, **Status**, **Validation**, **Date**,
+**Description** and **Amount**. They are sized to fit a 1024 px window without scrolling sideways.
+Statuses, dates and amounts never break across lines, and amounts are right-aligned. When a proposal
+was made is in its summary (*Proposed by … on …*), not in the list.
+
 - **Reviewer, once:** type your name or initials in **Reviewer** at the top. It is used for
   every decision on the screen and is still required by the control layer for each one.
-- **The list re-checks pending items now.** The *Validation now* column runs the validator
+- **The list re-checks pending items now.** The *Validation* column runs the validator
   read-only against today's chart of accounts, period lock and matches. A proposal that
   passed when queued but falls inside a later period lock shows **Fails** before anyone
   approves it.
@@ -945,8 +950,9 @@ The raw JSON is available in a collapsed "Raw proposal data" panel for auditors.
 ### Posted journal
 
 **Journal Entries → Posted Journal** lists every posted entry, oldest first: entry number,
-date, memo, accounts affected (with Dr/Cr), debit and credit totals, and who approved it and
-when.
+date, memo, accounts affected (with Dr/Cr), debit and credit totals, who approved it, and its
+reversal status. Dates and amounts stay on one line and amounts are right-aligned, as in the Review
+Queue. When it was approved is shown when you open the entry.
 - **Finding entries:** search by memo, account or entry number, and filter by date. A
   summary shows the count and the debit and credit totals.
 - **Opening an entry** (click it) shows its lines, who proposed it, the rationale, and the

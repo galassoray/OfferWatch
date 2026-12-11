@@ -251,6 +251,31 @@ never *No reconciliation run yet*. 1024 px, light and dark: Home, Review Queue, 
 Close & Review (4 sub-tabs) and Audit & Controls (6 sub-tabs) have no lower-case label, no clipped
 button or tab and no horizontal scroll.
 
+## 11. Review Queue table layout
+
+- **Cause of the clipped headers** ("Statu", "Validat", "Amour" at 1024 px): an app-wide rule padded
+  both a header cell and the text inside it, so every header had 48 px less room than its column.
+  The padding is now on the cell only, for every table; headers also line up with their column text.
+- **Review Queue:** eight columns with explicit proportional widths (`QUEUE_WIDTHS`) that fit 1024 px
+  without horizontal scrolling. *Proposed* (the time a proposal was made) left the table; its summary
+  still says *Proposed by … on … UTC*. *From* names an agent briefly (*Reconciliation matcher (AI)*,
+  not *AI agent (reconciliation-matcher)*, which broke at the hyphen).
+- **One-line values:** #, Status, Validation, Date and Amount never break inside a value. A review
+  note shows the first date of its period in the table (the summary shows the whole period).
+- **Amounts:** right-aligned, with one format (bank-match amounts were raw statement text such as
+  *-2000.00*; now *-2,000.00*, like every other amount).
+- **Posted Journal:** the same rules. Entry #, Date, Debits and Credits stay on one line, and Debits and
+  Credits are right-aligned. The approval time left the table; the entry detail still says *Approved and
+  posted by … on …*.
+
+Tests: `tests/test_queue_table_layout.py`. Contract tests cover columns, widths, the one-line and
+right-alignment rules, row formats, and the detail views keeping what left the tables. The browser
+test starts the app on a practice client with pending, approved and rejected proposals, renders it in
+Chromium at 1024 px (light) and 1360 px (dark), and measures the rendered text of both tables: no
+clipped header, no wrapped status, validation, date or amount, amounts right-aligned, no horizontal
+scrolling. It is skipped where Playwright for Node is not installed. Manual check: 1024 and 1360 px,
+light and dark, all clean.
+
 ## Remaining limitations
 
 - The WebView2 download path has not been exercised on Windows in this environment (see Verification).

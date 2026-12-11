@@ -20,7 +20,7 @@ T = nav.md_text
 _IDS = re.compile(r"#(\d+)")
 
 # Markdown columns of each table (column index -> markdown); the rest stay plain text.
-JOURNAL_TYPES = ["number", "str", "str", "markdown", "str", "str", "str", "str", "str"]
+JOURNAL_TYPES = ["number", "str", "str", "markdown", "str", "str", "str", "str"]
 JOURNAL_LINE_TYPES = ["number", "markdown", "str", "str", "str", "str"]
 TB_TYPES = ["markdown", "str", "str", "str", "str"]
 COA_TYPES = ["markdown", "str", "str", "str", "markdown"]

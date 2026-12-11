@@ -125,8 +125,8 @@ def test_queue_filters_and_rows(ws):
     review_queue.enqueue(conn, source="user:bulk-upload", kind="journal_entry", payload={**FEE, "memo": "Pending one"})
     review_queue.reject(conn, a, "RG", "dup")
     pending = q.queue_rows(ws, "Pending", "All types")
-    assert [r[7] for r in pending] == ["Pending one"] and pending[0][2] == "Bulk upload" and pending[0][8] == "25.00"
-    assert [r[4] for r in q.queue_rows(ws, "Rejected", "All types")] == ["rejected"]
+    assert [r[6] for r in pending] == ["Pending one"] and pending[0][1] == "Bulk upload" and pending[0][7] == "25.00"
+    assert [r[3] for r in q.queue_rows(ws, "Rejected", "All types")] == ["rejected"]
     assert q.queue_rows(ws, "All", "Bank matches") == []
     assert len(q.queue_rows(ws, "All", "Journal entries")) == 2
 

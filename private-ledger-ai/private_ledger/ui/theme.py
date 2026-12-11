@@ -689,7 +689,10 @@ a.pla-chip:hover { border-color: var(--pla-link); color: var(--pla-link) !import
 .table-wrap td .cell-wrap, .virtual-table-viewport td .cell-wrap, .gradio-container td .cell-wrap {
   padding: var(--pla-s2) var(--pla-s3) !important; line-height: 1.45 !important; }
 .gradio-container th.header-cell, .gradio-container thead th { padding: 0 !important; }
-.gradio-container th .cell-wrap, .gradio-container th .header-content { padding: var(--pla-s2) var(--pla-s3) !important; }
+/* a header's padding is on its cell only: also padding the text inside it took 2 x 12 px more room and
+   clipped short headers ("Statu", "Validat", "Amour") at 1024 px */
+.gradio-container th .cell-wrap { padding: var(--pla-s2) var(--pla-s3) !important; }
+.gradio-container th .header-content { padding: 0 !important; }
 .gradio-container .block:has(> .table-container), .gradio-container .block:has(.table-wrap) { margin-top: var(--pla-s1); }
 
 /* ---------- Home: next action + button, six even cards, then the workflow ---------- */
@@ -724,6 +727,34 @@ a.pla-chip { min-height: var(--pla-h-sm); display: inline-flex !important; align
 #pla-prepare { margin-top: var(--pla-s2); }
 """
 )
+
+
+def table_css(cls: str, nowrap: tuple[int, ...], right: tuple[int, ...]) -> str:
+    """Layout rules for one data table (``elem_classes`` ``cls``; Gradio 6 draws body cells as
+    ``.body-cell[data-col=N]``, measures rows in ``.sizing-body`` and headers as ``th[data-heading=N]``):
+    header text stays on one line (the column widths leave room for it), the ``nowrap`` columns
+    (statuses, dates, amounts) never break inside a value, and the ``right`` columns are right-aligned."""
+    keep = "white-space: nowrap !important; word-break: keep-all !important; overflow-wrap: normal !important;"
+    out = [f".{cls} th .header-content, .{cls} th .header-content span {{ {keep} }}"]
+    for c in nowrap:
+        out.append(f".{cls} .body-cell[data-col=\"{c}\"] .cell-wrap, .{cls} .body-cell[data-col=\"{c}\"] .cell-wrap span, "
+                   f".{cls} .sizing-body td:nth-child({c + 1}) .cell-wrap {{ {keep} }}")
+    for c in right:
+        out.append(f".{cls} .body-cell[data-col=\"{c}\"] .cell-wrap, .{cls} .sizing-body td:nth-child({c + 1}) .cell-wrap, "
+                   f".{cls} th[data-heading=\"{c}\"] .cell-wrap, .{cls} th[data-heading=\"{c}\"] .header-content "
+                   "{ justify-content: flex-end !important; text-align: right !important; }")
+        out.append(f".{cls} .body-cell[data-col=\"{c}\"] .cell-wrap span, .{cls} th[data-heading=\"{c}\"] .header-content span "
+                   "{ margin-left: auto !important; text-align: right !important; }")
+    return "\n".join(out) + "\n"
+
+
+def _tables() -> str:
+    from private_ledger.ui import queries as q
+    return (table_css("pla-grid-queue", q.QUEUE_NOWRAP, q.QUEUE_RIGHT)
+            + table_css("pla-grid-journal", q.JOURNAL_NOWRAP, q.JOURNAL_RIGHT))
+
+
+CSS += _tables()
 
 # Apply the saved theme on load (default: follow the OS).
 HEAD_JS = """

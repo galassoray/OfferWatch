@@ -158,7 +158,7 @@ def test_queue_list_shows_validation_as_of_now(ws):
 
     conn = ws.connect()
     pid = queue(conn, {**FEE, "date": "2026-03-15"})
-    assert q.queue_rows(ws, "Pending")[0][5] == "Passes"
+    assert q.queue_rows(ws, "Pending")[0][4] == "Passes"
     period.set_period_lock(conn, "2026-03-31", "RG")
-    assert q.queue_rows(ws, "Pending")[0][5] == "Fails"
+    assert q.queue_rows(ws, "Pending")[0][4] == "Fails"
     assert json.loads(review_queue.get_proposal(conn, pid)["validation"])["ok"]  # stored record untouched

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 
 from private_ledger.controls import audit, corrections, ledger, review_queue
 from private_ledger.controls.period import get_period_lock
-from private_ledger.controls.reconciliation import recorded_matches, pending_unmatch, validate_bank_proposal
+from private_ledger.controls.reconciliation import (parse_signed_cents, pending_unmatch, recorded_matches,
+                                                   validate_bank_proposal)
 from private_ledger.controls.review_notes import note_context, validate_review_note
 from private_ledger.controls.validation import validate_journal_entry
 from private_ledger.ingest.pipeline import list_documents
@@ -22,8 +24,13 @@ KIND_FILTERS = {"All types": None, "Journal entries": ("journal_entry",),
 BANK_KINDS = review_queue.BANK_KINDS
 KIND_LABELS = {"journal_entry": "Journal entry", "bank_match": "Bank match", "bank_match_group": "Split match",
                "bank_unmatch": "Undo match", "review_note": "Review note"}
-QUEUE_HEADERS = ["#", "Proposed", "From", "Type", "Status", "Validation", "Date", "Description", "Amount"]
-QUEUE_WIDTHS = ["4%", "13%", "15%", "9%", "7%", "8%", "8%", "28%", "8%"]
+# The Review Queue table. Explicit, proportional widths that fit the minimum supported window (1024 px)
+# without horizontal scrolling; Status, Validation, Date and Amount never wrap (see TABLE_CSS in ui/theme.py)
+# and Amount is right-aligned. When a proposal was made is in its detail view ("Proposed by ... on ...").
+QUEUE_HEADERS = ["#", "From", "Type", "Status", "Validation", "Date", "Description", "Amount"]
+QUEUE_WIDTHS = ["5%", "14%", "11%", "9%", "10%", "12%", "27%", "12%"]
+QUEUE_NOWRAP = (0, 3, 4, 5, 7)       # #, Status, Validation, Date, Amount
+QUEUE_RIGHT = (7,)                   # Amount
 DOC_HEADERS = ["#", "File", "Type", "Pages / rows", "Searchable sections", "Status", "Uploaded", "By", "Notes",
                "Document type (AI)"]
 AGENT_HEADERS = ["When", "Agent", "Requested by", "What it was asked", "Outcome", "Proposals", "Evidence / sources"]
@@ -220,39 +227,67 @@ def queue_rows(ws: Workspace, status_label: str = "Pending", kind_label: str = "
             checks = "Passes" if live.get(r["id"]) else "Fails"
         else:
             checks = "Passed" if r["status"] == "approved" else "—"
+        who = table_actor(r["source"])
         if r["kind"] == "bank_match":
             bank = payload.get("bank_line") or {}
             target = ledger_line(ws, payload.get("journal_line_id"))
             where = f"journal entry #{target['entry_id']}" if target else "a ledger line"
-            out.append([r["id"], fmt_ts(r["created_at"]), actor_label(r["source"]), "Bank match", r["status"], checks,
-                        bank.get("date", ""), f"{bank.get('description', '')} ↔ {where}", bank.get("amount", "")])
+            out.append([r["id"], who, "Bank match", r["status"], checks, table_date(bank.get("date")),
+                        f"{bank.get('description', '')} ↔ {where}", table_amount(bank.get("amount"))])
             continue
         if r["kind"] == "bank_match_group":
             banks = [b for b in payload.get("bank_lines") or [] if isinstance(b, dict)]
             entries = [ln["entry_id"] for ln in ledger_lines(ws, payload.get("journal_line_ids"))]
             total = sum(parse_cents(b.get("amount")) for b in banks)
             desc = " + ".join(str(b.get("description", "")) for b in banks)
-            out.append([r["id"], fmt_ts(r["created_at"]), actor_label(r["source"]), "Split match", r["status"], checks,
-                        banks[0].get("date", "") if banks else "",
+            out.append([r["id"], who, "Split match", r["status"], checks,
+                        table_date(banks[0].get("date")) if banks else "",
                         f"{desc} ↔ journal entr{'y' if len(entries) == 1 else 'ies'} "
                         + ", ".join(f"#{e}" for e in entries), money(total)])
             continue
         if r["kind"] == "review_note":
             refs = ", ".join(f"#{e}" for e in payload.get("entry_ids") or [])
-            out.append([r["id"], fmt_ts(r["created_at"]), actor_label(r["source"]), "Review note", r["status"], checks,
-                        payload.get("period", ""), f"[{payload.get('severity', '?')}] {payload.get('title', '')}"
+            out.append([r["id"], who, "Review note", r["status"], checks,
+                        table_date(payload.get("period")), f"[{payload.get('severity', '?')}] {payload.get('title', '')}"
                         + (f" (entries {refs})" if refs else ""), ""])
             continue
         if r["kind"] == "bank_unmatch":
             what = (f"match #{payload.get('bank_match_id')}" if payload.get("bank_match_id") is not None
                     else f"split match #{payload.get('group_id')}")
-            out.append([r["id"], fmt_ts(r["created_at"]), actor_label(r["source"]), "Undo match", r["status"], checks,
+            out.append([r["id"], who, "Undo match", r["status"], checks,
                         "", f"Undo {what}: {payload.get('reason', '')}", ""])
             continue
         total = sum(line["debit_cents"] for line in validation["entry"]["lines"]) if validation.get("entry") else None
-        out.append([r["id"], fmt_ts(r["created_at"]), actor_label(r["source"]), "Journal entry", r["status"], checks,
-                    payload.get("date", ""), payload.get("memo", ""), money(total)])
+        out.append([r["id"], who, "Journal entry", r["status"], checks,
+                    table_date(payload.get("date")), payload.get("memo", ""), money(total)])
     return out
+
+
+_DATE = re.compile(r"\d{4}-\d{2}(?:-\d{2})?")
+
+
+def table_date(value) -> str:
+    """The date a table row shows: the first date in ``value`` (a review note's period can be a range or
+    carry a statement line reference; the detail view shows it in full)."""
+    m = _DATE.search(str(value or ""))
+    return m.group(0) if m else str(value or "")
+
+
+def table_amount(value) -> str:
+    """An amount as every table shows it: 1,234.56 / -2,000.00 (a statement's raw text when unreadable)."""
+    if value in (None, ""):
+        return ""
+    cents = parse_signed_cents(str(value))
+    return money(cents) if cents is not None else str(value)
+
+
+def table_actor(source: str | None) -> str:
+    """Who proposed it, short enough for a table column: 'Reconciliation matcher (AI)', 'Bulk upload',
+    'RG'. The detail view keeps the full wording."""
+    kind, sep, name = str(source or "").partition(":")
+    if sep and kind == "agent":
+        return f"{AGENT_NAMES.get(name, name.replace('-', ' ').capitalize())} (AI)"
+    return actor_label(source)
 
 
 def doc_rows(ws: Workspace) -> list[list]:
@@ -504,8 +539,12 @@ def live_validation(ws: Workspace, row) -> dict:
 
 
 # ------------------------------------------------------------------ posted journal (read-only)
-JOURNAL_HEADERS = ["Entry #", "Date", "Memo", "Accounts", "Debits", "Credits", "Approved by", "Approved", "Status"]
-JOURNAL_WIDTHS = ["6%", "8%", "15%", "29%", "7%", "7%", "7%", "10%", "11%"]
+# The posted journal table, with the same rules as the Review Queue: when an entry was approved is in its
+# detail view ("Approved and posted by ... on ...").
+JOURNAL_HEADERS = ["Entry #", "Date", "Memo", "Accounts", "Debits", "Credits", "Approved by", "Status"]
+JOURNAL_WIDTHS = ["8%", "12%", "15%", "22%", "11%", "11%", "11%", "10%"]
+JOURNAL_NOWRAP = (0, 1, 4, 5)        # Entry #, Date, Debits, Credits
+JOURNAL_RIGHT = (4, 5)               # Debits, Credits
 JOURNAL_LINE_HEADERS = ["Line", "Account", "Name", "Debit", "Credit", "Line memo"]
 
 
@@ -581,8 +620,8 @@ def journal_rows(entries: list[dict]) -> list[list]:
     rows = []
     for e in entries:
         accts = " · ".join(f"{ln['account']} {ln['name']} ({'Dr' if ln['debit_cents'] else 'Cr'})" for ln in e["lines"])
-        rows.append([e["entry_id"], e["date"], e["memo"], accts, money(e["debit_cents"]), money(e["credit_cents"]),
-                     e["approved_by"], fmt_ts(e["approved_at"]), reversal_status(e)])
+        rows.append([e["entry_id"], table_date(e["date"]), e["memo"], accts, money(e["debit_cents"]),
+                     money(e["credit_cents"]), e["approved_by"], reversal_status(e)])
     return rows
 
 

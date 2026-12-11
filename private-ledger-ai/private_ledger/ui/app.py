@@ -1026,7 +1026,7 @@ def build_app(services: Services) -> gr.Blocks:
                                    "Next: under Show, click All (and under Type, All types) to see every proposal.")
         label = f"Review Queue ({c['pending']})" if c["pending"] else "Review Queue"
         pending = q.queue_rows(ws, "Pending", kind_label)
-        choices = [(f"#{r[0]} · {r[3]} · {r[6]} · {r[7]} · {r[8]} · {'passes validation now' if r[5] == 'Passes' else 'FAILS validation now'}",
+        choices = [(f"#{r[0]} · {r[2]} · {r[5]} · {r[6]} · {r[7]} · {'passes validation now' if r[4] == 'Passes' else 'FAILS validation now'}",
                     r[0]) for r in pending]
         return (ui.workload_html(c["pending"], c["journal"], c["matches"], c["approved"], c["rejected"]),
                 gr.Dataframe(value=rows, visible=bool(rows)), empty, gr.Tab(label=label),
@@ -2474,6 +2474,7 @@ def build_app(services: Services) -> gr.Blocks:
                             pj_table = gr.Dataframe(headers=q.JOURNAL_HEADERS, value=[], interactive=False, wrap=True,
                                                     datatype=linked.JOURNAL_TYPES,
                                                     column_widths=q.JOURNAL_WIDTHS, visible=False,
+                                                    elem_classes="pla-grid pla-grid-journal",
                                                     label="Click an entry to see its lines")
                             with gr.Column(visible=False) as pj_detail:
                                 pj_head = H()
@@ -2525,6 +2526,7 @@ def build_app(services: Services) -> gr.Blocks:
                     queue_empty = H()
                     queue_table = gr.Dataframe(headers=q.QUEUE_HEADERS, value=[], interactive=False, wrap=True,
                                                column_widths=q.QUEUE_WIDTHS, visible=False,
+                                               elem_classes="pla-grid pla-grid-queue",
                                                label="Click a row to open it. Validation is re-checked now.")
                     with gr.Accordion("Approve Several Proposals at Once", open=False, visible=False) as batch_acc:
                         H('<div class="pla-help">Each ticked proposal is still re-validated on its own before it is '
